@@ -12,6 +12,54 @@
 
 namespace longan {
 
+// Home and Library share four fixed columns. Neither axis wraps at an edge.
+constexpr int game_columns = 4;
+constexpr int game_neighbor(int index, int count, int dx, int dy) {
+  if (count <= 0) return 0;
+  index = std::clamp(index, 0, count - 1);
+  const int row = index / game_columns;
+  if (dy) {
+    const int next_row = row + dy;
+    if (next_row < 0 || next_row > (count - 1) / game_columns) return index;
+    return std::min(count - 1, next_row * game_columns + index % game_columns);
+  }
+  return std::clamp(index + dx, row * game_columns,
+                    std::min(count, (row + 1) * game_columns) - 1);
+}
+
+// Row units keep a running transition stable across resolution changes.
+// Retarget from the displayed position when a stick or wheel repeats.
+struct row_scroll {
+  float position = 0, start = 0, progress = 1;
+  int target = 0;
+  void snap(int row) {
+    target = row;
+    position = start = float(row);
+    progress = 1;
+  }
+  void advance(int row, float seconds, bool instant) {
+    if (instant) { snap(row); return; }
+    if (row != target) {
+      target = row;
+      start = position;
+      progress = 0;
+    }
+    if (progress >= 1) return;
+    progress = std::clamp(progress + seconds / .24f, 0.f, 1.f);
+    const float t = 1 - progress;
+    position = float(target) + (start - float(target)) * t * t * t;
+  }
+};
+
+// Aspect-preserving foreground, with a separate full-bleed backing when needed.
+struct cover_fit { float x, y, w, h; };
+constexpr cover_fit fit_cover(float w, float h, float image_w, float image_h) {
+  if (image_w <= 0 || image_h <= 0) return {0, 0, w, h};
+  const float scale = std::min(w / image_w, h / image_h);
+  const float fw = image_w * scale, fh = image_h * scale;
+  return {(w - fw) * .5f, (h - fh) * .5f, fw, fh};
+}
+
 // Root tools use two columns. Mod lists stay vertical, including eight-item lists.
 inline int tool_neighbor(int index, int count, bool grid, int dx, int dy) {
   if (!dy && grid && ((dx < 0 && index % 2 == 0) || (dx > 0 && index % 2 == 1)))

@@ -13,6 +13,7 @@
 #include "../src/host/ui_controller.h"
 
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <set>
 
@@ -221,7 +222,38 @@ static void test_title_preview() {
   }
 }
 
+static void test_vertical_games() {
+  using namespace longan;
+  CHECK(game_neighbor(0, 0, 0, 1) == 0, "empty library stays put");
+  CHECK(game_neighbor(3, 16, 1, 0) == 3, "right edge does not page sideways");
+  CHECK(game_neighbor(4, 16, -1, 0) == 4, "left edge stays in row");
+  CHECK(game_neighbor(3, 16, 0, 1) == 7, "down keeps the same column");
+  CHECK(game_neighbor(7, 16, 0, -1) == 3, "up restores the previous row");
+  CHECK(game_neighbor(7, 10, 0, 1) == 9, "short final row clamps to last cover");
+  CHECK(game_neighbor(8, 10, 0, 1) == 8, "down cannot drift sideways at the end");
+  CHECK(game_neighbor(2, 10, 0, -1) == 2, "up cannot drift sideways at the top");
+  row_scroll scroll;
+  scroll.advance(1, .08f, false);
+  const float halfway = scroll.position;
+  CHECK(halfway > 0 && halfway < 1, "scroll animates through intermediate rows");
+  scroll.advance(2, 0, false);
+  CHECK(scroll.position == halfway, "fast repeats preserve the visible position");
+  scroll.advance(2, .24f, false);
+  CHECK(scroll.position == 2, "scroll settles on the requested row");
+  scroll.advance(0, .02f, true);
+  CHECK(scroll.position == 0, "reduced motion snaps immediately");
+  for (auto [w,h] : {std::array{460.f,215.f}, std::array{616.f,353.f},
+                      std::array{600.f,900.f}, std::array{1920.f,620.f}}) {
+    const auto fit = fit_cover(324, 152, w, h);
+    CHECK(fit.x >= -.001f && fit.y >= -.001f && fit.x + fit.w <= 324.001f &&
+          fit.y + fit.h <= 152.001f, "all four edges remain inside the card");
+    CHECK(std::abs(fit.w / fit.h - w / h) < .001f, "artwork keeps its aspect ratio");
+    CHECK(fit.x < .001f || fit.y < .001f, "artwork fills the limiting dimension");
+  }
+}
+
 int main() {
+  test_vertical_games();
   test_title_preview();
   test_tool_grid();
   test_launch_failure_modal();

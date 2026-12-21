@@ -850,7 +850,8 @@ ID2D1Bitmap* get_portrait_bitmap(const std::string& key_utf8) {
 
 // Draw bitmap aspect-filled inside a clipped rounded rectangle.
 void draw_clipped_cover(ID2D1Bitmap* bmp, float x, float y, float w, float h, float rad,
-                        float opacity = 1.0f, bool bottom_scrim = false, bool tilted = false) {
+                        float opacity = 1.0f, bool bottom_scrim = false, bool tilted = false,
+                        bool fit = false) {
   if (!bmp || !g_factory) return;
   ID2D1RoundedRectangleGeometry* geom = nullptr;
   D2D1_ROUNDED_RECT rr{{x, y, x + w, y + h}, rad, rad};
@@ -875,6 +876,15 @@ void draw_clipped_cover(ID2D1Bitmap* bmp, float x, float y, float w, float h, fl
     src.bottom = src.top + nh;
   }
   D2D1_RECT_F dst{x, y, x + w, y + h};
+  if (fit) {
+    const auto box = fit_cover(w, h, bs.width, bs.height);
+    if (box.x > .5f || box.y > .5f) {
+      g_ctx->DrawBitmap(bmp, &dst, 1, D2D1_INTERPOLATION_MODE_LINEAR, &src);
+      g_ctx->FillRectangle(&dst, g_br_shadow);
+    }
+    dst = {x + box.x, y + box.y, x + box.x + box.w, y + box.y + box.h};
+    src = {0, 0, bs.width, bs.height};
+  }
   if (tilted && motion::enabled(motion::tilt)) {
     float u = g_controller_active ? .5f : std::clamp(2 * (g_ptr_x - x) / w - 1, -1.f, 1.f);
     float v = g_controller_active ? -.3f : std::clamp(2 * (g_ptr_y - y) / h - 1, -1.f, 1.f);
@@ -1538,35 +1548,45 @@ struct dashboard_box {
   bool hover() const { return ptr_in(x, y, w, h); }
 };
 
+row_scroll home_rows, library_rows;
+
 struct shelf_layout {
   const float margin = sx(48);
   const float width = g_w - 2 * margin;
-  const float tile_w = (width - sx(48)) / 4;
-  dashboard_box play{margin, sy(392), sx(194), sy(60)};
+  const float tile_w = (width - sx(48)) / game_columns;
+  // Grow the viewport from one row to three, then scroll behind the header.
+  const float offset = home_rows.position;
+  const float depth = std::min(2.f, offset);
+  const float pitch = sy(170);
+  const float top = sy(614) - depth * pitch;
+  const float bottom = sy(776);
+  dashboard_box play{margin, sy(392 - 116 * depth), sx(194), sy(60 - 8 * depth)};
   dashboard_box executables{play.x + play.w + sx(16), play.y, sx(202), play.h};
-  dashboard_box library{margin, sy(526), sx(236), sy(48)};
+  dashboard_box library{margin, top - sy(64), sx(236), sy(48)};
   dashboard_box view_all{g_w - margin - sx(114), library.y, sx(114), library.h};
-  dashboard_box tile(int slot) const {
-    return {margin + slot * (tile_w + sx(16)), sy(590), tile_w, sy(176)};
+  dashboard_box tile(int i) const {
+    return {margin + (i % game_columns) * (tile_w + sx(16)),
+            sy(614) + (i / game_columns - offset) * pitch, tile_w, sy(152)};
   }
-  int start(int total) const { return std::clamp(g_selected - 1, 0, std::max(0, total - 4)); }
+  int first() const { return std::max(0, int(offset) - 2) * game_columns; }
+  int end() const { return std::min(int(g_games.size()), (int(offset) + 2) * game_columns); }
 };
 
 // Shared by the renderer, hover preview and pointer activation, including mid-scroll.
 struct library_tiles {
-  static constexpr int cols = 4;
+  static constexpr int cols = game_columns;
   const float width = (g_w - sx(96)) * .75f - sx(16);
   const float pad = sx(18), gap = sx(16);
   const float x = g_w - sx(48) - width + pad;
   const float y = sy(304) + gap + pad;
   const float bottom = g_h - sy(54);
   const float w = (width - 2 * pad - (cols - 1) * gap) / cols;
-  const float h = w / 1.92f;
+  const float h = w * (215.f / 460.f);
   const int rows = std::max(1, int((bottom - y - pad + gap) / (h + gap)));
   const int target = std::max(0, g_selected / cols - rows + 1);
   const float offset = motion::enabled(motion::scrolling)
       ? std::clamp(library_scroll.pos, 0.f, float(std::max(0,(int(g_games.size())+cols-1)/cols-rows)))
-      : float(target);
+      : library_rows.position;
   int first() const { return int(offset) * cols; }
   int end() const { return std::min(int(g_games.size()), first() + (rows + 1) * cols); }
   dashboard_box tile(int i) const {
@@ -1581,12 +1601,12 @@ struct library_tiles {
 };
 
 int shelf_tile_at(const shelf_layout& l, float px, float py) {
-  const int total = int(g_games.size()), first = l.start(total);
-  for (int slot = 0; slot < 4 && first + slot < total; ++slot) {
-    auto b = l.tile(slot);
+  if (py < l.top - sy(8) || py >= l.bottom) return -1;
+  for (int i = l.first(); i < l.end(); ++i) {
+    auto b = l.tile(i);
     b.y -= sy(4);
     b.h += sy(4);
-    if (b.contains(px,py)) return first + slot;
+    if (b.contains(px,py)) return i;
   }
   return -1;
 }
@@ -1644,14 +1664,20 @@ void draw_home_screen() {
       if (game) {
         const bool warning = shown == g_selected && !g_verdict_line.empty() &&
                              g_verdict_state == launch_verdict_state::may_not_boot;
-        const float bottom = l.play.y - sy(warning ? 84 : 34);
-        if (!draw_game_title(game->key_utf8, x, bottom - sy(196), sx(492), sy(196))) {
+        const float bottom = l.play.y - sy(34 - 14 * l.depth);
+        const float height = std::min(sy(196), bottom - sy(92));
+        if (height < sy(90) || !draw_game_title(game->key_utf8, x, bottom - height, sx(492), height)) {
           const auto* title = game->name.c_str();
-          auto* font = measure_text_width(g_f_hero, title) > sx(720) ? g_f_hero_md : g_f_hero;
-          text_out_line(font, x, bottom - sy(92), sx(760), sy(104), title, g_br_white,
+          auto* font = height < sy(90) || measure_text_width(g_f_hero, title) > sx(720)
+                           ? g_f_hero_md : g_f_hero;
+          const float line_h = std::min(height, sy(92));
+          text_out_line(font, x, bottom - line_h, sx(760), line_h, title, g_br_white,
                         DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
         }
-        if (warning) draw_verdict_badge(x, l.play.y - sy(56), sy(36));
+        if (warning) {
+          const auto& last = game->has_alternate_exe ? l.executables : l.play;
+          draw_verdict_badge(last.x + last.w + sx(16), last.y + (last.h - sy(36)) * .5f, sy(36));
+        }
         if (shown != g_selected) {
           draw_preview_caption(x, l.play.y, sx(770), l.play.h, game->name);
         } else {
@@ -1683,16 +1709,17 @@ void draw_home_screen() {
     text_out_line(g_f_body, link.x - sx(260), link.y, sx(240), link.h, progress, g_br_sub,
                   DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
   }
-  const int first = l.start(total);
   if (!total) {
     text_out_line(g_f_h2, x, l.tile(0).y + sy(30), l.width, sy(48), L"No games installed", g_br_white);
     text_out_line(g_f_body, x, l.tile(0).y + sy(78), l.width, sy(32),
                   L"Your library will appear here after the first install.", g_br_sub);
   }
-  for (int slot = 0; slot < 4 && first + slot < total; ++slot) {
-    const int i = first + slot;
+  g_ctx->PushAxisAlignedClip({0, l.top - sy(8), g_w, l.bottom}, D2D1_ANTIALIAS_MODE_ALIASED);
+  for (int i = l.first(); i < l.end(); ++i) {
+    const int slot = i % game_columns;
     const auto& game_card = g_games[i];
-    auto box = l.tile(slot);
+    auto box = l.tile(i);
+    if (box.y >= l.bottom || box.y + box.h <= l.top - sy(8)) continue;
     const bool selected = i == shown, hot = box.hover();
     const float focus = ease_out_quart(g_hero_xfade_t);
     const float lift = motion::reduced() ? 0.f : selected ? sy(4) * focus : hot ? sy(2) : 0.f;
@@ -1703,7 +1730,7 @@ void draw_home_screen() {
     if (!reveal.visible) continue;
     motion_transform tilt(card_tilt(cx,cy,w,h,selected || hot));
     if (auto* cover = get_cover_bitmap(game_card.key_utf8)) {
-      draw_clipped_cover(cover,cx,cy,w,h,sc(10),selected || hot ? 1.f : .78f,false,selected || hot);
+      draw_clipped_cover(cover,cx,cy,w,h,sc(10),selected || hot ? 1.f : .78f,false,false,true);
     } else {
       fill_rrect(cx,cy,w,h,sc(10),g_br_glass2);
       text_out_line(g_f_h2,cx + sx(16),cy,w - sx(32),h,game_card.name.c_str(),
@@ -1717,6 +1744,7 @@ void draw_home_screen() {
                    selected ? g_br_accent : g_br_white,sc(3));
     }
   }
+  g_ctx->PopAxisAlignedClip();
 }
 // ============================================================================
 // SCREEN 2: LIBRARY (2-Pane Inspector + 4-Column Cover Art Grid)
@@ -2064,7 +2092,7 @@ void draw_library_screen() {
     fill_rrect(cx,cy,cw,ch,rad,g_br_glass2);
     ID2D1Bitmap* cover = get_cover_bitmap(g_games[i].key_utf8);
     if (cover)
-      draw_clipped_cover(cover, cx, cy, cw, ch, rad, 1.0f, hov, sel || hov);
+      draw_clipped_cover(cover, cx, cy, cw, ch, rad, 1.0f, hov, false, true);
     if (!cover || hov)
       text_out_line(g_f_small, cx + sx(12.0f), cy + ch - sy(30.0f), cw - sx(24.0f),
                   sy(24.0f), g_games[i].name.c_str(), g_br_white,
@@ -2434,7 +2462,7 @@ void draw_steam_screen() {
           art = get_cover_bitmap(wstring_to_utf8(it.title));
         }
         if (art) {
-          draw_clipped_cover(art, dx, dy, dw, dh, rad, 1.0f, false);
+          draw_clipped_cover(art, dx, dy, dw, dh, rad, 1.0f, false, false, true);
         } else {
           text_out(g_f_small, dx + sx(12.0f), dy + sy(12.0f), dw - sx(24.0f),
                    dh - sy(24.0f), it.title.c_str(), g_br_stm_gray,
@@ -5551,6 +5579,9 @@ void ui_set_games(std::vector<ui_game> games, int selected) {
     g_games = std::move(games);
   }
   ui_set_game_selection(selected);
+  home_rows.snap(std::max(0, selected) / game_columns);
+  library_rows.snap(library_tiles{}.target);
+  library_scroll = {library_rows.position, 0};
 }
 
 void ui_set_game_selection(int selected) {
@@ -5571,16 +5602,22 @@ void ui_set_game_selection(int selected) {
 void update_title_for_frame(float dt) {
   const bool library = g_screen == UI_LIBRARY && g_lib_filter == 0;
   const bool games = g_screen == UI_SHELF || library;
-  if (library) {
+  if (g_screen == UI_SHELF) {
+    home_rows.advance(std::max(0, g_selected) / game_columns, dt, motion::reduced());
+  } else if (library) {
     const int target = library_tiles{}.target;
-    if (motion::enabled(motion::scrolling))
+    if (motion::enabled(motion::scrolling)) {
       library_scroll.step(float(target), motion::delta, motion::session.current());
-    else
-      library_scroll = {float(target), 0};
+      library_rows.snap(target);
+    } else {
+      library_rows.advance(target, dt, motion::reduced());
+      library_scroll = {library_rows.position, 0};
+    }
   }
   const int mode = games ? trt_settings_title_background() : 0;
   int hover = -1;
-  if (mode && !g_controller_active && g_delete_confirm_idx < 0 &&
+  const bool scrolling = library ? library_rows.progress < 1 : home_rows.progress < 1;
+  if (mode && !scrolling && !g_controller_active && g_delete_confirm_idx < 0 &&
       !g_launch_card.visible && !g_loader.visible && !g_crash_log.open &&
       !g_update_modal && !g_telemetry_modal && !ui_feedback_visible()) {
     hover = library ? library_tiles{}.at(g_ptr_x, g_ptr_y) :
@@ -5673,6 +5710,9 @@ void ui_set_screen(ui_screen s) {
   if (s != g_screen) {
     title_hover = {};
     preview_index = -1;
+    home_rows.snap(std::max(0, g_selected) / game_columns);
+    library_rows.snap(library_tiles{}.target);
+    library_scroll = {library_rows.position, 0};
     bool shared =
         (g_screen == UI_SHELF && s == UI_LIBRARY) || (g_screen == UI_LIBRARY && s == UI_SHELF);
     moving_art_key = g_hero_cur_key;

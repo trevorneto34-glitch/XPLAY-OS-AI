@@ -3282,7 +3282,7 @@ static void TRT_GUEST_ABI host_builtin_log_u32(unsigned tag, unsigned value) {
   longan::log_line(line);
 }
 static unsigned TRT_GUEST_ABI host_builtin_query_build(void) {
-  return 0x00020000u;  // runtime ABI 0.2 (package manifest 0.2.60.0)
+  return 0x00020000u;  // runtime ABI 0.2 (package manifest 0.2.61.0)
 }
 
 #ifdef _WIN32
@@ -5532,9 +5532,11 @@ struct tiramisu_host
               else longan::ui_steam_nav_down();
             } else if (g_screen == longan::UI_TOOLS) {
               longan::ui_log_scroll(dir < 0 ? 4 : -4);
-            } else if ((g_screen == longan::UI_SHELF || g_screen == longan::UI_LIBRARY) &&
+            } else if (!longan::ui_launch_failure_visible() &&
+                       (g_screen == longan::UI_SHELF ||
+                        (g_screen == longan::UI_LIBRARY && !longan::ui_library_filter())) &&
                        !g_games.empty()) {
-              g_selected = std::clamp(g_selected + dir, 0, (int)g_games.size() - 1);
+              g_selected = longan::game_neighbor(g_selected, int(g_games.size()), 0, dir);
             }
           }
         }
@@ -6036,9 +6038,8 @@ struct tiramisu_host
         } else if (!g_guest_running.load() && g_screen == longan::UI_SHELF) {
           const bool modal = g_setup_active || longan::ui_launch_failure_visible();
           if (!modal && !want_back && !g_games.empty()) {
-            // Home has a single shelf. Selection changes play their own sound.
-            const int step = int(step_rt || step_dn) - int(step_lt || step_up);
-            g_selected = std::clamp(g_selected + step, 0, int(g_games.size()) - 1);
+            g_selected = longan::game_neighbor(g_selected, int(g_games.size()),
+                                               int(step_rt) - int(step_lt), int(step_dn) - int(step_up));
           }
           if (want_go && !a_btn && !want_back) {
             a_btn = true;
@@ -6114,12 +6115,8 @@ struct tiramisu_host
             } else if (!want_back) b_btn = false;
             x_btn = want_x;
           } else {
-            // Library screen: 4-column grid nav (L/R ±1, U/D ±4), A Play, X Exe, Y Rescan, Del Uninstall, B Home
-            if (step_lt && !g_games.empty() && g_selected > 0) --g_selected;
-            if (step_rt && !g_games.empty() && g_selected + 1 < (int)g_games.size()) ++g_selected;
-            if (step_up && !g_games.empty()) g_selected = std::max(0, g_selected - 4);
-            if (step_dn && !g_games.empty())
-              g_selected = std::min((int)g_games.size() - 1, g_selected + 4);
+            g_selected = longan::game_neighbor(g_selected, int(g_games.size()),
+                                               int(step_rt) - int(step_lt), int(step_dn) - int(step_up));
             static bool del_k_was = false;
             const bool want_del = !km_lock && launcher_key(0x2E /*VK_DELETE*/);
             if (want_del && !del_k_was) {

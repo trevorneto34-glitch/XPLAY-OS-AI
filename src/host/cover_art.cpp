@@ -571,20 +571,20 @@ void cover_worker_loop() {
       }
     };
 
-    // 1) Card cover art (prefer crisp 616x353 capsule -> 460x215 header)
+    // 1) Card artwork matches the 460x215 shelf. Keep capsules as a fallback.
     if (!have_cover) {
       std::vector<std::string> urls;
       if (resolved_id > 0) {
         const std::string id_s = std::to_string(resolved_id);
         urls.push_back(
             "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/" +
-            id_s + "/capsule_616x353.jpg");
-        urls.push_back(
-            "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/" +
             id_s + "/header.jpg");
         urls.push_back(
             "https://cdn.akamai.steamstatic.com/steam/apps/" + id_s +
             "/header.jpg");
+        urls.push_back(
+            "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/" +
+            id_s + "/capsule_616x353.jpg");
       }
       if (!fallback_img_url.empty()) urls.push_back(fallback_img_url);
 
