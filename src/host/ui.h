@@ -25,6 +25,7 @@ struct ui_game {
   bool win32_readable = true;
   std::wstring source_badge; // e.g. L"USB E: · NTFS" or L"Internal SSD"
   std::wstring mod_badge;    // e.g. L"Mods: 2 active (default)" or L"Mods: vanilla"
+  bool has_alternate_exe = false;
 };
 
 struct ui_usb_item {

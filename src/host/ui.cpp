@@ -1307,14 +1307,28 @@ void draw_top_navigation() {
                       island_cx, island_cy);
     if (stat_a.visible) {
 
-      // 1. Clock block (left-aligned stack at island left padding)
-      text_out_line(g_f_nav, nl.clock_x, nl.island_y + sy(5.0f), nl.clock_w, sy(25.0f),
-                    nl.time_buf, g_br_white, DWRITE_TEXT_ALIGNMENT_LEADING);
-      text_out_line(g_f_small, nl.clock_x, nl.island_y + sy(29.0f), nl.clock_w, sy(22.0f),
-                    nl.date_buf, g_br_dim, DWRITE_TEXT_ALIGNMENT_LEADING);
+      // Leave artwork unobstructed on Home. Live downloads and running
+      // games still use the full status area, as do the other tabs.
+      const bool compact = g_screen == UI_SHELF && nl.ctx.kind == island_ctx_kind::none;
+      if (compact) {
+        const float right = nl.wifi_hit_x - sx(12);
+        text_out_line(g_f_nav, right - sx(120), nl.island_y, sx(120), nl.island_h,
+                      nl.time_buf, g_br_white, DWRITE_TEXT_ALIGNMENT_TRAILING,
+                      DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        const auto& battery = g_status_battery;
+        if (g_status_input == dashboard_input::controller &&
+            (battery.charging || battery.percent >= 0 ||
+             (battery.power != controller_power::wired && battery.power != controller_power::unknown)))
+          draw_controller_power(right - sx(128),
+                                island_cy - sc(8), battery);
+      } else {
+        text_out_line(g_f_nav, nl.clock_x, nl.island_y + sy(5), nl.clock_w, sy(25),
+                      nl.time_buf, g_br_white);
+        text_out_line(g_f_small, nl.clock_x, nl.island_y + sy(29), nl.clock_w, sy(22),
+                      nl.date_buf, g_br_dim);
+      }
 
-      // The middle cells switch to the download or guest status when needed.
-      if (nl.ctx_w >= sx(28.0f)) {
+      if (!compact && nl.ctx_w >= sx(28.0f)) {
         draw_status_divider(nl.div_x, nl);
         g_ctx->PushAxisAlignedClip(
             D2D1::RectF(nl.ctx_x, nl.island_y, nl.ctx_x + nl.ctx_w,
@@ -1528,13 +1542,12 @@ struct shelf_layout {
   const float margin = sx(48);
   const float width = g_w - 2 * margin;
   const float tile_w = (width - sx(48)) / 4;
-  dashboard_box play{margin, sy(368), sx(176), sy(56)};
-  dashboard_box executables{margin + sx(192), play.y, sx(192), play.h};
-  dashboard_box transfer{margin + sx(400), play.y, sx(168), play.h};
-  dashboard_box library{margin, sy(464), sx(284), sy(48)};
-  dashboard_box storage{g_w - margin - sx(360), library.y, sx(360), library.h};
+  dashboard_box play{margin, sy(392), sx(194), sy(60)};
+  dashboard_box executables{play.x + play.w + sx(16), play.y, sx(202), play.h};
+  dashboard_box library{margin, sy(526), sx(236), sy(48)};
+  dashboard_box view_all{g_w - margin - sx(114), library.y, sx(114), library.h};
   dashboard_box tile(int slot) const {
-    return {margin + slot * (tile_w + sx(16)), sy(528), tile_w, sy(176)};
+    return {margin + slot * (tile_w + sx(16)), sy(590), tile_w, sy(176)};
   }
   int start(int total) const { return std::clamp(g_selected - 1, 0, std::max(0, total - 4)); }
 };
@@ -1609,7 +1622,8 @@ void draw_shelf_action(dashboard_box box, wchar_t key, const wchar_t* label,
   if (box.hover())
     stroke_rrect(box.x, box.y, box.w, box.h, sc(8), g_br_white, sc(3));
   if (g_controller_active)
-    draw_xbox_btn(box.x + sx(25), box.y + box.h * .5f, sc(12), key, badge, key != L'X');
+    draw_xbox_btn(box.x + sx(primary ? 54 : 33), box.y + box.h * .5f,
+                  sc(13), key, badge, key != L'X');
   const float pad = g_controller_active ? sx(32) : 0;
   text_out_line(g_f_nav, box.x + pad, box.y, box.w - pad, box.h, label,
                 primary ? g_br_ink : g_br_white, DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -1628,29 +1642,22 @@ void draw_home_screen() {
     anim_scope reveal(t, .0f, .24f, 0, sy(12));
     if (reveal.visible) {
       if (game) {
-        if (!draw_game_title(game->key_utf8, x, sy(128), sx(440), sy(156))) {
+        const bool warning = shown == g_selected && !g_verdict_line.empty() &&
+                             g_verdict_state == launch_verdict_state::may_not_boot;
+        const float bottom = l.play.y - sy(warning ? 84 : 34);
+        if (!draw_game_title(game->key_utf8, x, bottom - sy(196), sx(492), sy(196))) {
           const auto* title = game->name.c_str();
           auto* font = measure_text_width(g_f_hero, title) > sx(720) ? g_f_hero_md : g_f_hero;
-          text_out_line(font, x, sy(180), sx(760), sy(104), title, g_br_white,
+          text_out_line(font, x, bottom - sy(92), sx(760), sy(104), title, g_br_white,
                         DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
         }
-        if (shown == g_selected && !g_verdict_line.empty() && g_verdict_state != launch_verdict_state::unknown)
-          draw_verdict_badge(x, sy(304), sy(36));
-        else {
-          std::wstring info = game->source_badge;
-          if (!game->engine_type.empty()) {
-            if (!info.empty()) info += L"   /   ";
-            info += game->engine_type;
-          }
-          text_out_line(g_f_body, x, sy(304), sx(640), sy(36), info.c_str(), g_br_sub,
-                        DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
-        }
+        if (warning) draw_verdict_badge(x, l.play.y - sy(56), sy(36));
         if (shown != g_selected) {
           draw_preview_caption(x, l.play.y, sx(770), l.play.h, game->name);
         } else {
           draw_shelf_action(l.play, L'A', (game->is_external && !game->win32_readable) ? L"Install" : L"Play", g_br_xbox_a, true);
-          draw_shelf_action(l.executables, L'X', L"Switch exe", g_br_xbox_x, false);
-          draw_shelf_action(l.transfer, L'Y', L"Transfer", g_br_xbox_y, false);
+          if (game->has_alternate_exe)
+            draw_shelf_action(l.executables, L'X', L"Switch exe", g_br_xbox_x, false);
         }
       } else {
         text_out_line(g_f_hero, x, sy(192), l.width, sy(84), L"Welcome to Tiramisu", g_br_white);
@@ -1661,32 +1668,25 @@ void draw_home_screen() {
     }
   }
   const auto& header = l.library;
-  const auto& storage = l.storage;
+  const auto& link = l.view_all;
   motion_heading(x, header.y + sy(6), header.w, sy(36),
                  total ? L"Continue playing" : L"Library");
   if (header.hover())
     fill_rrect(x, header.y + sy(44), sx(total ? 180 : 84), sy(3), sc(1), g_br_accent);
-  wchar_t capacity[96]{};
-  if (g_upload_total > 0 && g_upload_done < g_upload_total)
-    swprintf(capacity, 96, L"Transferring   %d%%", int(100.0 * g_upload_done / g_upload_total));
-  else if (g_storage_total_gb > .1)
-    swprintf(capacity, 96, L"%.1f GB free", std::max(0., double(g_storage_total_gb - g_storage_used_gb)));
-  else
-    swprintf(capacity, 96, L"Storage unavailable");
-  int count = total;
-  if (motion::enabled(motion::count_up)) {
-    stat_count.step(float(total), motion::delta, motion::session.current());
-    count = std::clamp(int(std::round(stat_count.pos)), 0, total);
-  }
-  const std::wstring stats = std::to_wstring(count) + (count == 1 ? L" game" : L" games") +
-                             L"     /     " + capacity;
-  text_out_line(g_f_body, storage.x, storage.y, storage.w, storage.h, stats.c_str(),
-                storage.hover() ? g_br_accent : g_br_sub, DWRITE_TEXT_ALIGNMENT_TRAILING,
+  text_out_line(g_f_nav, link.x, link.y, link.w, link.h, L"View all  ›",
+                link.hover() ? g_br_accent : g_br_white, DWRITE_TEXT_ALIGNMENT_TRAILING,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+  if (g_upload_total > 0 && g_upload_done < g_upload_total) {
+    wchar_t progress[40]{};
+    swprintf(progress, std::size(progress), L"Transferring  %d%%",
+             int(100.0 * g_upload_done / g_upload_total));
+    text_out_line(g_f_body, link.x - sx(260), link.y, sx(240), link.h, progress, g_br_sub,
+                  DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+  }
   const int first = l.start(total);
   if (!total) {
-    text_out_line(g_f_h2, x, sy(568), l.width, sy(48), L"No games installed", g_br_white);
-    text_out_line(g_f_body, x, sy(616), l.width, sy(32),
+    text_out_line(g_f_h2, x, l.tile(0).y + sy(30), l.width, sy(48), L"No games installed", g_br_white);
+    text_out_line(g_f_body, x, l.tile(0).y + sy(78), l.width, sy(32),
                   L"Your library will appear here after the first install.", g_br_sub);
   }
   for (int slot = 0; slot < 4 && first + slot < total; ++slot) {
@@ -1703,7 +1703,7 @@ void draw_home_screen() {
     if (!reveal.visible) continue;
     motion_transform tilt(card_tilt(cx,cy,w,h,selected || hot));
     if (auto* cover = get_cover_bitmap(game_card.key_utf8)) {
-      draw_clipped_cover(cover,cx,cy,w,h,sc(10),1,false,selected || hot);
+      draw_clipped_cover(cover,cx,cy,w,h,sc(10),selected || hot ? 1.f : .78f,false,selected || hot);
     } else {
       fill_rrect(cx,cy,w,h,sc(10),g_br_glass2);
       text_out_line(g_f_h2,cx + sx(16),cy,w - sx(32),h,game_card.name.c_str(),
@@ -1715,13 +1715,7 @@ void draw_home_screen() {
     if (selected || hot) {
       stroke_rrect(cx-sc(3),cy-sc(3),w+sc(6),h+sc(6),sc(13),
                    selected ? g_br_accent : g_br_white,sc(3));
-      text_out_line(g_f_body,cx,sy(714),w,sy(32),game_card.name.c_str(),
-                    g_br_white,DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER,true);
     }
-  }
-  if (!launch_failure_card_on_screen()) {
-    if (total) draw_controller_footer({{L'<', L"Browse games"}, {L'L', L"Switch tab"}});
-    else draw_controller_footer({{L'L', L"Switch tab"}});
   }
 }
 // ============================================================================
@@ -1760,7 +1754,12 @@ void draw_library_screen() {
     text_out_line(g_f_nav, fx + sx(50), fy, fw - sx(114), sy(38),
                   filter_labels[i], ink, DWRITE_TEXT_ALIGNMENT_LEADING,
                   DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    const auto count = std::to_wstring(i ? g_usb_items.size() : g_games.size());
+    int value = int(i ? g_usb_items.size() : g_games.size());
+    if (!i && motion::enabled(motion::count_up) && !motion::reduced()) {
+      stat_count.step(float(value), motion::delta, motion::session.current());
+      value = std::clamp(int(std::round(stat_count.pos)), 0, value);
+    }
+    const auto count = std::to_wstring(value);
     text_out_line(g_f_body, fx + fw - sx(72), fy, sx(56), sy(38), count.c_str(), ink,
                   DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
   }
@@ -5828,13 +5827,18 @@ ui_click ui_hit_test(int x, int y) {
   if (g_screen == UI_SHELF) {
     const shelf_layout l;
     auto inside = [&](dashboard_box b) { return hits(b.x,b.y,b.w,b.h); };
-    if (inside(l.library)) return {ui_click_type::tab, UI_LIBRARY};
-    if (inside(l.storage) || (inside(l.transfer) && !g_games.empty()))
-      return {ui_click_type::open_transfer, 0};
-    if (inside(l.play))
-      return g_games.empty() ? ui_click{ui_click_type::open_transfer, 0}
-                             : ui_click{ui_click_type::play, g_selected};
-    if (!g_games.empty() && inside(l.executables)) return {ui_click_type::cycle_exe, g_selected};
+    if (inside(l.library) || inside(l.view_all)) {
+      g_lib_filter = 0;
+      return {ui_click_type::tab, UI_LIBRARY};
+    }
+    if (title_index() == g_selected) {
+      if (inside(l.play))
+        return g_games.empty() ? ui_click{ui_click_type::open_transfer, 0}
+                               : ui_click{ui_click_type::play, g_selected};
+      if (inside(l.executables) && g_selected >= 0 && g_selected < int(g_games.size()) &&
+          g_games[g_selected].has_alternate_exe)
+        return {ui_click_type::cycle_exe, g_selected};
+    }
     const int tile = shelf_tile_at(l, float(x), float(y));
     if (tile >= 0)
       return tile == g_selected ? ui_click{ui_click_type::play, tile}
