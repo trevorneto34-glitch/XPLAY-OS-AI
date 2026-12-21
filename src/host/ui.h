@@ -108,7 +108,6 @@ void ui_set_input_mode(bool controller_active, dashboard_input active_input, con
 void ui_set_pointer_pos(int x, int y);
 void ui_set_cursor_visible(bool visible);
 bool ui_can_draw_cursor();
-int ui_home_move(int dx, int dy, bool back);
 int ui_settings_step(int direction);
 int ui_settings_next_section();
 int ui_settings_prev_section();
@@ -278,7 +277,6 @@ enum class ui_click_type {
   cycle_input,
   delete_game,
   open_transfer,
-  home_action,
   select_setting,
   select_settings_section,
   reset_settings,

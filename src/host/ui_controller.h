@@ -12,21 +12,6 @@
 
 namespace longan {
 
-enum class home_shortcut : int { games, usb, mods, appearance, count };
-
-// The lower row never changes the library selection. Down enters the column
-// under the focused cover. Returning to the shelf keeps the same game.
-struct home_navigation {
-  int slot = -1;
-  bool in_shortcuts() const { return slot >= 0; }
-  void move(int dx, int dy, bool back, int column) {
-    constexpr int last = static_cast<int>(home_shortcut::count) - 1;
-    if (back || dy < 0) slot = -1;
-    else if (in_shortcuts()) slot = std::clamp(slot + dx, 0, last);
-    else if (dy > 0) slot = std::clamp(column, 0, last);
-  }
-};
-
 // Root tools use two columns. Mod lists stay vertical, including eight-item lists.
 inline int tool_neighbor(int index, int count, bool grid, int dx, int dy) {
   if (!dy && grid && ((dx < 0 && index % 2 == 0) || (dx > 0 && index % 2 == 1)))

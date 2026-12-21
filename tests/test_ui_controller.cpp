@@ -221,29 +221,7 @@ static void test_title_preview() {
   }
 }
 
-static void test_home_shortcuts() {
-  longan::home_navigation nav;
-  for (int i = 0; i < 4; ++i) {
-    nav.move(1,0,false,i);
-    CHECK(!nav.in_shortcuts(), "left and right stay on the game shelf");
-    nav.move(0,1,false,i);
-    CHECK(nav.slot == i, "down moves to the aligned shortcut");
-    nav.move(0,1,false,0);
-    CHECK(nav.slot == i, "held down preserves shortcut focus");
-    nav.move(-1,0,false,i);
-    CHECK(nav.slot == std::max(i-1,0), "shortcuts stop at left edge");
-    nav.move(0,-1,false,i);
-    CHECK(!nav.in_shortcuts(), "up restores the game shelf");
-    nav.move(0,1,false,i);
-    nav.move(1,0,false,i);
-    CHECK(nav.slot == std::min(i+1,3), "shortcuts stop at right edge");
-    nav.move(0,0,true,i);
-    CHECK(!nav.in_shortcuts(), "back restores the game shelf");
-  }
-}
-
 int main() {
-  test_home_shortcuts();
   test_title_preview();
   test_tool_grid();
   test_launch_failure_modal();

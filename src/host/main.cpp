@@ -3282,7 +3282,7 @@ static void TRT_GUEST_ABI host_builtin_log_u32(unsigned tag, unsigned value) {
   longan::log_line(line);
 }
 static unsigned TRT_GUEST_ABI host_builtin_query_build(void) {
-  return 0x00020000u;  // runtime ABI 0.2 (package manifest 0.2.58.0)
+  return 0x00020000u;  // runtime ABI 0.2 (package manifest 0.2.59.0)
 }
 
 #ifdef _WIN32
@@ -4477,41 +4477,6 @@ struct tiramisu_host
     longan::ui_crash_log_show(std::move(title), std::move(lines));
   }
 
-  // A single route for pointer, keyboard and controller shortcuts.
-  void open_home_action(int slot) {
-    if (g_setup_active || g_guest_running.load()) return;
-    using action = longan::home_shortcut;
-    switch (static_cast<action>(slot)) {
-      case action::games:
-      case action::usb: {
-        const bool usb = slot == static_cast<int>(action::usb);
-        longan::ui_library_set_filter(usb ? 1 : 0);
-        if (usb) longan::usb_storage::poll(true);
-        g_screen = longan::UI_LIBRARY;
-        break;
-      }
-      case action::mods: {
-        const bool selected = g_selected >= 0 && g_selected < int(g_games.size());
-        g_tools_view = selected ? tools_view::mods_detail : tools_view::mods_games;
-        g_tools_mods_game = selected ? g_games[g_selected].name : std::string{};
-        g_tool_result.clear();
-        longan::ui_set_tools({}, 0, g_tool_result);
-        sync_tools_list();
-        g_screen = longan::UI_TOOLS;
-        break;
-      }
-      case action::appearance:
-        sync_settings_rows();
-        g_set_selected = longan::k_title_background_row;
-        longan::ui_set_settings(g_set_rows, g_set_count, g_set_selected);
-        longan::ui_settings_focus_sidebar(false);
-        g_screen = longan::UI_SETTINGS;
-        break;
-      default: return;
-    }
-    longan::ui_set_screen(g_screen);
-  }
-
   void launcher_click() {
     if (longan::boot_anim_is_active()) {
       longan::boot_anim_skip();
@@ -4554,9 +4519,6 @@ struct tiramisu_host
             steam_begin();
           }
         }
-        break;
-      case longan::ui_click_type::home_action:
-        open_home_action(hit.index);
         break;
       case longan::ui_click_type::open_transfer:
         g_setup_active = false;
@@ -6073,17 +6035,14 @@ struct tiramisu_host
           y_btn = want_st;
         } else if (!g_guest_running.load() && g_screen == longan::UI_SHELF) {
           const bool modal = g_setup_active || longan::ui_launch_failure_visible();
-          const int shortcut = modal ? -1 : longan::ui_home_move(
-              int(step_rt) - int(step_lt), int(step_dn) - int(step_up), want_back && !b_btn);
-          if (!modal && shortcut < 0 && !step_up && !step_dn && !want_back && !g_games.empty()) {
-            // ui_set_game_selection owns the movement sound.
-            g_selected = std::clamp(g_selected + int(step_rt) - int(step_lt), 0, int(g_games.size()) - 1);
+          if (!modal && !want_back && !g_games.empty()) {
+            // Home has a single shelf. Selection changes play their own sound.
+            const int step = int(step_rt || step_dn) - int(step_lt || step_up);
+            g_selected = std::clamp(g_selected + step, 0, int(g_games.size()) - 1);
           }
           if (want_go && !a_btn && !want_back) {
             a_btn = true;
-            if (shortcut >= 0) {
-              open_home_action(shortcut);
-            } else if (longan::ui_launch_failure_visible()) {
+            if (longan::ui_launch_failure_visible()) {
               // The failure card is the focused thing on Home: A retries it.
               retry_failed_launch();
             } else if (g_setup_active && g_setup_done) {
@@ -6101,7 +6060,7 @@ struct tiramisu_host
               on_screen_enter(longan::UI_TOOLS);
             }
           } else if (!want_go) a_btn = false;
-          if (shortcut < 0 && want_x && !x_btn) {
+          if (want_x && !x_btn) {
             x_btn = true;
             if (longan::ui_launch_failure_visible()) {
               open_failure_log();
@@ -6110,7 +6069,7 @@ struct tiramisu_host
               cycle_selected_exe(g_selected, 1);
             }
           } else if (!want_x) x_btn = false;
-          if (!modal && shortcut < 0 && want_st && !y_btn) {
+          if (!modal && want_st && !y_btn) {
             y_btn = true;
             on_screen_enter(longan::UI_TOOLS);
           } else if (!want_st) y_btn = false;
