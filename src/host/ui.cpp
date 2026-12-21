@@ -1409,6 +1409,7 @@ void draw_controller_footer(const std::vector<std::pair<wchar_t, const wchar_t*>
   const float item_gap = sx(22.0f);
   auto pill_label = [](wchar_t key) -> const wchar_t* {
     if (key == L'<') return L"◀ ▶";
+    if (key == L'D') return L"▼";
     if (key == L'T') return L"LT/RT";
     if (key == L'L') return L"LB/RB";
     if (key == L'V') return L"View";
@@ -1524,17 +1525,22 @@ struct dashboard_box {
   bool hover() const { return ptr_in(x, y, w, h); }
 };
 
+home_navigation home_nav;
+motion::Spring dock_focus;
 struct shelf_layout {
   const float margin = sx(48);
   const float width = g_w - 2 * margin;
   const float tile_w = (width - sx(48)) / 4;
-  dashboard_box play{margin, sy(368), sx(176), sy(56)};
+  dashboard_box play{margin, sy(310), sx(176), sy(54)};
   dashboard_box executables{margin + sx(192), play.y, sx(192), play.h};
   dashboard_box transfer{margin + sx(400), play.y, sx(168), play.h};
-  dashboard_box library{margin, sy(464), sx(284), sy(48)};
+  dashboard_box library{margin, sy(384), sx(260), sy(48)};
   dashboard_box storage{g_w - margin - sx(360), library.y, sx(360), library.h};
   dashboard_box tile(int slot) const {
-    return {margin + slot * (tile_w + sx(16)), sy(528), tile_w, sy(176)};
+    return {margin + slot * (tile_w + sx(16)), sy(448), tile_w, sy(174)};
+  }
+  dashboard_box shortcut(int slot) const {
+    return {margin + slot * (tile_w + sx(16)), sy(646), tile_w, sy(100)};
   }
   int start(int total) const { return std::clamp(g_selected - 1, 0, std::max(0, total - 4)); }
 };
@@ -1616,11 +1622,60 @@ void draw_shelf_action(dashboard_box box, wchar_t key, const wchar_t* label,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
 }
 
+void draw_home_shortcuts(const shelf_layout& layout, float clock) {
+  static constexpr const wchar_t* names[] = {L"My games", L"USB drives", L"Mods", L"Appearance"};
+  static constexpr int icons[] = {17, 13, 5, 2};
+  static_assert(std::size(names) == int(home_shortcut::count));
+  const auto& theme = trt_theme_at(g_applied_theme);
+  const int count = int(g_games.size());
+  const int drives = int(g_usb_volumes.size());
+  const bool has_game = g_selected >= 0 && g_selected < count;
+  int displayed = count;
+  if (motion::enabled(motion::count_up) && !motion::reduced()) {
+    stat_count.step(float(count), motion::delta, motion::session.current());
+    displayed = std::clamp(int(std::round(stat_count.pos)), 0, count);
+  }
+  const std::wstring details[] = {
+      std::to_wstring(displayed) + (displayed == 1 ? L" game" : L" games"),
+      drives ? std::to_wstring(drives) + L" connected" : L"Browse external storage",
+      has_game ? g_games[g_selected].name : L"Manage profiles",
+      std::wstring(theme.name, theme.name + std::char_traits<char>::length(theme.name))};
+  for (int i = 0; i < int(home_shortcut::count); ++i) {
+    const auto b = layout.shortcut(i);
+    const bool focused = i == home_nav.slot;
+    const bool hot = b.hover();
+    anim_scope enter(clock, motion::enabled(motion::stagger) ? .14f + .022f * i : .04f,
+                     .26f, 0, sy(18), .98f, b.x + b.w * .5f, b.y + b.h * .5f);
+    if (!enter.visible) continue;
+    draw_surface(b.x,b.y,b.w,b.h,12);
+    if (focused || hot) fill_rrect(b.x,b.y,b.w,b.h,sc(12),g_br_accent);
+    if (hot && confirmed_here(b.x,b.y,b.w,b.h))
+      fill_rrect(b.x,b.y,b.w,b.h,sc(12),g_br_pill_bg);
+    auto* fg = focused || hot ? g_br_ink : g_br_white;
+    auto* sub = focused || hot ? g_br_ink : g_br_dim;
+    draw_section_icon(icons[i], b.x + sx(21), b.y + sy(27),
+                      focused || hot ? g_br_ink : g_br_accent,46);
+    const float x = b.x + sx(86), width = b.w - sx(102);
+    text_out_line(g_f_nav,x,b.y + sy(22),width,sy(28),names[i],fg);
+    text_out_line(g_f_small,x,b.y + sy(52),width,sy(25),details[i].c_str(),sub,
+                  DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER,true);
+  }
+  if (home_nav.in_shortcuts()) {
+    auto b = layout.shortcut(home_nav.slot);
+    if (motion::enabled(motion::elastic) && !motion::reduced()) {
+      dock_focus.step(float(home_nav.slot),motion::delta,motion::session.current());
+      b.x += (dock_focus.pos - home_nav.slot) * (b.w + sx(16));
+    }
+    stroke_rrect(b.x - sc(4),b.y - sc(4),b.w + sc(8),b.h + sc(8),sc(15),g_br_accent,sc(2));
+  }
+}
+
 void draw_home_screen() {
   shade_shelf();
   const shelf_layout l;
   const float x = l.margin;
   const int total = static_cast<int>(g_games.size());
+  const bool dock = home_nav.in_shortcuts();
   const int shown = title_index();
   const auto* game = shown >= 0 && shown < total ? &g_games[shown] : nullptr;
   const float t = std::min(g_intro_t, g_tab_t);
@@ -1628,24 +1683,30 @@ void draw_home_screen() {
     anim_scope reveal(t, .0f, .24f, 0, sy(12));
     if (reveal.visible) {
       if (game) {
-        if (!draw_game_title(game->key_utf8, x, sy(128), sx(440), sy(156))) {
+        if (!draw_game_title(game->key_utf8, x, sy(108), sx(412), sy(136))) {
           const auto* title = game->name.c_str();
           auto* font = measure_text_width(g_f_hero, title) > sx(720) ? g_f_hero_md : g_f_hero;
-          text_out_line(font, x, sy(180), sx(760), sy(104), title, g_br_white,
+          text_out_line(font, x, sy(140), sx(760), sy(104), title, g_br_white,
                         DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
         }
         if (shown == g_selected && !g_verdict_line.empty() && g_verdict_state != launch_verdict_state::unknown)
-          draw_verdict_badge(x, sy(304), sy(36));
+          draw_verdict_badge(x, sy(258), sy(36));
         else {
           std::wstring info = game->source_badge;
           if (!game->engine_type.empty()) {
             if (!info.empty()) info += L"   /   ";
             info += game->engine_type;
           }
-          text_out_line(g_f_body, x, sy(304), sx(640), sy(36), info.c_str(), g_br_sub,
+          text_out_line(g_f_body, x, sy(258), sx(640), sy(36), info.c_str(), g_br_sub,
                         DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
         }
-        if (shown != g_selected) {
+        if (dock) {
+          static constexpr const wchar_t* hints[] = {
+              L"Browse all installed games", L"Find games on external drives",
+              L"Manage game mods and profiles", L"Customize your dashboard"};
+          text_out_line(g_f_nav,x,l.play.y,sx(680),l.play.h,hints[home_nav.slot],g_br_accent,
+                        DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER,true);
+        } else if (shown != g_selected) {
           draw_preview_caption(x, l.play.y, sx(770), l.play.h, game->name);
         } else {
           draw_shelf_action(l.play, L'A', (game->is_external && !game->win32_readable) ? L"Install" : L"Play", g_br_xbox_a, true);
@@ -1653,10 +1714,10 @@ void draw_home_screen() {
           draw_shelf_action(l.transfer, L'Y', L"Transfer", g_br_xbox_y, false);
         }
       } else {
-        text_out_line(g_f_hero, x, sy(192), l.width, sy(84), L"Welcome to Tiramisu", g_br_white);
-        text_out_line(g_f_nav, x, sy(288), l.width, sy(40),
+        text_out_line(g_f_hero, x, sy(144), l.width, sy(84), L"Welcome to Tiramisu", g_br_white);
+        text_out_line(g_f_nav, x, sy(240), l.width, sy(40),
                       L"Transfer a game from your phone or PC, or open Steam to install one.", g_br_sub);
-        draw_shelf_action(l.play, L'A', L"Transfer", g_br_xbox_a, true);
+        if (!dock) draw_shelf_action(l.play, L'A', L"Transfer", g_br_xbox_a, true);
       }
     }
   }
@@ -1673,27 +1734,25 @@ void draw_home_screen() {
     swprintf(capacity, 96, L"%.1f GB free", std::max(0., double(g_storage_total_gb - g_storage_used_gb)));
   else
     swprintf(capacity, 96, L"Storage unavailable");
-  int count = total;
-  if (motion::enabled(motion::count_up)) {
-    stat_count.step(float(total), motion::delta, motion::session.current());
-    count = std::clamp(int(std::round(stat_count.pos)), 0, total);
+  if (game) {
+    text_out_line(g_f_nav, x + sx(244),header.y,sx(650),header.h,game->name.c_str(),
+                  g_br_accent,DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER,true);
+    fill_rrect(x + sx(220),header.y + sy(14),sc(2),sy(20),sc(1),g_br_border_hi);
   }
-  const std::wstring stats = std::to_wstring(count) + (count == 1 ? L" game" : L" games") +
-                             L"     /     " + capacity;
-  text_out_line(g_f_body, storage.x, storage.y, storage.w, storage.h, stats.c_str(),
+  text_out_line(g_f_body, storage.x, storage.y, storage.w, storage.h, capacity,
                 storage.hover() ? g_br_accent : g_br_sub, DWRITE_TEXT_ALIGNMENT_TRAILING,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
   const int first = l.start(total);
   if (!total) {
-    text_out_line(g_f_h2, x, sy(568), l.width, sy(48), L"No games installed", g_br_white);
-    text_out_line(g_f_body, x, sy(616), l.width, sy(32),
+    text_out_line(g_f_h2, x, sy(480), l.width, sy(48), L"No games installed", g_br_white);
+    text_out_line(g_f_body, x, sy(534), l.width, sy(32),
                   L"Your library will appear here after the first install.", g_br_sub);
   }
   for (int slot = 0; slot < 4 && first + slot < total; ++slot) {
     const int i = first + slot;
     const auto& game_card = g_games[i];
     auto box = l.tile(slot);
-    const bool selected = i == shown, hot = box.hover();
+    const bool selected = !dock && i == shown, hot = box.hover();
     const float focus = ease_out_quart(g_hero_xfade_t);
     const float lift = motion::reduced() ? 0.f : selected ? sy(4) * focus : hot ? sy(2) : 0.f;
     box.y -= lift;
@@ -1715,13 +1774,16 @@ void draw_home_screen() {
     if (selected || hot) {
       stroke_rrect(cx-sc(3),cy-sc(3),w+sc(6),h+sc(6),sc(13),
                    selected ? g_br_accent : g_br_white,sc(3));
-      text_out_line(g_f_body,cx,sy(714),w,sy(32),game_card.name.c_str(),
-                    g_br_white,DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER,true);
     }
   }
+  draw_home_shortcuts(l,t);
   if (!launch_failure_card_on_screen()) {
-    if (total) draw_controller_footer({{L'<', L"Browse games"}, {L'L', L"Switch tab"}});
-    else draw_controller_footer({{L'L', L"Switch tab"}});
+    if (dock)
+      draw_controller_footer({{L'A', L"Open"}, {L'<', L"Choose shortcut"}, {L'B', L"Back"}});
+    else if (total)
+      draw_controller_footer({{L'<', L"Browse games"}, {L'D', L"Shortcuts"}, {L'L', L"Switch tab"}});
+    else
+      draw_controller_footer({{L'D', L"Shortcuts"}, {L'L', L"Switch tab"}});
   }
 }
 // ============================================================================
@@ -5036,7 +5098,22 @@ void ui_set_input_mode(bool controller_active, dashboard_input active_input, con
   g_status_battery = battery;
 }
 
+int ui_home_move(int dx, int dy, bool back) {
+  const int prev = home_nav.slot;
+  const int col = g_selected - shelf_layout{}.start(int(g_games.size()));
+  home_nav.move(dx,dy,back,col);
+  if (prev != home_nav.slot) {
+    if (prev < 0) dock_focus = {float(home_nav.slot),0};
+    if (back) ui_sfx_back();
+    else ui_sfx_move();
+    title_hover = {};
+    preview_index = -1;
+  }
+  return home_nav.slot;
+}
+
 void ui_set_pointer_pos(int x, int y) {
+  if (!g_controller_active && (x != g_ptr_x || y != g_ptr_y)) home_nav = {};
   g_ptr_x = x;
   g_ptr_y = y;
 }
@@ -5581,7 +5658,7 @@ void update_title_for_frame(float dt) {
   }
   const int mode = games ? trt_settings_title_background() : 0;
   int hover = -1;
-  if (mode && !g_controller_active && g_delete_confirm_idx < 0 &&
+  if (mode && !home_nav.in_shortcuts() && !g_controller_active && g_delete_confirm_idx < 0 &&
       !g_launch_card.visible && !g_loader.visible && !g_crash_log.open &&
       !g_update_modal && !g_telemetry_modal && !ui_feedback_visible()) {
     hover = library ? library_tiles{}.at(g_ptr_x, g_ptr_y) :
@@ -5672,6 +5749,7 @@ void ui_set_screen(ui_screen s) {
     g_steam_relink_modal = false;
   }
   if (s != g_screen) {
+    home_nav = {};
     title_hover = {};
     preview_index = -1;
     bool shared =
@@ -5828,7 +5906,10 @@ ui_click ui_hit_test(int x, int y) {
   if (g_screen == UI_SHELF) {
     const shelf_layout l;
     auto inside = [&](dashboard_box b) { return hits(b.x,b.y,b.w,b.h); };
+    for (int i = 0; i < int(home_shortcut::count); ++i)
+      if (inside(l.shortcut(i))) return {ui_click_type::home_action, i};
     if (inside(l.library)) return {ui_click_type::tab, UI_LIBRARY};
+    if (home_nav.in_shortcuts()) return {ui_click_type::none, 0};
     if (inside(l.storage) || (inside(l.transfer) && !g_games.empty()))
       return {ui_click_type::open_transfer, 0};
     if (inside(l.play))
