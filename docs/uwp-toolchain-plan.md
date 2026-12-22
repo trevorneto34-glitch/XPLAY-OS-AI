@@ -3,21 +3,26 @@
 ## What is isolated
 
 - The existing `.github/workflows/offline-tests.yml` remains on LLVM 19.
-- `.github/workflows/uwp-toolchain-preflight.yml` is a separate, manual-only check for the UWP compiler toolchain using LLVM 22.
-- The preflight pins `gianlucamazza/uwp-crossbuild` to commit `c11db254a4acd96f714a32ea7872303966894582` so the inspected upstream scripts do not silently change between runs.
+- `.github/workflows/uwp-toolchain-preflight.yml` is a separate, manual-only check for LLVM 22 and the pinned UWP cross-build scripts.
+- `.github/workflows/uwp-sdk-bootstrap.yml` is a separate, manual-only SDK bootstrap check. It installs xwin 0.9.0, splats Windows SDK 10.0.22621 for x86_64, and normalizes C++/WinRT header casing.
+- The upstream `gianlucamazza/uwp-crossbuild` scripts are pinned to commit `c11db254a4acd96f714a32ea7872303966894582`.
 
-## What this workflow proves
+## What has been verified
 
-A successful run verifies that the runner can install and invoke the LLVM 22 MSVC-ABI compiler/linker tools used by the UWP toolchain, and prints the upstream dependency report.
+The LLVM 22 preflight passed on 2026-12-22. It verified `clang-cl`, `lld-link`, and the required LLVM utilities.
 
-It is **not** a UWP application build. The hosted runner does not automatically have the configured xwin Windows SDK, the expected SDK tools, a Wine prefix with MSXML6 configured, or the packaging tools. Missing items are reported as a notice rather than misrepresented as a compiler failure.
+That preflight also reported that Wine, xwin, winetricks, and the MSXML6 override were not present on its runner. This was an expected dependency report, not a compiler failure.
 
-## Next requirements before a real UWP build
+The SDK bootstrap workflow is the next isolated check. It downloads the xwin SDK layout in the temporary GitHub Actions runner; it does not yet build the XPLAY OS application or create an installable MSIX.
 
-1. Provision the exact xwin Windows SDK layout and SDK tools expected by the pinned upstream tool.
-2. Provision Wine and configure the MSXML6 override required by the upstream `makepri` step.
-3. Install the remaining UWP build and packaging dependencies, including `makemsix`.
-4. Run the repository's `tools/build-host.sh` only after its preflight requirements are satisfied.
-5. Treat a successful host build, MSIX packaging, installation, and actual Xbox/device execution as separate verification milestones.
+## Remaining requirements before a real UWP build
+
+1. Verify the xwin SDK bootstrap workflow succeeds and the SDK headers/libraries are present.
+2. Provision Wine with the 32-bit components and configure the MSXML6 override required by the upstream `makepri` step. The upstream README warns that this is a manual/fragile setup on Ubuntu 24.04.
+3. Install the SDK tools via the upstream `fetch-sdk.sh` script and verify their versions/layout.
+4. Provide the `uwp-crossbuild` wrapper at the path expected by `tools/build-host.sh`.
+5. Provide `makemsix` and any other packaging dependencies before running `tools/release.sh`.
+6. Run `tools/build-host.sh` only after its prerequisites are satisfied.
+7. Treat a successful host build, MSIX packaging, installation, and actual Xbox/device execution as separate verification milestones.
 
 Do not change the LLVM 19 offline-test workflow to satisfy the UWP toolchain.
