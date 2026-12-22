@@ -87,7 +87,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x "$HOME/uwp-crossbuild/scripts/fetch-sdk.sh"
-          "$HOME/uwp-crossbuild/scripts/fetch-sdk.sh" 2>&1 | tee fetch-sdk.log
+          xvfb-run -a --server-args="-screen 0 1280x1024x24" "$HOME/uwp-crossbuild/scripts/fetch-sdk.sh" 2>&1 | tee fetch-sdk.log
 
       - name: Validate complete UWP toolchain prerequisites
         shell: bash
