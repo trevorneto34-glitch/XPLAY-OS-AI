@@ -4,6 +4,7 @@
 #include "ui.h"
 #include <cwchar>
 #include "dashboard_dissolve.h"
+#include "dashboard_art_budget.h"
 #include "dashboard_motion_editor.h"
 #include "dashboard_text.h"
 #include "console_detect.h"
@@ -106,15 +107,16 @@ ID2D1SolidColorBrush* g_br_stm_scrim = nullptr;     // rgba(10,16,23,0.76)
 ID2D1SolidColorBrush* g_br_stm_track = nullptr;     // rgba(15,23,34,0.85)
 ID2D1SolidColorBrush* g_br_stm_danger = nullptr;    // #d94a4a
 
+dashboard_preferences style{};
 // Live theme state (updated by ui_apply_theme_if_dirty)
 int g_applied_theme = -1;
 int g_applied_bg_style = -1;
 int g_applied_bg_brightness = -1;
 void ui_apply_theme_if_dirty() {
-  const int preset = motion::theme_index(trt_settings_theme_preset());
-  const int style = trt_settings_bg_style();
-  const int bright = trt_settings_bg_brightness();
-  if (preset == g_applied_theme && style == g_applied_bg_style &&
+  const int preset = motion::theme_index(style.preset);
+  const int background = style.background;
+  const int bright = style.brightness;
+  if (preset == g_applied_theme && background == g_applied_bg_style &&
       bright == g_applied_bg_brightness) {
     return;
   }
@@ -132,7 +134,7 @@ void ui_apply_theme_if_dirty() {
     g_br_glass2->SetColor(D2D1::ColorF(th.glass2[0], th.glass2[1], th.glass2[2], 1.0f));
   }
   g_applied_theme = preset;
-  g_applied_bg_style = style;
+  g_applied_bg_style = background;
   g_applied_bg_brightness = bright;
 }
 
@@ -151,6 +153,7 @@ IDWriteTextFormat* g_f_btn = nullptr;     // 13pt Bold centered
 ID2D1Bitmap* g_logo_bmp = nullptr;
 winrt::com_ptr<ID2D1Bitmap> g_dissolve_atlas;
 struct gpu_cover {
+  uint64_t last_used = 0, probe_after = 0;
   uint32_t accent = 0;
   ID2D1Bitmap* bmp = nullptr;
   uint64_t version = 0;
@@ -228,9 +231,9 @@ constexpr const wchar_t* k_setting_help[] = {
     L"Lower texture quality if a game runs out of memory.",
     L"Enables the runtime's FSB5 decoding path.",
     L"Sends anonymous crash codes and launch outcomes to help improve Tiramisu.",
-    L"Chooses the dashboard color theme and background tint. Applies immediately.",
+    L"Use left and right to try colors. Your choice also tints the dashboard background.",
     L"Choose the backdrop behind the menus.",
-    L"Adjust the brightness of the theme behind the menus.",
+    L"Adjust the brightness behind menus. Game artwork has its own dimming control.",
     L"Pause the theme without hiding game artwork.",
     L"Preview effects and save motion presets.",
     L"Checks GitHub for a newer Tiramisu release at startup and shows what changed.",
@@ -245,7 +248,7 @@ constexpr const wchar_t* k_setting_help[] = {
     L"Sets the H.264 bitrate. Higher is sharper and needs more network headroom.",
     L"Sets the capture frame rate. Present follows the game's own frame rate.",
     L"Opens a form for feature requests and bug reports.",
-    L"Show artwork when you focus or hover over a game. Off keeps your theme.",
+    L"Show the selected game across Home, in a banner, or keep your own background.",
     L"Gently pan title art and respond to the pointer. Respects reduced motion.",
     L"Use the selected artwork to tint the focus ring and Play button.",
     L"Fade Home to artwork and a clock after 15 seconds. Press any button to wake.",
@@ -804,42 +807,7 @@ void draw_bumper_pill(float x, float y, float w, float h, const wchar_t* label) 
            DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
 }
 
-template <typename GetterFn>
-ID2D1Bitmap* get_cached_art_bitmap(const std::string& key_utf8,
-                                   std::unordered_map<std::string, gpu_cover>& map,
-                                   GetterFn getter) {
-  if (key_utf8.empty() || !g_ctx) return nullptr;
-  std::vector<uint8_t> bgra;
-  unsigned w = 0, h = 0;
-  uint64_t ver = 0;
-  auto it = map.find(key_utf8);
-  if (!getter(key_utf8, nullptr, &w, &h, &ver)) {
-    return (it != map.end()) ? it->second.bmp : nullptr;
-  }
-  if (it != map.end() && it->second.bmp && it->second.version == ver &&
-      it->second.w == w && it->second.h == h) {
-    return it->second.bmp;
-  }
-  if (!getter(key_utf8, &bgra, &w, &h, &ver) || w == 0 || h == 0) {
-    return nullptr;
-  }
-  D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
-      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
-                        D2D1_ALPHA_MODE_PREMULTIPLIED));
-  ID2D1Bitmap* bmp = nullptr;
-  if (SUCCEEDED(g_ctx->CreateBitmap(D2D1::SizeU(w, h), bgra.data(), w * 4,
-                                    props, &bmp))) {
-    auto& entry = map[key_utf8];
-    if (entry.bmp) entry.bmp->Release();
-    entry.accent = artwork_color(bgra.data(),w,h);
-    entry.bmp = bmp;
-    entry.version = ver;
-    entry.w = w;
-    entry.h = h;
-    return bmp;
-  }
-  return nullptr;
-}
+#include "dashboard_art_resources.inl"
 
 // Fetch or lazily upload a game's cover art bitmap to Direct2D
 ID2D1Bitmap* get_cover_bitmap(const std::string& key_utf8) {
@@ -862,13 +830,11 @@ void draw_clipped_cover(ID2D1Bitmap* bmp, float x, float y, float w, float h, fl
                         float opacity = 1.0f, bool bottom_scrim = false, bool tilted = false,
                         bool fit = false) {
   if (!bmp || !g_factory) return;
-  ID2D1RoundedRectangleGeometry* geom = nullptr;
-  D2D1_ROUNDED_RECT rr{{x, y, x + w, y + h}, rad, rad};
-  if (FAILED(g_factory->CreateRoundedRectangleGeometry(&rr, &geom))) return;
-
+  auto* geom = rounded_mask(w,h,rad);
+  if (!geom) return;
   D2D1_LAYER_PARAMETERS1 lp = D2D1::LayerParameters1(
       D2D1::RectF(x, y, x + w, y + h), geom, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-      D2D1::IdentityMatrix(), opacity, nullptr, D2D1_LAYER_OPTIONS1_NONE);
+      D2D1::Matrix3x2F::Translation(x,y), opacity, nullptr, D2D1_LAYER_OPTIONS1_NONE);
   g_ctx->PushLayer(lp, nullptr);
 
   const D2D1_SIZE_F bs = bmp->GetSize();
@@ -920,7 +886,6 @@ void draw_clipped_cover(ID2D1Bitmap* bmp, float x, float y, float w, float h, fl
   }
 
   g_ctx->PopLayer();
-  geom->Release();
 }
 
 // Keep Steam's blue accent on a matte canvas.
@@ -930,7 +895,7 @@ void draw_steam_background() {
 
 // Subtle scrim over the optional procedural background.
 void draw_ambient_background() {
-  if (motion::session.current().effect == motion::classic && trt_settings_bg_style() == 2) return;
+  if (motion::session.current().effect == motion::classic && style.background == 2) return;
   const D2D1_GRADIENT_STOP st[3] = {
       {0.0f, D2D1::ColorF(.03f,.035f,.05f,.74f)},
       {.55f, D2D1::ColorF(.03f,.035f,.05f,.55f)},
@@ -1434,8 +1399,8 @@ void draw_top_navigation() {
 // Bottom adaptive controller hint strip (ONLY drawn when controller active!)
 // Special badge keys: A/B/X/Y = Xbox face buttons; '<' = D-Pad L/R; 'T' = LT/RT;
 // 'L' = LB/RB; 'V' = View button. Dynamically measured so hints never overlap.
-void draw_controller_footer(const std::vector<std::pair<wchar_t, const wchar_t*>>& hints) {
-  if (!g_controller_active || hints.empty()) return;
+void draw_controller_footer(std::initializer_list<std::pair<wchar_t, const wchar_t*>> hints) {
+  if (!g_controller_active || !hints.size()) return;
   const float bar_h = sy(34.0f);
   const float y = g_h - bar_h - sy(10.0f);
   const float pad_side = sx(0.0f);
@@ -1447,28 +1412,16 @@ void draw_controller_footer(const std::vector<std::pair<wchar_t, const wchar_t*>
     if (key == L'V') return L"View";
     return nullptr;
   };
-  float total_w = pad_side * 2.0f;
-  std::vector<float> badge_ws(hints.size(), 0.0f);
-  std::vector<float> text_ws(hints.size(), 0.0f);
-  for (size_t i = 0; i < hints.size(); ++i) {
-    const wchar_t* pl = pill_label(hints[i].first);
-    badge_ws[i] = pl ? (measure_text_width(g_f_btn, pl) + sx(16.0f)) : sc(22.0f);
-    text_ws[i] = measure_text_width(g_f_small, hints[i].second);
-    total_w += badge_ws[i] + sx(8.0f) + text_ws[i];
-    if (i + 1 < hints.size()) total_w += item_gap;
-  }
-  const float max_w = g_w - sx(96);
-  const float bar_w = std::min(total_w, max_w);
-  const float start_x = sx(48);
-
-  float x = start_x + pad_side;
-  for (size_t i = 0; i < hints.size(); ++i) {
-    if (x + badge_ws[i] > start_x + bar_w - sx(10.0f)) break;
-    const wchar_t key = hints[i].first;
+  const float start_x = sx(48), bar_w = g_w-sx(96);
+  float x = start_x;
+  for (const auto& [key,label] : hints) {
     const wchar_t* pl = pill_label(key);
+    const float badge = pl ? measure_text_width(g_f_btn,pl)+sx(16) : sc(22);
+    if (x+badge > start_x+bar_w-sx(10)) break;
+    const float text = measure_text_width(g_f_small,label);
     if (pl) {
       const float ph = sy(22.0f);
-      draw_bumper_pill(x, y + (bar_h - ph) * 0.5f, badge_ws[i], ph, pl);
+      draw_bumper_pill(x, y + (bar_h - ph) * 0.5f, badge, ph, pl);
     } else {
       ID2D1SolidColorBrush* br = g_br_accent;
       bool dark = true;
@@ -1478,12 +1431,12 @@ void draw_controller_footer(const std::vector<std::pair<wchar_t, const wchar_t*>
       else if (key == L'Y') { br = g_br_xbox_y; dark = true; }
       draw_xbox_btn(x + sc(11.0f), y + bar_h * 0.5f, sc(10.5f), key, br, dark);
     }
-    const float tx = x + badge_ws[i] + sx(8.0f);
+    const float tx = x + badge + sx(8.0f);
     const float avail = std::max(0.0f, (start_x + bar_w - pad_side) - tx);
-    text_out_line(g_f_small, tx, y, std::min(text_ws[i] + sx(6.0f), avail), bar_h,
-                  hints[i].second, g_br_sub,
+    text_out_line(g_f_small, tx, y, std::min(text + sx(6.0f), avail), bar_h,
+                  label, g_br_sub,
                   DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    x = tx + text_ws[i] + item_gap;
+    x = tx + text + item_gap;
   }
 }
 
@@ -1546,7 +1499,7 @@ void draw_verdict_badge(float x, float y, float h) {
   if (owned) owned->Release();
 }
 
-dashboard_preferences style{};
+
 #include "dashboard_art.inl"
 
 // The same rectangles drive drawing and pointer input at every render scale.
@@ -2916,6 +2869,7 @@ void draw_setting_meter(int id, const wchar_t* value, float left, float y, float
 }
 
 #include "dashboard_preferences.inl"
+#include "dashboard_preference_input.inl"
 
 #include "dashboard_feedback.inl"
 
@@ -4509,6 +4463,15 @@ int ui_settings_step(int direction) {
   return g_set_selected;
 }
 
+int ui_settings_shortcut() {
+  if (g_set_nav.active_section()!=appearance_section || g_set_nav.in_sidebar())
+    return ui_settings_next_section();
+  const int page=appearance_page_at(g_set_nav.row_slot());
+  g_set_nav.open_appearance_page((page+1)%int(appearance_pages.size()));
+  ui_sfx_move();
+  return g_set_selected=g_set_nav.selected_row_id();
+}
+
 int ui_settings_next_section() {
   g_set_nav.cycle_section(1);
   g_set_selected = g_set_nav.selected_row_id();
@@ -4845,7 +4808,9 @@ int32_t ui_init(unsigned width, unsigned height, void* d2d_factory_v,
   // Explicit startup video and subsequent tab changes set their own reveal clocks.
   g_intro_t = g_tab_t = 10.0f;
   g_boot_was_active = false;
-  g_last_gen_ui = get_detected_console_info().is_last_gen;
+  const auto hardware = get_detected_console_info();
+  g_last_gen_ui = hardware.is_last_gen;
+  art_limits = dashboard_art_budget(hardware.generation);
   g_w = (float)width;
   g_h = (float)height;
   g_factory = (ID2D1Factory1*)d2d_factory_v;
@@ -4932,6 +4897,7 @@ int32_t ui_init(unsigned width, unsigned height, void* d2d_factory_v,
     ui_shutdown();
     return hr;
   }
+  style = dashboard_preferences_get();
   ui_apply_theme_if_dirty();
   const auto logo_properties = D2D1::BitmapProperties(
       D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
@@ -4952,6 +4918,9 @@ int32_t ui_init(unsigned width, unsigned height, void* d2d_factory_v,
 }
 
 void ui_shutdown() {
+  for (auto& mask : cover_masks) mask = {};
+  next_cover_mask = 0;
+  art_time = {};
   g_applied_theme = -1;
   g_applied_bg_style = -1;
   g_applied_bg_brightness = -1;
@@ -4983,6 +4952,8 @@ void ui_shutdown() {
   rel(g_logo_bmp);
   g_dissolve_atlas = nullptr;
   g_dashboard_text.clear();
+  card_glare = card_border = nullptr;
+  card_spotlight = nullptr;
   g_specular_rim = g_cover_scrim = g_ambient_scrim = nullptr;
   g_loader_scrim_lr = g_loader_scrim_bt = g_loader_scrim_top = nullptr;
   g_loader_wash = g_loader_fill = g_loader_fill_danger = g_loader_shimmer = nullptr;
@@ -5054,7 +5025,7 @@ void update_title_for_frame(float dt) {
     }
   }
   const bool immersive = console_ui.open() && !console_ui.drawer() && console_ui.page != console_page::guide;
-  const int mode = immersive ? 2 : games ? trt_settings_title_background() : 0;
+  const int mode = immersive ? 2 : games ? style.titles : 0;
   int hover = -1;
   const bool scrolling = library ? library_rows.progress < 1 : home_rows.progress < 1;
   if ((mode || library) && !console_ui.open() && !scrolling && !g_controller_active && g_delete_confirm_idx < 0 &&
@@ -5609,34 +5580,7 @@ ui_click ui_hit_test(int x, int y) {
       }
     }
   } else if (g_screen == UI_SETTINGS) {
-    const preference_layout layout;
-    g_set_nav.set_visible_rows(settings_window);
-    if (layout.category(k_settings_reset_sidebar_idx).contains(float(x),float(y)))
-      return {ui_click_type::reset_settings,0};
-    for (int i=0;i<k_settings_section_count;++i) {
-      if (layout.category(i).contains(float(x),float(y))) {
-        g_set_nav.select_section(i,true);
-        return {ui_click_type::select_settings_section,k_settings_section_defs[i].rows[0]};
-      }
-    }
-    const auto& group = k_settings_section_defs[g_set_nav.active_section()];
-    const int first = g_set_nav.scroll_offset();
-    for (int slot=first;slot<std::min(group.row_count,first+settings_window);++slot) {
-      const auto b = layout.row(slot-first);
-      const int id = group.rows[slot];
-      if (!b.contains(float(x),float(y)) || id<0 || id>=int(g_set_rows.size())) continue;
-      g_set_nav.sync_to_row_id(id,true);
-      const auto& row = g_set_rows[id];
-      if ((row.is_choice || row.is_int) && !row.is_bool && id!=26 && id!=k_feedback_setting_row) {
-        const float track = layout.track_start(b);
-        if (row.is_int && x>=track-sc(6) && x<=track+layout.track_width()+sc(6))
-          return {ui_click_type::set_slider,id,slider_range(id).value_at((x-track)/layout.track_width())};
-        if (x>=b.x+b.w-sx(244) && x<(row.is_int ? track : b.x+b.w-sx(193)))
-          return {ui_click_type::setting_less,id};
-        if (x>=b.x+b.w-sx(58)) return {ui_click_type::setting_more,id};
-      }
-      return {ui_click_type::select_setting,id};
-    }
+    return hit_preferences(x,y);
   }
   return {ui_click_type::none, 0};
 }
@@ -6129,8 +6073,11 @@ void ui_overlay_composite_fallback() {
 
 void ui_render() {
 #ifdef TRT_DASHBOARD_MOTION_VISUAL_TEST
-  if (g_ctx && g_swap && !g_quick_menu)
+  if (g_ctx && g_swap && !g_quick_menu) {
+    style = dashboard_preferences_get();
+    art_time.begin(GetTickCount64(),art_limits);
     compare_dashboard_interactions();
+  }
 #endif
   if (!g_ctx || !g_swap) return;
   const ULONGLONG now_ms = GetTickCount64();
@@ -6139,6 +6086,7 @@ void ui_render() {
                                     0.001f, 0.05f)
                        : 0.016f;
   g_last_frame_ms = now_ms;
+  art_time.begin(now_ms,art_limits);
   motion::delta = dt;
   ripple_time += dt;
   if (g_controller_active) {
@@ -6161,7 +6109,7 @@ void ui_render() {
   if (interrupted || stale) console_ui.close();
   if (interrupted) console_ui.intro = 0;
   console_ui.advance(dt, !interrupted && g_screen == UI_SHELF && !g_games.empty() &&
-                     style.gallery && trt_settings_title_background() == 2 &&
+                     style.gallery && style.titles == 2 &&
                      !boot_anim_is_active(),motion::reduced());
   g_anim_time += dt;
   if (motion::reduced()) {
@@ -6376,6 +6324,7 @@ void ui_render() {
 
     t_host_draw = false;
     const auto drawn = g_ctx->EndDraw();
+    retire_dashboard_art();
     static HRESULT last_draw = S_OK;
     if (FAILED(drawn) && drawn != last_draw) {
       char line[120];

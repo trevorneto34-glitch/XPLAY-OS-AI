@@ -3018,7 +3018,7 @@ void sync_settings_rows() {
   wcscpy(g_set_rows[i].label, L"Color theme");
   g_set_rows[i].is_bool = false; g_set_rows[i].is_choice = true;
   g_set_rows[i].is_int = false;
-  wcscpy(g_set_rows[i].value, k_theme_choices[std::clamp(s.theme_preset, 0, 8)]);
+  wcscpy(g_set_rows[i].value, k_theme_choices[std::clamp(longan::motion::theme_index(s.theme_preset), 0, 8)]);
   ++i;
   // 23 Background style
   wcscpy(g_set_rows[i].label, L"Theme background");
@@ -3219,7 +3219,7 @@ void apply_settings_rows() {
       else s.texture_quality = 2;
     } else if (i == 20) s.fsb_decode = (wcscmp(r.value, L"1") == 0);
     else if (i == 21) s.crash_report = (wcscmp(r.value, L"1") == 0);
-    else if (i == 22) {
+    else if (i == 22 && g_set_selected==22) {
       for (int k = 0; k < 9; ++k)
         if (wcscmp(r.value, k_theme_choices[k]) == 0) { s.theme_preset = k; break; }
     } else if (i == 23) {
@@ -3269,17 +3269,26 @@ void apply_settings_rows() {
       else s.record_fps = 0;
     }
   }
-  if (!s.crash_report) longan::telemetry_purge_queue(g_local_state);
+  if (g_set_selected==21 && !s.crash_report) longan::telemetry_purge_queue(g_local_state);
   if (!longan::settings_store(s, g_local_state)) {
     sync_settings_rows();
     longan::ui_set_settings(g_set_rows, g_set_count, g_set_selected);
     longan::ui_toast(L"Could not save settings. Check free storage.", 4.0f);
     return;
   }
-  apply_bridge_launch_settings();
+  if (g_set_selected==22 && longan::motion::session.applied.theme>=0) {
+    auto current=longan::motion::session.applied;
+    current.theme=-1;
+    if (longan::motion::write_config(0,current)) longan::motion::session.applied=current;
+    else longan::ui_toast(L"Motion preset still controls the color theme.",3.f);
+  }
+  const auto& appearance=longan::k_settings_section_defs[longan::appearance_section];
+  const auto end=appearance.rows.begin()+appearance.row_count;
+  const bool visual=std::find(appearance.rows.begin(),end,g_set_selected)!=end;
+  if (!visual) apply_bridge_launch_settings();
   sync_settings_rows();
   longan::ui_set_settings(g_set_rows, g_set_count, g_set_selected);
-  longan::ui_toast(L"Settings saved", 2.0f);
+  if (!visual) longan::ui_toast(L"Settings saved", 2.0f);
   longan::log_line("settings: saved from the TV dashboard");
 }
 
@@ -3356,6 +3365,7 @@ bool edit_setting_row(int dir) {
     const auto range = longan::slider_range(g_set_selected);
     if (range.low==range.high) return false;
     const int v = std::clamp(_wtoi(r.value)+dir*range.step,range.low,range.high);
+    if (v==_wtoi(r.value)) return false;
     swprintf(r.value, 64, L"%d", v);
     return true;
   }
@@ -3372,7 +3382,7 @@ static void TRT_GUEST_ABI host_builtin_log_u32(unsigned tag, unsigned value) {
   longan::log_line(line);
 }
 static unsigned TRT_GUEST_ABI host_builtin_query_build(void) {
-  return 0x00020000u;  // runtime ABI 0.2 (package manifest 0.2.64.0)
+  return 0x00020000u;  // runtime ABI 0.2 (package manifest 0.2.65.0)
 }
 
 #ifdef _WIN32
@@ -4701,6 +4711,13 @@ struct tiramisu_host
         break;
       case longan::ui_click_type::delete_game:
         handle_delete_game(hit.index);
+        break;
+      case longan::ui_click_type::choose_theme:
+        if (g_set_count>22 && hit.value>=0 && hit.value<int(std::size(k_theme_choices))) {
+          g_set_selected=22;
+          wcscpy(g_set_rows[22].value,k_theme_choices[hit.value]);
+          apply_settings_rows();
+        }
         break;
       case longan::ui_click_type::set_slider:
         if (hit.index>=0 && hit.index<g_set_count && g_set_rows[hit.index].is_int) {
@@ -6409,7 +6426,7 @@ struct tiramisu_host
             // Zone 0 (Sidebar): Categories + Reset Defaults; Right/A enters rows, B -> Home.
             // Zone 1 (Rows): Scrollable list; Up/Down moves, L/R adjusts choices/ints
             // (Left on bool/action returns to Sidebar), A toggles/opens, B -> Sidebar.
-            // LT / RT (and X) jump prev / next section from anywhere.
+            // Triggers change sections. X cycles groups within Appearance.
             static bool lt_sec_was = false, rt_sec_was = false;
             const bool want_lt_sec = pad_ok && xs.Gamepad.bLeftTrigger > 120;
             const bool want_rt_sec = pad_ok && xs.Gamepad.bRightTrigger > 120;
@@ -6418,7 +6435,8 @@ struct tiramisu_host
               longan::ui_set_settings(g_set_rows, g_set_count, g_set_selected);
             }
             if ((want_rt_sec && !rt_sec_was) || (want_x && !x_btn)) {
-              g_set_selected = longan::ui_settings_next_section();
+              g_set_selected = want_rt_sec ? longan::ui_settings_next_section()
+                                           : longan::ui_settings_shortcut();
               longan::ui_set_settings(g_set_rows, g_set_count, g_set_selected);
             }
             lt_sec_was = want_lt_sec;

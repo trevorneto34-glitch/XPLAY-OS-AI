@@ -114,6 +114,7 @@ int ui_console_hit(int x, int y);
 void ui_console_steam(bool friends);
 int ui_settings_step(int direction);
 int ui_settings_next_section();
+int ui_settings_shortcut();
 int ui_settings_prev_section();
 settings_nav_action ui_settings_nav_vertical(int dir);
 settings_nav_action ui_settings_nav_horizontal(int dir, bool current_row_adjustable);
@@ -295,7 +296,7 @@ enum class ui_click_type {
   game_details,
   dashboard_guide,
   library_sources, library_manage,
-  setting_less, setting_more, set_slider,
+  setting_less, setting_more, set_slider, choose_theme,
   library_filter,
   install_usb_game,
   pick_usb_folder,

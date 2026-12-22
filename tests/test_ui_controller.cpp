@@ -13,6 +13,7 @@
 #include "../src/host/ui_controller.h"
 
 #include "../src/host/dashboard_console.h"
+#include "../src/host/dashboard_art_budget.h"
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -354,7 +355,65 @@ static void test_console() {
   CHECK(log.titles["Test"].seconds==2,"play time excludes hidden and suspended frames");
 }
 
+static void test_appearance_pages() {
+  using namespace longan;
+  settings_nav_state nav;
+  int expected=0;
+  for (int p=0;p<int(appearance_pages.size());++p) {
+    const auto page=appearance_pages[p];
+    nav.open_appearance_page(p);
+    CHECK(nav.active_section()==appearance_section && !nav.in_sidebar() &&
+          nav.row_slot()==expected, "appearance jump focuses first row");
+    for (;expected<page.end;++expected) {
+      CHECK(appearance_page_at(nav.row_slot())==p && nav.row_slot()==expected, "D-pad reaches each page row");
+      nav.step_vertical(1);
+    }
+    if (p<2) CHECK(appearance_page_at(nav.row_slot())==p+1,"Down crosses to next panel");
+  }
+  CHECK(expected==12 && nav.selected_row_id()==46,"short startup is the last setting");
+  nav.open_appearance_page(1);
+  nav.step_vertical(-1);
+  CHECK(nav.selected_row_id()==24 && appearance_page_at(nav.row_slot())==0,"Up returns to brightness");
+  nav.sync_to_row_id(42);
+  CHECK(appearance_page_at(nav.row_slot())==1,"direct navigation shows game art");
+  nav.back();
+  CHECK(nav.in_sidebar() && nav.active_section()==appearance_section,"back to Appearance");
+}
+
+static void test_dashboard_art_limits() {
+  using namespace longan;
+  using gen=xbox_console_generation;
+  struct slot { uint64_t last_used; };
+  for (auto target : {gen::xbox_one,gen::xbox_one_s,gen::xbox_one_x,
+                      gen::xbox_series_s,gen::xbox_series_x,gen::unknown}) {
+    const auto budget=dashboard_art_budget(target);
+    art_clock clock;
+    std::unordered_map<int,slot> entries;
+    unsigned retired=0;
+    bool valid=true;
+    for (unsigned frame=0;frame<300;++frame) {
+      clock.begin(frame*16,budget);
+      for (unsigned i=0;i<budget.uploads;++i) valid &= clock.admit();
+      valid &= !clock.admit();
+      for (unsigned item=0;item<16;++item) entries[frame*4+item]={clock.frame};
+      trim_dashboard_art(entries,budget.covers,clock.frame,[&](slot& s){
+        valid &= s.last_used<clock.frame;
+        ++retired;
+      });
+      valid &= entries.size()<=budget.covers && entries.count(frame*4+15);
+    }
+    CHECK(valid && retired+entries.size()==1212,"retirement protects visible art and bounds residency");
+    std::unordered_map<int,slot> heroes{{0,{2}},{1,{1}},{2,{3}}};
+    trim_dashboard_art(heroes,2,3,[](slot&){});
+    CHECK(!heroes.count(1) && heroes.size()==2,"evict oldest unused art first");
+    trim_dashboard_art(heroes,0,3,[](slot&){});
+    CHECK(heroes.size()==1 && heroes.count(2),"allow current draw to finish before reclaiming");
+  }
+}
+
 int main() {
+  test_appearance_pages();
+  test_dashboard_art_limits();
   test_console();
   test_home_lineup();
   test_vertical_games();

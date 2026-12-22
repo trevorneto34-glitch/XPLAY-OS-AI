@@ -93,6 +93,12 @@ int main() {
   s.log_lines = 30;
   s.deferred_vmem_threshold_mb = 32;
   longan::settings_store(s, root);
+  const auto appearance=longan::dashboard_preferences_get();
+  CHECK(appearance.preset==longan::trt_settings_theme_preset() &&
+        appearance.background==longan::trt_settings_bg_style() &&
+        appearance.brightness==longan::trt_settings_bg_brightness() &&
+        !appearance.animate && !appearance.drift && appearance.titles==1 && appearance.dim==30,
+        "dashboard frame snapshot agrees with settings");
   CHECK(read_file(root + "/settings.ini").find("mouse_speed=88") !=
             std::string::npos,
         "settings.ini written");

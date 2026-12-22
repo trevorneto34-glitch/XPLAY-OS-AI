@@ -1772,7 +1772,9 @@ int trt_settings_bg_brightness() {
 dashboard_preferences dashboard_preferences_get() {
   std::lock_guard<std::mutex> lk(g_mu);
   return {g_base.art_drift && g_base.bg_motion, g_base.art_accent, g_base.idle_gallery,
-          g_base.nav_haptics && g_base.pad_vibration, g_base.art_dim, g_base.sound_pack};
+          g_base.nav_haptics && g_base.pad_vibration, g_base.art_dim, g_base.sound_pack,
+          g_live.theme_preset, g_live.bg_style, g_live.bg_brightness, g_live.title_background,
+          g_live.bg_motion};
 }
 
 int trt_settings_title_background() {

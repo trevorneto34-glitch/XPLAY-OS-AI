@@ -1,9 +1,21 @@
+#include "dashboard_appearance.inl"
+
 // One layout for pointer, controller and the TV-safe 1440 x 810 canvas.
 struct preference_layout {
+  const bool appearance = g_set_nav.active_section()==appearance_section;
+  const appearance_layout art{appearance_page_at(g_set_nav.row_slot())};
+  int first_slot() const {
+    return appearance ? appearance_pages[art.page].first : g_set_nav.scroll_offset();
+  }
+  int end_slot() const {
+    return appearance ? appearance_pages[art.page].end :
+        std::min(k_settings_section_defs[g_set_nav.active_section()].row_count,first_slot()+settings_window);
+  }
   dashboard_box category(int i) const {
     return {sx(48), sy(i == k_settings_reset_sidebar_idx ? 673 : 200 + 60*i), sx(282), sy(54)};
   }
   dashboard_box row(int slot) const {
+    if (appearance) return art.row(slot);
     return {sx(382),sy(194 + slot*74),sx(590),sy(70)};
   }
   float track_start(dashboard_box b) const { return b.x+b.w-sx(207); }
@@ -16,30 +28,10 @@ void draw_preference_preview(int section, int id, bool reset) {
   const preference_layout layout;
   const float x = layout.edge(), w = layout.width(), y = sy(196), h = sy(204);
   const float cx=x+w*.5f, cy=y+h*.5f;
-  const bool art = !reset && (section == 1 || section == 2) &&
-      g_selected >= 0 && g_selected < int(g_games.size()) &&
-      (section == 1 || trt_settings_title_background() != 0);
+  const bool art = !reset && section==1 && g_selected>=0 && g_selected<int(g_games.size());
   auto* picture = art ? get_hero_bitmap(g_games[g_selected].key_utf8) : nullptr;
-  if (art && !picture) picture = get_cover_bitmap(g_games[g_selected].key_utf8);
   if (picture) {
-    const bool appearance = section == 2;
-    const bool banner = appearance && trt_settings_title_background()==1;
-    fill_rrect(x,y,w,h,sc(10),g_br_glass);
-    draw_clipped_cover(picture,x,y,w,banner ? h*.64f : h,sc(10),1,true);
-    if (appearance) {
-      const float dim = std::clamp(float(std::wcstol(g_set_rows[44].value,nullptr,10))*.01f,0.f,.65f);
-      g_br_ink->SetOpacity(dim);
-      fill_rrect(x,y,w,h,sc(10),g_br_ink);
-      g_br_ink->SetOpacity(1);
-      const int count = std::min(4,int(g_games.size()));
-      const float tw = sx(80), th = sy(37);
-      for (int i=0;i<count;++i) {
-        const float tx=x+sx(12+86*i), ty=y+h-sy(49);
-        auto* card = get_cover_bitmap(g_games[(g_selected+i)%g_games.size()].key_utf8);
-        if (card) draw_clipped_cover(card,tx,ty,tw,th,sc(3),1,false,false,true);
-        if (!i) stroke_rrect(tx-sc(1),ty-sc(1),tw+sc(2),th+sc(2),sc(4),g_br_accent,sc(2));
-      }
-    }
+    draw_clipped_cover(picture,x,y,w,h,sc(10),1,true);
     stroke_rrect(x,y,w,h,sc(10),g_br_border_hi,sc(1));
   } else if (section == 3 && !reset) {
     const bool mute = std::wcscmp(g_set_rows[45].value,L"Silent")==0;
@@ -64,27 +56,11 @@ void draw_preference_preview(int section, int id, bool reset) {
   const wchar_t* dependency = nullptr;
   auto off=[](int row) { return g_set_rows[row].value[0]==L'0'; };
   if (describing && id==4) dependency=L"Read only";
-  if (describing && (id==40 || id==41 || id==44) && !trt_settings_title_background())
-    dependency=L"Choose Banner or Full screen under Title background.";
-  else if (describing && id==40 && off(25)) dependency=L"Turn on Background animation to use this.";
   if (describing && id==43 && off(3)) dependency=L"Turn on Controller vibration to use this.";
-  if (describing && id==46 && off(28)) dependency=L"Turn on Play startup animation to use this.";
-  if (describing && id==42 && trt_settings_title_background()!=2) dependency=L"Choose Full screen under Title background.";
   if (dependency) text_out(g_f_small,x,sy(664),w,sy(60),dependency,g_br_accent);
 }
 
-void draw_settings_screen() {
-  if (motion::session.editing) { draw_motion_panel(); return; }
-  const preference_layout layout;
-  g_set_nav.set_visible_rows(settings_window);
-  const int section = selected_settings_section();
-  const auto& group = k_settings_section_defs[section];
-  const bool sidebar = g_set_nav.in_sidebar();
-  const bool reset = g_set_nav.on_reset_button();
-  const int first = g_set_nav.scroll_offset();
-  const int end = std::min(group.row_count,first+settings_window);
-  const float x = layout.row(0).x;
-  const float width = layout.row(0).w;
+void draw_preference_rail(const preference_layout& layout,int section,bool sidebar,bool reset) {
   text_out_line(g_f_stat,sx(60),sy(103),sx(280),sy(66),L"Settings",g_br_white);
   fill_rrect(sx(354),sy(117),sc(1),sy(604),0,g_br_border);
   for (int i=0;i<k_settings_sidebar_item_count;++i) {
@@ -101,27 +77,15 @@ void draw_settings_screen() {
                   restore ? L"Restore defaults" : k_settings_section_defs[i].title,ink,
                   DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
   }
-  if (int(g_set_rows.size()) < k_settings_total_rows) return;
-  static int last_section=-1;
-  static float reveal=0;
-  if (last_section!=section) { reveal=0; last_section=section; }
-  reveal=std::min(.24f,reveal+motion::delta);
-  anim_scope slide(reveal,0,.18f,sx(12),0);
-  if (!slide.visible) return;
-  text_out_line(g_f_hero_md,x+sx(16),sy(111),width-sx(112),sy(56),group.title,g_br_white);
-  if (group.row_count>settings_window) {
-    const auto range=std::to_wstring(first+1)+L"–"+std::to_wstring(end)+L" of "+std::to_wstring(group.row_count);
-    text_out_line(g_f_small,x+width-sx(128),sy(114),sx(112),sy(56),range.c_str(),g_br_sub,
-                  DWRITE_TEXT_ALIGNMENT_TRAILING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    const float track=sy(74*settings_window-4), unit=track/group.row_count;
-    fill_rrect(x+width+sx(9),sy(194),sc(3),track,sc(1),g_br_pill_bg);
-    fill_rrect(x+width+sx(9),sy(194)+first*unit,sc(3),settings_window*unit,sc(1),g_br_accent);
-  }
+}
+
+int draw_preference_rows(const preference_layout& layout,const settings_section_def& group,bool sidebar) {
+  const int first=layout.first_slot(), end=layout.end_slot();
   int preview = sidebar ? -1 : g_set_selected;
   for (int slot=first;slot<end;++slot) {
     const int id=group.rows[slot];
     const auto& r=g_set_rows[id];
-    const auto b=layout.row(slot-first);
+    auto b=layout.row(slot-first);
     const bool sel=!sidebar && id==g_set_selected;
     const bool hover=b.hover();
     const bool lit=sel || hover;
@@ -130,6 +94,10 @@ void draw_settings_screen() {
     if (sel) stroke_rrect(b.x,b.y,b.w,b.h,sc(8),g_br_accent,sc(2.5f));
     if (slot>first && !lit && (sidebar || group.rows[slot-1]!=g_set_selected))
       fill_rrect(b.x+sx(16),b.y-sy(2),b.w-sx(32),sc(1),0,g_br_border);
+    if (id==22) {
+      draw_theme_choices(layout.art);
+      b.h=sy(68);
+    }
     const float edge=b.x+b.w-sx(18), middle=b.y+b.h*.5f;
     const float value_w=sx(r.is_bool ? 88 : r.is_int ? 218 : 210);
     text_out_line(g_f_nav,b.x+sx(16),b.y,b.w-sx(42)-value_w,b.h,r.label,g_br_white,
@@ -141,10 +109,14 @@ void draw_settings_screen() {
       fill_rrect(edge-(on?sc(24):sc(47)),middle-sc(10.5f),sc(21),sc(21),sc(11),on?g_br_ink:g_br_white);
     } else {
       const bool open = id==26 || id==k_feedback_setting_row;
-      std::wstring value = r.value;
-      if (value==L"Native (0x0)") value=L"Native";
-      if (value==L"auto") value=L"Auto";
-      if (id==13) value = value==L"0" ? L"Uncapped" : value+L" fps";
+      const wchar_t* value = r.value;
+      wchar_t fps[32]{};
+      if (!std::wcscmp(value,L"Native (0x0)")) value=L"Native";
+      if (!std::wcscmp(value,L"auto")) value=L"Auto";
+      if (id==13) {
+        swprintf(fps,32,L"%ls fps",r.value);
+        value = r.value[0]==L'0' ? L"Uncapped" : fps;
+      }
       if (open) value=L"Open   ›";
       if (r.is_int) draw_setting_meter(id,r.value,layout.track_start(b),middle,layout.track_width());
       if (lit && !open && (r.is_choice || r.is_int)) {
@@ -153,16 +125,70 @@ void draw_settings_screen() {
         text_out_line(g_f_h2,edge-sx(18),b.y,sx(18),b.h,L"›",g_br_accent,
                       DWRITE_TEXT_ALIGNMENT_TRAILING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
       }
-      text_out_line(g_f_body,edge-value_w+sx(18),b.y,value_w-sx(38),b.h,value.c_str(),
+      text_out_line(g_f_body,edge-value_w+sx(18),b.y,value_w-sx(38),b.h,value,
                     lit ? g_br_accent:g_br_sub,DWRITE_TEXT_ALIGNMENT_TRAILING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     }
   }
-  draw_preference_preview(section,preview,reset);
+  return preview;
+}
+
+void draw_settings_screen() {
+  if (motion::session.editing) { draw_motion_panel(); return; }
+  const preference_layout layout;
+  g_set_nav.set_visible_rows(settings_window);
+  const int section = selected_settings_section();
+  const auto& group = k_settings_section_defs[section];
+  const bool sidebar = g_set_nav.in_sidebar();
+  const bool reset = g_set_nav.on_reset_button();
+  const int first = layout.first_slot(), end = layout.end_slot();
+  const float x = layout.row(0).x;
+  const float width = layout.row(0).w;
+  draw_preference_rail(layout,section,sidebar,reset);
+  if (int(g_set_rows.size()) < k_settings_total_rows) return;
+  static int last_section=-1;
+  static float reveal=0;
+  if (last_section!=section) { reveal=0; last_section=section; }
+  reveal=std::min(.24f,reveal+motion::delta);
+  anim_scope slide(reveal,0,.18f,sx(12),0);
+  if (!slide.visible) return;
+  text_out_line(g_f_hero_md,x+sx(16),sy(111),width-sx(112),sy(56),group.title,g_br_white);
+  if (layout.appearance) draw_appearance_tabs(layout.art);
+  else if (group.row_count>settings_window) {
+    const auto range=std::to_wstring(first+1)+L"–"+std::to_wstring(end)+L" of "+std::to_wstring(group.row_count);
+    text_out_line(g_f_small,x+width-sx(128),sy(114),sx(112),sy(56),range.c_str(),g_br_sub,
+                  DWRITE_TEXT_ALIGNMENT_TRAILING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    const float track=sy(74*settings_window-4), unit=track/group.row_count;
+    fill_rrect(x+width+sx(9),sy(194),sc(3),track,sc(1),g_br_pill_bg);
+    fill_rrect(x+width+sx(9),sy(194)+first*unit,sc(3),settings_window*unit,sc(1),g_br_accent);
+  }
+  // Only move the short list. Keep the heading and preview anchored when
+  // crossing a page boundary, including during rapid D-pad repeat.
+  static int previous_page=-1;
+  static float page_age=1.f, direction=0;
+  const int page=layout.appearance ? layout.art.page : -1;
+  if (previous_page!=page) {
+    page_age=(page<0 || previous_page<0) ? 1.f : 0.f;
+    direction=page>previous_page ? 1.f : -1.f;
+    previous_page=page;
+  }
+  page_age=std::min(1.f,page_age+motion::delta);
+  int preview=-1;
+  if (page_age<.115f && !motion::reduced()) {
+    const float dx=sx(15)*direction*(1-ease_out_quart(page_age/.115f));
+    motion_transform advance(D2D1::Matrix3x2F::Translation(dx,0));
+    preview=draw_preference_rows(layout,group,sidebar);
+  } else preview=draw_preference_rows(layout,group,sidebar);
+  if (layout.appearance && !reset) draw_appearance_preview(layout.art.page,preview);
+  else draw_preference_preview(section,preview,reset);
   if (g_controller_active) {
     const auto& r=g_set_rows[g_set_nav.selected_row_id()];
     const wchar_t* action=reset ? L"Restore" : sidebar ? L"Select" : r.is_bool ? L"Toggle" :
                            g_set_selected==26 || g_set_selected==k_feedback_setting_row ? L"Open" : L"Change";
-    if (!sidebar && (r.is_int || r.is_choice))
+    if (layout.appearance && !sidebar) {
+      if (r.is_int || (r.is_choice && g_set_selected!=26))
+        draw_controller_footer({{L'<',L"Adjust"},{L'X',L"Next group"},{L'B',L"Back"}});
+      else draw_controller_footer({{L'A',action},{L'X',L"Next group"},{L'B',L"Back"}});
+    } else if (!sidebar && (r.is_int || r.is_choice))
       draw_controller_footer({{L'<',L"Adjust"},{L'T',L"Change section"},{L'B',L"Back"}});
     else if (!sidebar && g_set_selected==4)
       draw_controller_footer({{L'T',L"Change section"},{L'B',L"Back"}});

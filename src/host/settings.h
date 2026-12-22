@@ -238,6 +238,8 @@ bool trt_settings_bg_motion();
 struct dashboard_preferences {
   bool drift, accent, gallery, haptics;
   int dim, sounds;
+  int preset, background, brightness, titles;
+  bool animate;
 };
 dashboard_preferences dashboard_preferences_get();
 int trt_settings_title_background();

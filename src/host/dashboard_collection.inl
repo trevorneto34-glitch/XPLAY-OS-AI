@@ -106,6 +106,8 @@ void draw_library_screen() {
   }
   const library_tiles tiles;
   const int first=tiles.first();
+  // On a cold page reserve a slot for the focused cover ahead of its neighbors.
+  auto* focused=get_cover_bitmap(game->key_utf8);
   g_ctx->PushAxisAlignedClip({tiles.x-sc(10),tiles.y-sc(10),g_w-tiles.x+sc(10),tiles.bottom},
                             D2D1_ANTIALIAS_MODE_ALIASED);
   for (int i=first;i<tiles.end();++i) {
@@ -119,7 +121,7 @@ void draw_library_screen() {
     if (!rise.visible) continue;
     motion_transform tilt(card_tilt(b.x,b.y,b.w,b.h,sel));
     fill_rrect(b.x,b.y,b.w,b.h,sc(9),g_br_ink);
-    if (auto* cover=get_cover_bitmap(g_games[i].key_utf8))
+    if (auto* cover=sel ? focused : get_cover_bitmap(g_games[i].key_utf8))
       draw_clipped_cover(cover,b.x,b.y,b.w,b.h,sc(9),sel?1.f:.87f,false,false,true);
     else text_out_line(g_f_h2,b.x+sx(16),b.y,b.w-sx(32),b.h,g_games[i].name.c_str(),g_br_white,
                        DWRITE_TEXT_ALIGNMENT_CENTER,DWRITE_PARAGRAPH_ALIGNMENT_CENTER,true);

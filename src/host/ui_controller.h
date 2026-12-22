@@ -418,7 +418,7 @@ inline constexpr std::array<settings_section_def, k_settings_section_count>
         {L"Appearance",
          L"Choose a theme and see how game artwork will look on Home.",
          12,
-         {22, 23, 25, k_title_background_row, 40, 41, 44, 42, 24, 26, 28, 46}},
+         {22, 23, 25, 24, k_title_background_row, 40, 41, 44, 42, 26, 28, 46}},
         {L"Audio",
          L"Choose menu sounds and adjust the delay between game action and audio.",
          3,
@@ -452,6 +452,23 @@ enum class settings_nav_action : int {
   exit_to_home = 6,
 };
 
+// The D-pad crosses page boundaries naturally. X and pointer shortcuts
+// land on the first setting without activating it.
+inline constexpr int appearance_section = 2;
+struct appearance_page {
+  const wchar_t* title;
+  int first, end;
+};
+inline constexpr std::array<appearance_page,3> appearance_pages{{
+    {L"Theme",0,4}, {L"Game art",4,9}, {L"Motion",9,12}
+}};
+static_assert(appearance_pages.back().end==k_settings_section_defs[appearance_section].row_count);
+constexpr int appearance_page_at(int slot) {
+  for (int i=0;i<int(appearance_pages.size());++i)
+    if (slot<appearance_pages[i].end) return i;
+  return 0;
+}
+
 class settings_nav_state {
  public:
   settings_focus_zone zone() const { return zone_; }
@@ -470,6 +487,13 @@ class settings_nav_state {
     const auto& sec = k_settings_section_defs[active_section_];
     const int slot = std::clamp(row_slot_, 0, sec.row_count - 1);
     return sec.rows[slot];
+  }
+
+  void open_appearance_page(int page) {
+    if (page<0 || page>=int(appearance_pages.size())) return;
+    select_section(appearance_section,true);
+    row_slot_=appearance_pages[page].first;
+    clamp_scroll();
   }
 
   void set_visible_rows(int vis) {

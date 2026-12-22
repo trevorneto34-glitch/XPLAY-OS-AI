@@ -3490,9 +3490,10 @@ void swapchain_render_frame(double t, bool draw_background) {
     return;
   }
 
-  const int preset = motion::theme_index(trt_settings_theme_preset());
+  const auto prefs = dashboard_preferences_get();
+  const int preset = motion::theme_index(prefs.preset);
   const auto& theme = trt_theme_at(preset);
-  const bool animate = trt_settings_bg_motion();
+  const bool animate = prefs.animate;
   const bool custom_background = motion::session.current().effect != motion::classic;
   bool drawn = false;
   if (custom_background) {
@@ -3505,8 +3506,8 @@ void swapchain_render_frame(double t, bool draw_background) {
     // Let the dashboard present and process input while bytecode is compiling.
     g_ctx->ClearRenderTargetView(g_rtv.get(), clear);
   } else if (!drawn) {
-    g_classic_background.draw(t, preset, std::clamp(trt_settings_bg_style(), 0, 7),
-        std::clamp(trt_settings_bg_brightness(), 50, 100), animate && !motion::reduced());
+    g_classic_background.draw(t, preset, std::clamp(prefs.background, 0, 7),
+        std::clamp(prefs.brightness, 50, 100), animate && !motion::reduced());
   }
   if (motion::gallery_page >= 1 || drawn)
     motion::gpu.gallery(g_device.get(), g_ctx.get(), g_rtv.get(), g_w, g_h, float(t),
