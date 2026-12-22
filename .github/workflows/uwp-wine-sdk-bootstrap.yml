@@ -87,7 +87,12 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x "$HOME/uwp-crossbuild/scripts/fetch-sdk.sh"
+          set +e
           xvfb-run -a --server-args="-screen 0 1280x1024x24" "$HOME/uwp-crossbuild/scripts/fetch-sdk.sh" 2>&1 | tee fetch-sdk.log
+          sdk_status=${PIPESTATUS[0]}
+          set -e
+          find "$UWP_SDK_WORK/layout/Installers" -maxdepth 1 -type f -printf '%f\\n' | sort | tee layout-inventory.txt
+          exit "$sdk_status"
 
       - name: Validate complete UWP toolchain prerequisites
         shell: bash
@@ -106,6 +111,7 @@ jobs:
           name: uwp-wine-sdk-bootstrap-report
           path: |
             fetch-sdk.log
+            layout-inventory.txt
             uwp-dependencies.txt
             wine-msxml6-registry.txt
           if-no-files-found: ignore
