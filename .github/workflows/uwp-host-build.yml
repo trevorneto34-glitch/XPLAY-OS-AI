@@ -105,17 +105,17 @@ jobs:
           from pathlib import Path
           p = Path.home() / "uwp-crossbuild/scripts/fetch-sdk.sh"
           s = p.read_text()
-          start = s.index('\\trm -rf "$STAGE"\\n')
-          end_marker = '\\tcp -a "$STAGE/Windows Kits" "$SDK_ROOT/"'
+          start = s.index('\trm -rf "$STAGE"\\n')
+          end_marker = '\tcp -a "$STAGE/Windows Kits" "$SDK_ROOT/"'
           end = s.index(end_marker, start) + len(end_marker)
-          replacement = '''\\trm -rf "$STAGE"
-          \\tmkdir -p "$STAGE"
-          \\tlog="$WORK/msi-extract-${msi// /_}.log"
-          \\tmsiextract --directory "$STAGE" "$WORK/layout/Installers/$msi" >"$log" 2>&1 ||
-          \\t  die "msiextract failed for $msi: $(tail -40 "$log")"
-          \\tkits_dir="$(find "$STAGE" -type d -name 'Windows Kits' -print -quit)"
-          \\t[[ -n "$kits_dir" ]] || die "Windows Kits directory not found after extracting $msi"
-          \\tcp -a "$kits_dir" "$SDK_ROOT/"'''
+          replacement = '''\trm -rf "$STAGE"
+          \tmkdir -p "$STAGE"
+          \tlog="$WORK/msi-extract-${msi// /_}.log"
+          \tmsiextract --directory "$STAGE" "$WORK/layout/Installers/$msi" >"$log" 2>&1 ||
+          \t  die "msiextract failed for $msi: $(tail -40 "$log")"
+          \tkits_dir="$(find "$STAGE" -type d -name 'Windows Kits' -print -quit)"
+          \t[[ -n "$kits_dir" ]] || die "Windows Kits directory not found after extracting $msi"
+          \tcp -a "$kits_dir" "$SDK_ROOT/"'''
           p.write_text(s[:start] + replacement + s[end:])
           PY
           xvfb-run -a --server-args="-screen 0 1280x1024x24" "$UWP_CROSSBUILD/scripts/fetch-sdk.sh" 2>&1 | tee fetch-sdk.log
