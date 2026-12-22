@@ -1,7 +1,10 @@
 #pragma once
+#include "dashboard_catalog.h"
+#include <sstream>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <string>
@@ -10,12 +13,15 @@
 
 namespace longan {
 // UI thread only. The menu owns input until it returns an action to the host.
-enum class console_page { closed, guide, game, framing, media, power, manage, sources };
+enum class console_page { closed, guide, game, framing, media, power, manage, sources, find };
 struct title_record {
   int x = 50, y = 50;
   uint64_t seconds = 0;
   unsigned sessions = 0, unlocked = 0, known = 0;
   std::string latest;
+  uint64_t last_played=0;
+  int collection=0;
+  bool favorite=false;
 };
 struct title_history {
   std::unordered_map<std::string,title_record> titles;
@@ -24,27 +30,43 @@ struct title_history {
   void load(const std::string& path) {
     file = path;
     std::ifstream in(file);
-    title_record v;
-    std::string key;
-    while (in >> std::quoted(key) >> v.x >> v.y >> v.seconds >> v.sessions >>
-           v.unlocked >> v.known >> std::quoted(v.latest)) {
+    std::string key,line;
+    while (std::getline(in,line)) {
+      title_record v;
+      std::istringstream row(line);
+      if (!(row >> std::quoted(key) >> v.x >> v.y >> v.seconds >> v.sessions >>
+            v.unlocked >> v.known >> std::quoted(v.latest))) continue;
+      row >> v.last_played >> v.collection >> v.favorite;
+      v.collection=std::clamp(v.collection,0,2);
       v.x = std::clamp(v.x,0,100);
       v.y = std::clamp(v.y,0,100);
       titles[key] = v;
     }
   }
   bool save() const {
-    std::ofstream out(file, std::ios::trunc);
+    if(file.empty()) return false;
+    const auto temporary=file+".tmp";
+    std::ofstream out(temporary,std::ios::trunc);
     for (const auto& [key,v] : titles)
       out << std::quoted(key) << ' ' << v.x << ' ' << v.y << ' ' << v.seconds << ' '
-          << v.sessions << ' ' << v.unlocked << ' ' << v.known << ' ' << std::quoted(v.latest) << '\n';
-    return bool(out.flush());
+          << v.sessions << ' ' << v.unlocked << ' ' << v.known << ' ' << std::quoted(v.latest)
+          << ' ' << v.last_played << ' ' << v.collection << ' ' << v.favorite << '\n';
+    out.close();
+    std::error_code error;
+    if(out) {
+      std::filesystem::rename(temporary,file,error);
+      if(!error) return true;
+    }
+    std::filesystem::remove(temporary,error);
+    return false;
   }
   void begin(const std::string& key, uint64_t now) {
     active = key;
     last_ms = now;
     elapsed = 0;
     ++titles[key].sessions;
+    const auto now_utc=std::time(nullptr);
+    if (now_utc>0) titles[key].last_played=uint64_t(now_utc);
   }
   void tick(uint64_t now, bool visible) {
     if (active.empty()) return;
@@ -88,7 +110,8 @@ struct console_state {
   bool drawer() const { return page==console_page::manage || page==console_page::sources; }
   int count() const {
     if (drawer()) return 5;
-    if (page == console_page::game) return media ? 4 : 3;
+    if (page == console_page::find) return 50;
+    if (page == console_page::game) return media ? 6 : 5;
     if (page == console_page::guide) return recent_count + 6;
     if (page == console_page::media) return 3;
     if (page == console_page::framing) return 2;
@@ -102,7 +125,8 @@ struct console_state {
       return before.x != draft.x || before.y != draft.y;
     }
     const int before = focus;
-    focus = std::clamp(focus + (dx ? dx : dy),0,count()-1);
+    focus = page==console_page::find ? library_catalog::neighbor(focus,dx,dy) :
+        std::clamp(focus + (dx ? dx : dy),0,count()-1);
     return before != focus;
   }
   void back() {

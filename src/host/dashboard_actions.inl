@@ -1,6 +1,15 @@
 // Launcher actions shared by pointer, keyboard and gamepad. Only the dashboard
 // may enter here. Never send the system's Guide button or power commands.
+  void open_find() {
+    if(g_setup_active) return;
+    g_del_confirm_idx=-1;
+    longan::ui_set_delete_confirm(-1);
+    longan::console_ui.show(longan::console_page::find,longan::catalog.group);
+    longan::ui_sfx_tab();
+  }
+
   void open_game_card() {
+    if(g_screen==longan::UI_LIBRARY && longan::catalog.slot(g_selected)<0) { open_find(); return; }
     if (g_selected < 0 || g_selected >= int(g_games.size()) || g_setup_active) return;
     g_del_confirm_idx = -1;
     longan::ui_set_delete_confirm(-1);
@@ -46,6 +55,16 @@
     auto& ui = longan::console_ui;
     if (row == -2) return;
     if (row < 0 || row >= ui.count()) { ui.back(); return; }
+    if (ui.page==page::find) {
+      if(row==49) ui.close();
+      else {
+        ui.focus=row;
+        longan::catalog.key(row);
+        refresh_catalog();
+      }
+      longan::ui_sfx_confirm();
+      return;
+    }
     if (ui.page == page::sources) {
       ui.close();
       longan::ui_sfx_confirm();
@@ -123,6 +142,24 @@
       return;
     }
     auto& history = longan::dashboard_history;
+    if (ui.page==page::game && row>=(ui.media?4:3)) {
+      auto& record=history.titles[ui.key];
+      const auto old=record;
+      if(row==(ui.media?4:3)) record.favorite=!record.favorite;
+      else record.collection=(record.collection+1)%3;
+      if(!history.save()) {
+        record=old;
+        longan::ui_toast(L"Could not save collection.",3.f);
+        return;
+      }
+      refresh_catalog();
+      longan::ui_toast(row==(ui.media?4:3) ? (record.favorite?L"Added to Favorites":L"Removed from Favorites") :
+          record.collection==1 ? L"Added to Up next" : record.collection==2 ? L"Marked finished" : L"Removed from collection",2.f);
+      if(g_screen==longan::UI_LIBRARY && (longan::catalog.slot(g_selected)<0 ||
+                                         g_games[g_selected].name!=ui.key)) ui.close();
+      longan::ui_sfx_confirm();
+      return;
+    }
     if (ui.page == page::framing) {
       if (row == 1) { ui.draft.x = ui.draft.y = 50; return; }
       auto& record = history.titles[ui.key];
@@ -136,6 +173,8 @@
     } else if (row == 1) {
       ui.close();
       longan::ui_library_set_filter(0);
+      if(longan::catalog.slot(g_selected)<0) { longan::catalog.key(9); refresh_catalog(); }
+      longan::catalog.remembered=ui.key;
       enter_dashboard(longan::UI_LIBRARY);
       open_library_drawer(true);
       return;

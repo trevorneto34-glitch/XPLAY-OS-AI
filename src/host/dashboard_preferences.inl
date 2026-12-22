@@ -37,6 +37,8 @@ void draw_preference_preview(int section, int id) {
   const preference_layout layout;
   const float x = layout.edge(), w = layout.width(), y = sy(196), h = sy(204);
   const float cx=x+w*.5f, cy=y+h*.5f;
+  fill_rrect(x-sx(16),y-sy(15),w+sx(32),sy(542),sc(12),g_br_glass);
+  stroke_rrect(x-sx(16),y-sy(15),w+sx(32),sy(542),sc(12),g_br_border,sc(1));
   const bool art = section==1 && g_selected>=0 && g_selected<int(g_games.size());
   auto* picture = art ? get_hero_bitmap(g_games[g_selected].key_utf8) : nullptr;
   if (picture) {
@@ -54,7 +56,7 @@ void draw_preference_preview(int section, int id) {
     draw_section_icon(section,cx-sc(51),cy-sc(51),g_br_accent,102);
   }
   if (id<0 || id>=int(g_set_rows.size())) return;
-  winter_caption(x,sy(410),w,sy(id==4 || id==43 ? 310 : 246));
+  fill_rrect(x,sy(407),w,sc(1),0,g_br_border_hi);
   text_out(g_f_h2,x,sy(432),w,sy(70),g_set_rows[id].label,g_br_white);
   text_out(g_f_body,x,sy(502),w,sy(140),k_setting_help[id],g_br_sub);
   if (id==4) text_out(g_f_small,x,sy(660),w,sy(52),L"Read only",g_br_accent);
@@ -73,7 +75,7 @@ int draw_preference_rows(const preference_layout& layout,const settings_section_
     const bool hover=b.hover();
     const bool lit=sel || hover;
     if (hover) preview=id;
-    fill_rrect(b.x,b.y,b.w,b.h,sc(5),lit?g_br_glass2:g_br_glass);
+    fill_rrect(b.x,b.y,b.w,b.h,sc(5),lit ? g_br_glass2 : g_br_glass);
     if (sel) {
       stroke_rrect(b.x-sc(2),b.y-sc(2),b.w+sc(4),b.h+sc(4),sc(7),g_br_accent,sc(3));
       fill_rrect(b.x+sx(6),b.y+sy(12),sx(5),b.h-sy(24),sc(2),g_br_accent);
@@ -139,8 +141,10 @@ void draw_settings_screen() {
   if (!slide.visible) return;
   text_out_line(g_f_hero_md,sx(248),sy(103),sx(410),sy(78),group.title,g_br_white,
                 DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-  if (layout.appearance) draw_appearance_tabs(layout.art);
-  else if (group.row_count>settings_window) {
+  if(layout.appearance) draw_appearance_tabs(layout.art);
+  else draw_section_icon(section,sx(748),sy(125),g_br_accent,32);
+
+  if (!layout.appearance && group.row_count>settings_window) {
     const auto range=std::to_wstring(first+1)+L"–"+std::to_wstring(end)+L" of "+std::to_wstring(group.row_count);
     text_out_line(g_f_small,x+width-sx(128),sy(114),sx(112),sy(56),range.c_str(),g_br_sub,
                   DWRITE_TEXT_ALIGNMENT_TRAILING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);

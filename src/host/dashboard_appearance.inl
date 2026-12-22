@@ -2,9 +2,9 @@
 // All hit regions are derived from the same geometry as the painted controls.
 // Reserve the right edge for the tree in every category, including previews.
 bool winter_settings() { return g_applied_theme==christmas_theme; }
-float setting_list_width() { return sx(winter_settings()?664:752); }
-float setting_preview_x() { return sx(winter_settings()?771:894); }
-float setting_preview_width() { return sx(winter_settings()?306:476); }
+float setting_list_width() { return sx(winter_settings()?664:820); }
+float setting_preview_x() { return sx(winter_settings()?771:922); }
+float setting_preview_width() { return sx(winter_settings()?306:438); }
 struct appearance_layout {
   int page;
   dashboard_box tab(int index) const {
@@ -40,9 +40,10 @@ void draw_theme_choices(const appearance_layout& layout) {
     const auto& theme=trt_theme_at(i);
     const auto& c=theme.accent;
     g_br_accent->SetColor(D2D1::ColorF(c[0],c[1],c[2]));
-    g_ctx->FillEllipse(D2D1_ELLIPSE{{x,y},sc(22),sc(22)},g_br_accent);
+    const float radius=std::min(sc(22),b.w*.34f);
+    g_ctx->FillEllipse(D2D1_ELLIPSE{{x,y},radius,radius},g_br_accent);
     if (i==g_applied_theme || b.hover())
-      g_ctx->DrawEllipse(D2D1_ELLIPSE{{x,y},sc(27),sc(27)},i==g_applied_theme?g_br_white:g_br_sub,sc(2));
+      g_ctx->DrawEllipse(D2D1_ELLIPSE{{x,y},radius+sc(5),radius+sc(5)},i==g_applied_theme?g_br_white:g_br_sub,sc(2));
     if (i==christmas_theme && i!=g_applied_theme) {
       for (int ray=0;ray<3;++ray) {
         const float dx=sc(11)*std::sin(ray*1.0472f),dy=sc(11)*std::cos(ray*1.0472f);
@@ -105,7 +106,7 @@ void draw_home_sample(float x,float y,float w,float h) {
 
 const wchar_t* preference_label(int id) {
   if (g_applied_theme==christmas_theme) {
-    if (id==23) return L"Standard background";
+    if (id==23) return L"Theme background";
     if (id==25) return L"Motion & snowfall";
   }
   return g_set_rows[id].label;
@@ -133,9 +134,12 @@ void draw_appearance_preview(int page,int id) {
   if (g_applied_theme==christmas_theme) {
     if (id==22) help=style.titles ? L"To keep the tree on Home, turn off Title background under Game art."
                                 : L"Your winter scene stays on Home as you browse games.";
-    if (id==23) help=L"Choose the background to use when you switch away from Christmas.";
+    if (id==23 && style.background!=custom_wallpaper) help=L"Choose the background to use when you switch away from Christmas.";
     if (id==25) help=L"Snow and tree lights pause when reduced motion is on.";
   }
+  if(id==23 && style.background==custom_wallpaper)
+    help=winter::wallpaper ? L"Your uploaded JPEG is active. To see it on Home, turn off Title background."
+                           : L"Upload a JPEG from Settings in the LAN dashboard.";
   const wchar_t* hint=nullptr;
   if ((id==40 || id==41 || id==44) && !style.titles)
     hint=L"Choose Banner or Full screen under Title background.";

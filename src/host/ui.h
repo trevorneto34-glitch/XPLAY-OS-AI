@@ -200,6 +200,8 @@ int32_t ui_init(unsigned width, unsigned height, void* d2d_factory_v,
              void* dwrite_factory_v, void* d2d_device_v, void* swapchain_v);
 void ui_set_swapchain(void* swapchain_v);
 void ui_shutdown();
+void ui_return_from_game();
+void ui_set_custom_wallpaper_path(const std::string& path);
 void ui_set_winter_path(const std::string& path);
 void ui_set_home_lineup(const home_lineup& lineup);
 void ui_set_games(std::vector<ui_game> games, int selected);
@@ -296,7 +298,7 @@ enum class ui_click_type {
   quick_menu_item,
   game_details,
   dashboard_guide,
-  library_sources, library_manage,
+  library_sources, library_manage, library_find,
   setting_less, setting_more, set_slider, choose_theme,
   library_filter,
   install_usb_game,

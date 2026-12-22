@@ -4,7 +4,8 @@ struct image {
   unsigned width=0, height=0;
   std::vector<unsigned char> bgra;
 };
-std::string path;
+std::string path, custom_path, pending_path, selected_path;
+uint64_t custom_stamp=0, pending_stamp=0, next_probe=0;
 std::future<image> pending;
 winrt::com_ptr<ID2D1Bitmap> wallpaper;
 winrt::com_ptr<ID2D1RadialGradientBrush> halo;
@@ -14,6 +15,7 @@ void release() {
   halo=nullptr;
   wallpaper=nullptr;
   attempted=false;
+  selected_path.clear();
 }
 
 image decode(const std::string& name) {
@@ -35,28 +37,53 @@ image decode(const std::string& name) {
   return result;
 }
 
-void update(bool enabled) {
-  if (!enabled && !attempted && !pending.valid()) return;
-  if (!enabled) release();
+void update(bool christmas,bool custom,uint64_t now) {
+  const std::string* requested=custom?&custom_path:christmas?&path:nullptr;
+  if (!requested && !attempted && !pending.valid()) return;
+  if (!requested || *requested!=selected_path) {
+    release();
+    if(requested) selected_path=*requested;
+    next_probe=custom_stamp=0;
+  }
+  if (custom && now>=next_probe) {
+    next_probe=now+2000;
+    WIN32_FILE_ATTRIBUTE_DATA attrs{};
+    const uint64_t version=GetFileAttributesExA(custom_path.c_str(),GetFileExInfoStandard,&attrs)
+        ? (uint64_t(attrs.ftLastWriteTime.dwHighDateTime)<<32)|attrs.ftLastWriteTime.dwLowDateTime : 0;
+    if(custom_stamp!=version) {
+      custom_stamp=version;
+      attempted=false;
+      if(!version) wallpaper=nullptr;
+    }
+  }
   try {
-    if (enabled && !attempted && !pending.valid() && !path.empty()) {
+    if (requested && !attempted && !pending.valid() && !requested->empty()) {
       attempted=true;
-      pending=std::async(std::launch::async,decode,path);
+      pending_path=*requested;
+      pending_stamp=custom_stamp;
+      pending=std::async(std::launch::async,decode,pending_path);
     }
     if (!pending.valid() || pending.wait_for(std::chrono::seconds(0))!=std::future_status::ready) return;
     const auto pixels=pending.get();
-    if (!enabled) return;
+    if (!requested || *requested!=pending_path) return;
+    // Another upload can replace the JPEG while the worker is decoding it.
+    if (custom && pending_stamp!=custom_stamp) {
+      attempted=false;
+      return;
+    }
     attempted=true;
     if (!pixels.bgra.empty()) {
       const auto props=D2D1::BitmapProperties(D2D1::PixelFormat(
           DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE));
-      g_ctx->CreateBitmap(D2D1::SizeU(pixels.width,pixels.height),pixels.bgra.data(),
-                          pixels.width*4,props,wallpaper.put());
+      winrt::com_ptr<ID2D1Bitmap> next;
+      if (SUCCEEDED(g_ctx->CreateBitmap(D2D1::SizeU(pixels.width,pixels.height),pixels.bgra.data(),
+                          pixels.width*4,props,next.put()))) wallpaper=std::move(next);
     }
     if (!wallpaper) {
-      log_line("dashboard: Christmas wallpaper unavailable");
+      if(christmas) log_line("dashboard: Christmas wallpaper unavailable");
       return;
     }
+    if (!christmas || custom) return;
     // A single reusable falloff for the star and all nineteen bulbs.
     const D2D1_GRADIENT_STOP stops[]={
       {0,D2D1::ColorF(1.f,.91f,.56f,.88f)},
@@ -69,14 +96,17 @@ void update(bool enabled) {
           D2D1::RadialGradientBrushProperties({0,0},{0,0},1,1),colors.get(),halo.put());
   } catch (...) {
     attempted=true;
-    log_line("dashboard: winter image decode failed");
+    log_line("dashboard: wallpaper decode failed");
   }
 }
 
 void draw() {
   if (!wallpaper) return;
   const auto bounds=D2D1::RectF(0,0,g_w,g_h);
-  g_ctx->DrawBitmap(wallpaper.get(),&bounds,style.brightness*.01f,D2D1_INTERPOLATION_MODE_LINEAR,nullptr);
+  const auto size=wallpaper->GetSize();
+  const auto crop=crop_art(size.width,size.height,g_w,g_h,50,50,false,0,0,0);
+  const auto src=D2D1::RectF(crop.left,crop.top,crop.right,crop.bottom);
+  g_ctx->DrawBitmap(wallpaper.get(),&bounds,style.brightness*.01f,D2D1_INTERPOLATION_MODE_LINEAR,&src);
 }
 
 void glow(float x,float y,float radius,float alpha) {
@@ -90,7 +120,7 @@ void glow(float x,float y,float radius,float alpha) {
 }
 
 void animate(float dt) {
-  if (!wallpaper || !style.animate || motion::reduced() || !motion::focused) return;
+  if (!wallpaper || !halo || !style.animate || motion::reduced() || !motion::focused) return;
   namespace fx=winter_motion;
   static float time=0;
   time=std::fmod(time+std::clamp(dt,0.f,.1f),fx::period);

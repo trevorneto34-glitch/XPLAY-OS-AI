@@ -640,7 +640,7 @@ int host_settings::apply_ini(const std::string& text) {
     } else if (key == "theme_preset") {
       theme_preset = clampi(parse_ini_int(val), 0, trt_theme_count() - 1);
     } else if (key == "bg_style") {
-      bg_style = clampi(parse_ini_int(val), 0, 7);
+      bg_style = clampi(parse_ini_int(val), 0, custom_wallpaper);
     } else if (key == "bg_brightness") {
       bg_brightness = clampi(parse_ini_int(val), 50, 100);
     } else if (key == "art_drift") {
@@ -1380,10 +1380,10 @@ bool apply_dashboard_settings(std::string_view input, host_settings& settings) {
           else if (text == "Full screen") updated.title_background = 2;
           else return false;
         } else if (key == "bg_style") {
-          static const char* const k_bg_names[8] = {
+          static const char* const k_bg_names[] = {
               "Waves", "Gradient", "Solid", "Aurora",
-              "Starfield", "Particles", "Plasma", "Neon Grid"};
-          for (int k = 0; k < 8; ++k) {
+              "Starfield", "Particles", "Plasma", "Neon Grid", "Custom wallpaper"};
+          for (int k = 0; k < int(std::size(k_bg_names)); ++k) {
             if (text == k_bg_names[k]) { updated.bg_style = k; break; }
           }
         }
@@ -1869,6 +1869,12 @@ const trt_theme_def k_themes[] = {
      {0.073f, 0.158f, 0.285f},
      {0.119f, 0.225f, 0.382f},
      {0.330f, 0.720f, 0.780f}},
+    {"Halloween", {.98f,.65f,.29f}, {.76f,.43f,.93f}, {.99f,.77f,.52f}, {.54f,.26f,.16f},
+     {.13f,.08f,.19f}, {.24f,.13f,.28f}, {.92f,.48f,.24f}},
+    {"Midnight", {.67f,.79f,.99f}, {.56f,.68f,.96f}, {.81f,.90f,1.f}, {.27f,.35f,.59f},
+     {.065f,.085f,.14f}, {.13f,.18f,.29f}, {.31f,.39f,.77f}},
+    {"Northern Lights", {.52f,.92f,.78f}, {.60f,.66f,.98f}, {.66f,1.f,.88f}, {.16f,.50f,.47f},
+     {.06f,.13f,.16f}, {.10f,.24f,.23f}, {.28f,.85f,.61f}},
 };
 } // namespace
 

@@ -1,6 +1,8 @@
+#include "dashboard_find.inl"
 // Dashboard-only overlays. The in-game Steam menu owns a separate input route.
 dashboard_box console_button(int i) {
   const auto& s = console_ui;
+  if (s.page==console_page::find) return find_button(i);
   if (s.drawer()) return {sx(932),sy(310+i*72),sx(464),sy(62)};
   if (s.page == console_page::guide)
     return {sx(40),sy(122 + i*66 + (i >= s.recent_count && s.recent_count ? 30 : 0)),sx(408),sy(56)};
@@ -137,6 +139,7 @@ void draw_library_drawer() {
 }
 
 void draw_console_content() {
+  if (console_ui.page==console_page::find) { draw_find_games(); return; }
   if (console_ui.drawer()) { draw_library_drawer(); return; }
   const auto& s = console_ui;
   if (s.page == console_page::guide) { draw_console_guide(); return; }
@@ -185,7 +188,9 @@ void draw_console_content() {
     draw_console_button(2,L"Next");
     return;
   }
-  const auto& record = dashboard_history.titles[game.key_utf8];
+  const auto entry=dashboard_history.titles.find(game.key_utf8);
+  const title_record empty{};
+  const auto& record=entry==dashboard_history.titles.end()?empty:entry->second;
   std::wstring line = game.source_badge;
   for (const auto& field : {game.engine_type, game.exe})
     if (!field.empty()) line += (line.empty() ? L"" : L"     ·     ") + field;
@@ -194,7 +199,15 @@ void draw_console_content() {
   draw_console_button(0,game.is_external && !game.win32_readable ? L"Install" : L"Play");
   draw_console_button(1,L"Manage");
   draw_console_button(2,L"Frame artwork");
-  if (s.media) draw_console_button(3,L"Media");
+  if (s.media) draw_console_button(3,L"Gallery");
+  const int mark=s.media?4:3;
+  draw_console_button(mark,record.favorite?L"Unfavorite":L"Favorite");
+  draw_console_button(mark+1,record.collection==1?L"Mark finished":record.collection==2?L"Remove from lists":L"Add to Up next");
+  std::wstring played=last_played_date(record.last_played);
+  if (!played.empty()) played=L"Last played   "+played+L"      ·      ";
+  played+=L"Collection   "+std::wstring(record.collection?library_catalog::groups[record.collection+2]:L"None");
+  text_out_line(g_f_body,sx(64),sy(519),sx(1240),sy(40),played.c_str(),g_br_white);
+
   fill_rrect(sx(64),sy(580),g_w-sx(128),sy(1),0,g_br_border_hi);
   auto metric = [](int x, int w, const wchar_t* label, const std::wstring& value,
                    const std::wstring& detail) {

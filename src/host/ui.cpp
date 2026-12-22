@@ -279,7 +279,8 @@ bool g_boot_was_active = false;
 // Smooth Hero banner crossfade when switching selected games
 std::string g_hero_cur_key;
 std::string g_hero_prev_key;
-float g_hero_xfade_t = 1.0f;  // 0.0 -> 1.0 over 0.28s
+float g_return_fade=0.f;
+float g_hero_xfade_t = 1.0f;  // 0.0 -> 1.0 over 0.36s
 // Two-step Library Delete confirmation highlight (-1 = idle)
 int g_delete_confirm_idx = -1;
 
@@ -1551,19 +1552,19 @@ struct library_tiles {
   const float h = sy(151.44f);
   const int rows = 3;
   const float bottom = y+rows*h+(rows-1)*sy(16)+sy(9);
-  const int target = std::max(0, g_selected / cols - rows + 1);
+  const int target = std::max(0, catalog.slot(g_selected) / cols - rows + 1);
   const float offset = motion::enabled(motion::scrolling)
-      ? std::clamp(library_scroll.pos, 0.f, float(std::max(0,(int(g_games.size())+cols-1)/cols-rows)))
+      ? std::clamp(library_scroll.pos, 0.f, float(std::max(0,(catalog.count()+cols-1)/cols-rows)))
       : library_rows.position;
   int first() const { return int(offset) * cols; }
-  int end() const { return std::min(int(g_games.size()), first() + (rows + 1) * cols); }
+  int end() const { return std::min(catalog.count(), first() + (rows + 1) * cols); }
   dashboard_box tile(int i) const {
     return {x + (i % cols) * (w + gap), y + (i / cols - offset) * (h + sy(16)), w, h};
   }
   int at(float px, float py) const {
     if (py < y - sc(4) || py >= bottom) return -1;
     for (int i = first(); i < end(); ++i)
-      if (tile(i).contains(px,py)) return i;
+      if (tile(i).contains(px,py)) return catalog.game(i);
     return -1;
   }
 };
@@ -1634,13 +1635,17 @@ void draw_home_screen() {
                              g_verdict_state == launch_verdict_state::may_not_boot;
         const float bottom = l.play.y - sy(34 - 14 * l.depth);
         const float height = std::min(sy(196), bottom - sy(92));
-        if (height < sy(90) || !draw_game_title(game->key_utf8, x, bottom - height, sx(492), height)) {
-          const auto* title = game->name.c_str();
-          auto* font = height < sy(90) || measure_text_width(g_f_hero, title) > sx(720)
-                           ? g_f_hero_md : g_f_hero;
-          const float line_h = std::min(height, sy(92));
-          text_out_line(font, x, bottom - line_h, sx(760), line_h, title, g_br_white,
-                        DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+        const float lift=motion::reduced() ? 0.f : sy(8)*(1-ease_out_quart(g_hero_xfade_t));
+        {
+          motion_transform title_motion(D2D1::Matrix3x2F::Translation(0,lift));
+          if (height < sy(90) || !draw_game_title(game->key_utf8, x, bottom - height, sx(492), height)) {
+            const auto* title = game->name.c_str();
+            auto* font = height < sy(90) || measure_text_width(g_f_hero, title) > sx(720)
+                             ? g_f_hero_md : g_f_hero;
+            const float line_h = std::min(height, sy(92));
+            text_out_line(font, x, bottom - line_h, sx(760), line_h, title, g_br_white,
+                          DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+          }
         }
         if (warning) {
           const auto& last = game->has_alternate_exe ? l.executables : l.details;
@@ -2886,26 +2891,27 @@ void draw_setting_meter(int id, const wchar_t* value, float left, float y, float
 // ============================================================================
 #include "dashboard_console.inl"
 
+struct quick_menu_layout {
+  float w=sx(1120),h=sy(638),x=(g_w-w)*.5f,y=(g_h-h)*.5f;
+  float nav_width=w*.39f, row=sy(56), top=y+sy(108);
+  dashboard_box action(int i) const {return {x+sx(24),top+i*row,nav_width-sx(12),row-sy(8)};}
+};
+
 void draw_quick_menu() {
-  const float pw = sx(1040.0f);
-  const float ph = sy(630.0f);
-  const float px = (g_w - pw) * 0.5f;
-  const float py = (g_h - ph) * 0.5f;
+  const quick_menu_layout layout;
+  const float pw=layout.w,ph=layout.h,px=layout.x,py=layout.y;
 
   // Dim backdrop over frozen game frame
-  ID2D1SolidColorBrush* dim = nullptr;
-  g_ctx->CreateSolidColorBrush(D2D1::ColorF(0.03f, 0.03f, 0.05f, 0.72f), &dim);
-  if (dim) {
-    g_ctx->FillRectangle(D2D1::RectF(0, 0, g_w, g_h), dim);
-    dim->Release();
-  }
+  const float dim=g_br_ink->GetOpacity();
+  g_br_ink->SetOpacity(.73f);
+  g_ctx->FillRectangle(D2D1::RectF(0,0,g_w,g_h),g_br_ink);
+  g_br_ink->SetOpacity(dim);
 
-  draw_surface(px, py, pw, ph, 26.0f, false);
-  stroke_rrect(px, py, pw, ph, sc(26.0f), g_br_accent, sc(1.6f));
+  fill_rrect(px,py,pw,ph,sc(14),g_br_glass);
+  stroke_rrect(px,py,pw,ph,sc(14),g_br_border_hi,sc(1.2f));
 
   // Header
-  text_out(g_f_h2, px + sx(28.0f), py + sy(22.0f), pw * 0.55f, sy(34.0f),
-           L"TIRAMISU IN-GAME OVERLAY", g_br_white);
+  text_out_line(g_f_hero_md,px+sx(28),py+sy(13),pw*.53f,sy(51),L"Quick menu",g_br_white);
   wchar_t acct_buf[160];
   if (g_steam_signed_in) {
     swprintf(acct_buf, 160, L"%s (SteamID %llu)  ·  In-Game",
@@ -2947,9 +2953,10 @@ void draw_quick_menu() {
       L"▶  Resume Game", flab, alab, L"Toggle Pad-as-Mouse",
       nlab, L"⏏  Exit to Dashboard"};
 
-  const float row_h = sy(56.0f);
+  const float row_h=layout.row;
   for (int i = 0; i < 6; ++i) {
-    const float ry = col_y + i * row_h;
+    const auto hit=layout.action(i);
+    const float ry=hit.y;
     const bool sel = (i == g_qm_selected);
     if (sel) {
       draw_primary_control(px + sx(24.0f), ry, left_w - sx(12.0f), row_h - sy(8.0f));
@@ -3589,10 +3596,12 @@ void draw_launch_loader() {
 
   const float dt = std::max(0.0001f, motion::delta);
   g_loader.entrance = std::min(1.0f, g_loader.entrance + dt / 0.42f);
+  if(motion::reduced()) g_loader.entrance=1.f;
   const float target = launch_stage_progress(snapshot);
   g_loader.shown_progress +=
       (target - g_loader.shown_progress) *
       std::min(1.0f, dt * (failed ? 9.0f : 3.2f));
+  if(motion::reduced()) g_loader.shown_progress=target;
   const float reveal = ease_out_quart(g_loader.entrance);
   const float art_alpha = ease_out_quart(std::clamp(g_loader.entrance / 0.7f, 0.0f, 1.0f));
 
@@ -4927,6 +4936,10 @@ int32_t ui_init(unsigned width, unsigned height, void* d2d_factory_v,
   return S_OK;
 }
 
+void ui_return_from_game() { g_return_fade=.24f; }
+
+void ui_set_custom_wallpaper_path(const std::string& path) { winter::custom_path=path; }
+
 void ui_set_winter_path(const std::string& path) { winter::path=path; }
 
 void ui_shutdown() {
@@ -5037,7 +5050,9 @@ void update_title_for_frame(float dt) {
       library_scroll = {library_rows.position, 0};
     }
   }
+  if (library && catalog.slot(g_selected)<0) { title_hover={}; preview_index=-1; return; }
   const bool immersive = console_ui.open() && !console_ui.drawer() && console_ui.page != console_page::guide;
+  if (console_ui.page==console_page::find) return;
   const int mode = immersive ? 2 : games ? style.titles : 0;
   int hover = -1;
   const bool scrolling = library ? library_rows.progress < 1 : home_rows.progress < 1;
@@ -5192,16 +5207,9 @@ ui_click ui_hit_test(int x, int y) {
     return x >= l && y >= t && x < l + w && y < t + h;
   };
   if (g_screen == UI_QUICKMENU) {
-    const float pw = sx(1040.0f);
-    const float ph = sy(630.0f);
-    const float px = (g_w - pw) * 0.5f;
-    const float py = (g_h - ph) * 0.5f;
-    const float col_y = py + sy(108.0f);
-    const float left_w = pw * 0.39f;
-    const float row_h = sy(56.0f);
+    const quick_menu_layout layout;
     for (int i = 0; i < 6; ++i) {
-      const float ry = col_y + i * row_h;
-      if (hits(px + sx(24.0f), ry, left_w - sx(12.0f), row_h - sy(8.0f))) {
+      if (layout.action(i).contains(float(x),float(y))) {
         g_qm_selected = i;
         return {ui_click_type::quick_menu_item, i};
       }
@@ -5340,8 +5348,9 @@ ui_click ui_hit_test(int x, int y) {
       }
       return {ui_click_type::none,0};
     }
+    if (inside(l.find)) return {ui_click_type::library_find,0};
     if (inside(l.add)) return {ui_click_type::library_sources,0};
-    if (g_selected>=0 && g_selected<int(g_games.size()) && title_index()==g_selected) {
+    if (g_selected>=0 && g_selected<int(g_games.size()) && catalog.slot(g_selected)>=0 && title_index()==g_selected) {
       if (inside(l.manage)) return {ui_click_type::library_manage,g_selected};
       if (inside(l.play)) return {ui_click_type::play,g_selected};
     }
@@ -6115,10 +6124,10 @@ void ui_render() {
   if (motion::enabled(motion::morph))
     tab_morph.step(1.f, dt, motion::session.current());
   style = dashboard_preferences_get();
-  winter::update(motion::theme_index(style.preset)==christmas_theme);
+  winter::update(motion::theme_index(style.preset)==christmas_theme,style.background==custom_wallpaper,now_ms);
   const bool interrupted = g_telemetry_modal || g_update_modal || g_loader.visible ||
       g_launch_card.visible || g_crash_log.open || ui_feedback_visible() || g_first_run;
-  const bool stale = console_ui.open() && console_ui.page != console_page::sources && console_ui.page != console_page::guide &&
+  const bool stale = console_ui.open() && console_ui.page != console_page::find && console_ui.page != console_page::sources && console_ui.page != console_page::guide &&
       console_ui.page != console_page::power && (g_selected < 0 || g_selected >= int(g_games.size()) ||
       g_games[g_selected].key_utf8 != console_ui.key);
   if (interrupted || stale) console_ui.close();
@@ -6130,7 +6139,7 @@ void ui_render() {
   if (motion::reduced()) {
     g_hero_xfade_t = 1.0f;
   } else if (g_hero_xfade_t < 1.0f) {
-    g_hero_xfade_t = std::min(1.0f, g_hero_xfade_t + dt / 0.28f);
+    g_hero_xfade_t = std::min(1.0f, g_hero_xfade_t + dt / 0.36f);
   }
   {
     std::lock_guard<std::mutex> lk(g_toast_mu);
@@ -6319,16 +6328,34 @@ void ui_render() {
         g_ctx->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(),nullptr,
           D2D1_ANTIALIAS_MODE_ALIASED,D2D1::IdentityMatrix(),opacity),nullptr);
         g_ctx->FillRectangle(D2D1::RectF(0,0,g_w,g_h),g_br_ink);
+        const float energy=ease_out_quart(std::clamp(t/.64f,0.f,1.f));
+        const float center=g_w*.5f;
+        const float radius=sc(50+57*energy);
+        const float opacity=g_br_accent->GetOpacity();
+        g_br_accent->SetOpacity(.56f*(1-energy));
+        g_ctx->DrawEllipse(D2D1_ELLIPSE{{center,sy(360)},radius,radius},g_br_accent,sc(2));
+        g_br_accent->SetOpacity(opacity);
         {
-          anim_scope logo(t,0,.55f,0,sy(16),.86f,g_w*.5f,g_h*.5f);
+          anim_scope logo(t,0,.55f,0,sy(16),.86f,center,sy(360));
           if (logo.visible && g_logo_bmp) {
-            const auto dst=D2D1::RectF(sx(656),sy(300),sx(784),sy(428));
+            const auto dst=D2D1::RectF(sx(656),sy(296),sx(784),sy(424));
             g_ctx->DrawBitmap(g_logo_bmp,&dst,1,D2D1_INTERPOLATION_MODE_LINEAR);
           }
-          if (logo.visible) text_out_line(g_f_hero_md,0,sy(437),g_w,sy(76),L"Tiramisu",
+        }
+        {
+          anim_scope wordmark(t,.18f,.46f,0,sy(10));
+          if (wordmark.visible) text_out_line(g_f_hero,0,sy(431),g_w,sy(84),L"Tiramisu",
             g_br_white,DWRITE_TEXT_ALIGNMENT_CENTER,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         }
         g_ctx->PopLayer();
+      }
+      if (g_return_fade>0.f && g_screen!=UI_QUICKMENU) {
+        g_return_fade=std::max(0.f,g_return_fade-dt);
+        if (!motion::reduced()) {
+          g_br_ink->SetOpacity(g_return_fade/.24f);
+          g_ctx->FillRectangle(D2D1::RectF(0,0,g_w,g_h),g_br_ink);
+          g_br_ink->SetOpacity(1.f);
+        }
       }
       if (!boot_active && console_ui.intro<=0 && !console_ui.fade) draw_vector_cursor();
     }

@@ -780,7 +780,13 @@ longan::home_lineup g_home;
 std::vector<std::string> g_recent_games;
 std::string g_home_focus;
 
+void refresh_catalog() {
+  const int matched=longan::catalog.rebuild(g_games,longan::dashboard_history.titles,g_recent_games,g_selected);
+  if(g_screen==longan::UI_LIBRARY) g_selected=matched;
+}
+
 void refresh_home(bool newest = false) {
+  refresh_catalog();
   g_home.rebuild(g_games, g_recent_games);
   longan::ui_set_home_lineup(g_home);
   if (!g_home.count) {
@@ -820,6 +826,13 @@ void enter_dashboard(longan::ui_screen next) {
     g_home_focus = g_games[g_selected].name;
   if (g_screen == longan::UI_SHELF && next == longan::UI_LIBRARY)
     longan::ui_library_set_filter(0);
+  if(g_screen==longan::UI_LIBRARY && longan::catalog.slot(g_selected)>=0 &&
+     g_selected<int(g_games.size())) longan::catalog.remembered=g_games[g_selected].name;
+  if(next==longan::UI_LIBRARY && g_screen!=next) {
+    for(int idx:longan::catalog.indices)
+      if(g_games[idx].name==longan::catalog.remembered) { g_selected=idx; break; }
+    if(longan::catalog.count() && longan::catalog.slot(g_selected)<0) g_selected=longan::catalog.game(0);
+  }
   g_screen = next;
   if (next == longan::UI_SHELF) refresh_home();
   longan::ui_set_screen(next);
@@ -2876,12 +2889,12 @@ const wchar_t* k_input_choices[4] = {L"auto", L"controller", L"kbm",
 const wchar_t* k_cap_choices[4] = {L"0", L"30", L"60", L"120"};
 const wchar_t* k_theme_choices[] = {
     L"Champagne", L"Azure", L"Crimson", L"Emerald",
-    L"Ultraviolet", L"Sunset", L"Sakura", L"Ghost", L"Graphite", L"Christmas"};
+    L"Ultraviolet", L"Sunset", L"Sakura", L"Ghost", L"Graphite", L"Christmas", L"Halloween", L"Midnight", L"Northern Lights"};
 const wchar_t* k_pack_choices[] = {L"Glass", L"Velvet", L"Silent"};
 const wchar_t* k_title_background_choices[] = {L"Off", L"Banner", L"Full screen"};
-const wchar_t* k_bg_style_choices[8] = {
+const wchar_t* k_bg_style_choices[] = {
     L"Waves", L"Gradient", L"Solid", L"Aurora",
-    L"Starfield", L"Particles", L"Plasma", L"Neon Grid"};
+    L"Starfield", L"Particles", L"Plasma", L"Neon Grid", L"Custom wallpaper"};
 const wchar_t* k_tfx_mode_choices[4] = {L"auto", L"fsr1", L"integer", L"rcas"};
 const wchar_t* k_tfx_fg_choices[3] = {L"off", L"auto", L"on"};
 const wchar_t* k_tfx_res_choices[4] = {
@@ -3024,7 +3037,7 @@ void sync_settings_rows() {
   wcscpy(g_set_rows[i].label, L"Theme background");
   g_set_rows[i].is_bool = false; g_set_rows[i].is_choice = true;
   g_set_rows[i].is_int = false;
-  wcscpy(g_set_rows[i].value, k_bg_style_choices[std::clamp(s.bg_style, 0, 7)]);
+  wcscpy(g_set_rows[i].value, k_bg_style_choices[std::clamp(s.bg_style, 0, longan::custom_wallpaper)]);
   ++i;
   // 24 Background brightness
   wcscpy(g_set_rows[i].label, L"Background brightness (%)");
@@ -3223,7 +3236,7 @@ void apply_settings_rows() {
       for (int k = 0; k < int(std::size(k_theme_choices)); ++k)
         if (wcscmp(r.value, k_theme_choices[k]) == 0) { s.theme_preset = k; break; }
     } else if (i == 23) {
-      for (int k = 0; k < 8; ++k)
+      for (int k = 0; k < int(std::size(k_bg_style_choices)); ++k)
         if (wcscmp(r.value, k_bg_style_choices[k]) == 0) { s.bg_style = k; break; }
     } else if (i == 24) {
       s.bg_brightness = _wtoi(r.value);
@@ -3348,7 +3361,7 @@ bool edit_setting_row(int dir) {
       count = int(std::size(k_title_background_choices));
     }
     else if (g_set_selected == 45) { list = k_pack_choices; count = 3; }
-    else if (g_set_selected == 23) { list = k_bg_style_choices; count = 8; }
+    else if (g_set_selected == 23) { list = k_bg_style_choices; count = int(std::size(k_bg_style_choices)); }
     else if (g_set_selected == 30) { list = k_tfx_mode_choices; count = 4; }
     else if (g_set_selected == 31) { list = k_tfx_res_choices; count = 4; }
     else if (g_set_selected == 33) { list = k_tfx_fg_choices; count = 3; }
@@ -3382,7 +3395,7 @@ static void TRT_GUEST_ABI host_builtin_log_u32(unsigned tag, unsigned value) {
   longan::log_line(line);
 }
 static unsigned TRT_GUEST_ABI host_builtin_query_build(void) {
-  return 0x00020000u;  // runtime ABI 0.2 (package manifest 0.2.68.0)
+  return 0x00020000u;  // runtime ABI 0.2 (package manifest 0.2.69.0)
 }
 
 #ifdef _WIN32
@@ -4609,6 +4622,9 @@ struct tiramisu_host
       case longan::ui_click_type::game_details:
         open_game_card();
         break;
+      case longan::ui_click_type::library_find:
+        open_find();
+        break;
       case longan::ui_click_type::library_sources:
       case longan::ui_click_type::library_manage:
         open_library_drawer(hit.type == longan::ui_click_type::library_manage);
@@ -4809,6 +4825,7 @@ struct tiramisu_host
                   .LocalFolder()
                   .Path());
     // Managed (FNA) games save under LocalState.
+    longan::ui_set_custom_wallpaper_path(g_local_state + "\\wallpaper.jpg");
     trt_fna_set_storage_root(g_local_state.c_str());
     g_local_games_dir = g_local_state + "\\games";
     CreateDirectoryA(g_local_games_dir.c_str(), nullptr);
@@ -5696,7 +5713,7 @@ struct tiramisu_host
                        !g_games.empty()) {
               g_selected = g_screen == longan::UI_SHELF
                                ? g_home.move(g_selected, 0, dir)
-                               : longan::game_neighbor(g_selected, int(g_games.size()), 0, dir);
+                               : longan::catalog.move(g_selected,0,dir);
             }
           }
         }
@@ -5877,11 +5894,27 @@ struct tiramisu_host
         const int16_t nav_ly = (pad_ok && !g_mouse_mode) ? xs.Gamepad.sThumbLY : 0;
         const bool search_typing = !g_guest_running.load() && longan::ui_steam_search_typing();
         const bool feedback_typing = !g_guest_running.load() && longan::ui_feedback_typing();
-        const bool text_typing = search_typing || feedback_typing;
+        const bool finding = !g_guest_running.load() && longan::console_ui.page==longan::console_page::find;
+        const bool text_typing = search_typing || feedback_typing || finding;
+        static bool erase_down=false, done_down=false;
+        const bool erase_press=finding && !km_lock && launcher_key(VK_BACK);
+        const bool done_press=finding && !km_lock && launcher_key(VK_RETURN);
+        const bool erase_now=erase_press && !erase_down, done_now=done_press && !done_down;
+        erase_down=erase_press; done_down=done_press;
         if (!g_guest_running.load()) {
           u32 chars[64];
           int count=trt_input_take_chars(chars,64);
-          if (feedback_typing) {
+          if (finding && !feedback_typing) {
+            auto& q=longan::catalog.query;
+            if (erase_now) longan::catalog.erase();
+            for(int i=0;i<count && q.size()<48;++i) {
+              if(chars[i]<32 || chars[i]==127 || chars[i]>0xffff ||
+                 (chars[i]>=0xd800 && chars[i]<=0xdfff)) continue;
+              const wchar_t chr[]={wchar_t(chars[i]),0};
+              q+=longan::host_ws2u8(chr);
+            }
+            if (count || erase_now) refresh_catalog();
+          } else if (feedback_typing) {
             for (int i = 0; i < count; ++i) longan::ui_feedback_append(chars[i]);
           } else if (search_typing) {
             for (int i=0; i<count; ++i) longan::ui_steam_search_append(chars[i]);
@@ -5952,6 +5985,7 @@ struct tiramisu_host
             g_guest_input_mode = longan::guest_input_mode::automatic;
             longan::webxfer_set_running_game("");
             longan::ui_set_running_game(false, {});
+            if (g_launch_issue_code.load()==-1) longan::ui_return_from_game();
             const std::string gs = get_guest_status();
             if (!gs.empty() && gs != "idle") longan::ui_toast(u82ws(gs), 3.6f);
           }
@@ -5977,6 +6011,7 @@ struct tiramisu_host
             }
             if (!activity.save()) longan::log_line("dashboard: could not save activity");
             activity.active.clear();
+            refresh_catalog();
           }
         }
         if (!guest_was_running && !reportable_game.empty()) {
@@ -6070,7 +6105,12 @@ struct tiramisu_host
         menu_held = menu;
         const bool browse = !g_guest_running.load() && !g_setup_active &&
             (g_screen == longan::UI_SHELF || (g_screen == longan::UI_LIBRARY && !longan::ui_library_filter()));
-        const bool activity_input = pad_activity || step_up || step_dn || step_rt || step_lt ||
+        static bool find_held=false;
+        const bool find_button=(pad_ok && !g_mouse_mode && xs.Gamepad.bLeftTrigger>128) ||
+                               (!km_lock && launcher_key(VK_F4));
+        const bool find_new=find_button && !find_held && g_screen==longan::UI_LIBRARY;
+        find_held=find_button;
+        const bool activity_input = find_new || pad_activity || step_up || step_dn || step_rt || step_lt ||
             want_go || want_back || want_x || want_st || menu || info || kb_up || kb_dn || kb_lt || kb_rt;
         const bool woke = !g_guest_running.load() && activity_input && deck.wake();
         const int before_selection = g_selected;
@@ -6240,11 +6280,17 @@ struct tiramisu_host
             b_btn = false;
           }
           y_btn = want_st;
-        } else if (woke || (browse && (menu_new || info_new || deck.open()))) {
+        } else if (woke || (browse && (menu_new || info_new || find_new || deck.open()))) {
           if (woke) { /* Swallow wake/skip so A cannot launch a game. */ }
           else if (menu_new) {
             if (deck.open()) deck.close();
             else open_guide();
+          } else if (find_new && !deck.open()) {
+            open_find();
+          } else if (finding && (done_now || (want_st && !y_btn) || find_new)) {
+            activate_dashboard_item(49);
+          } else if (finding && want_x && !x_btn) {
+            activate_dashboard_item(47);
           } else if (info_new && !deck.open()) {
             open_game_card();
           } else if (want_back && !b_btn) {
@@ -6329,11 +6375,11 @@ struct tiramisu_host
             if (want_x && !x_btn) longan::usb_storage::begin_folder_picker();
             x_btn = want_x;
           } else {
-            g_selected = longan::game_neighbor(g_selected, int(g_games.size()),
+            g_selected = longan::catalog.move(g_selected,
                                                int(step_rt) - int(step_lt), int(step_dn) - int(step_up));
             static bool del_k_was = false;
             const bool want_del = !km_lock && launcher_key(0x2E /*VK_DELETE*/);
-            if (want_del && !del_k_was) {
+            if (want_del && !del_k_was && longan::catalog.count()) {
               del_k_was = true;
               if (!g_games.empty()) {
                 open_library_drawer(true);
@@ -6347,7 +6393,7 @@ struct tiramisu_host
             const bool want_mods =
                 (((b & XINPUT_GAMEPAD_BACK) && !(b & (XINPUT_GAMEPAD_START | XINPUT_GAMEPAD_X))) ||
                  (!km_lock && launcher_key(0x4D /*VK_M*/)));
-            if (want_mods && !mods_btn_was) {
+            if (want_mods && !mods_btn_was && longan::catalog.count()) {
               mods_btn_was = true;
               longan::ui_sfx_confirm();
               cycle_selected_mods(g_selected);
@@ -6357,11 +6403,13 @@ struct tiramisu_host
             if (want_go && !a_btn) {
               a_btn = true;
               if (g_games.empty()) open_library_drawer(false);
+              else if (!longan::catalog.count()) open_find();
               else play_from_shelf(g_selected);
             } else if (!want_go) a_btn = false;
             if (want_x && !x_btn) {
               x_btn = true;
-              open_library_drawer(true);
+              if(longan::catalog.count()) open_library_drawer(true);
+              else open_find();
             } else if (!want_x) x_btn = false;
             if (want_st && !y_btn) {
               y_btn = true;

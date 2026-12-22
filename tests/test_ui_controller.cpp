@@ -15,6 +15,7 @@
 #include "../src/host/dashboard_console.h"
 #include "../src/host/dashboard_art_budget.h"
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <set>
@@ -338,7 +339,7 @@ static void test_console() {
   for (int i=0;i<15;++i) ui.move(-1,1);
   CHECK(ui.draft.x==0 && ui.draft.y==100, "crop focus remains in bounds");
   ui.back();
-  CHECK(ui.page==console_page::game && ui.focus==2 && !ui.move(1,0), "media hidden without an ID");
+  CHECK(ui.page==console_page::game && ui.focus==2 && ui.count()==5, "media hidden without an ID; collection actions remain");
   ui.media=true;
   CHECK(ui.move(1,0) && ui.focus==3,"valid title has media");
   ui.close();
@@ -361,6 +362,61 @@ static void test_console() {
   log.tick(8800,true);
   log.tick(9800,true);
   CHECK(log.titles["Test"].seconds==2,"play time excludes hidden and suspended frames");
+  // A user upgrading from 0.2.68 should keep their framing and play history.
+  const auto folder=std::filesystem::temp_directory_path() /
+      ("tiramisu-history-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  const bool created=std::filesystem::create_directory(folder);
+  CHECK(created,"create isolated history fixture");
+  if (created) {
+    const auto file=(folder/"history.txt").string();
+    std::ofstream(file) << R"("Hollow Knight" 34 76 48240 17 1 2 "First steps")" << '\n';
+    title_history previous;
+    previous.load(file);
+    auto& entry=previous.titles["Hollow Knight"];
+    CHECK(entry.seconds==48240 && entry.sessions==17 && !entry.favorite &&
+          !entry.collection && !entry.last_played,"legacy history gets neutral collection defaults");
+    entry.favorite=true;
+    entry.collection=1;
+    entry.last_played=1797552000;
+    CHECK(previous.save(),"replace legacy history");
+    title_history upgraded;
+    upgraded.load(file);
+    const auto& saved=upgraded.titles["Hollow Knight"];
+    CHECK(saved.favorite && saved.collection==1 && saved.last_played==1797552000 &&
+          saved.seconds==48240 && saved.sessions==17 && saved.latest=="First steps" &&
+          saved.x==34 && saved.y==76,"history survives adding a favorite to Up next");
+    std::filesystem::remove(file);
+    std::filesystem::remove(folder);
+  }
+  struct title { std::string name; };
+  const std::vector<title> games{{"Hades"},{"Celeste"},{"Hollow Knight"},{"Cuphead"},{"Fez"}};
+  const std::vector<std::string> recent{"Hades","Cuphead"};
+  log.titles["Hades"].favorite=true;
+  log.titles["Hollow Knight"].collection=1;
+  library_catalog browser;
+  CHECK(browser.rebuild(games,log.titles,recent,0)==0 && browser.game(0)==1,
+        "alphabetic browsing preserves the selected install index");
+  browser.key(2);
+  CHECK(browser.rebuild(games,log.titles,recent,3)==0 && browser.count()==1,
+        "favorites update the selection to a visible game");
+  browser.key(3);
+  browser.query="hOLLOW";
+  CHECK(browser.rebuild(games,log.titles,recent,0)==2, "search combines with collection");
+  browser.key(4);
+  browser.rebuild(games,log.titles,recent,2);
+  CHECK(browser.count()==0 && browser.slot(2)==-1, "empty result excludes the old selection");
+  browser.key(9);
+  browser.key(1);
+  browser.rebuild(games,log.titles,recent,0);
+  CHECK(browser.game(0)==0 && browser.game(1)==3,"older recent installs stay in order");
+  browser.query="caf\xC3\xA9";
+  browser.erase();
+  CHECK(browser.query=="caf", "erase removes an entire UTF-8 character");
+  ui.show(console_page::find);
+  for(int i=0;i<50;++i) for(int dx=-1;dx<=1;++dx) for(int dy=-1;dy<=1;++dy) {
+    const auto next=library_catalog::neighbor(i,dx,dy);
+    CHECK(next>=0 && next<ui.count(),"find keyboard has bounded focus");
+  }
 }
 
 static void test_appearance_pages() {

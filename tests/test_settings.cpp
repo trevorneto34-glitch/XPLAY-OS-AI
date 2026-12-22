@@ -141,6 +141,17 @@ int main() {
     longan::settings_load(root);
     CHECK(longan::dashboard_preferences_get().preset==9 && !longan::dashboard_preferences_get().animate &&
           std::string(longan::trt_theme_at(9).name)=="Christmas", "Christmas persists with snow off");
+    for (const int id : {longan::halloween_theme,longan::midnight_theme,longan::aurora_theme}) {
+      const std::string patch=std::string("{\"theme_preset\":\"")+longan::trt_theme_at(id).name+
+                              "\",\"bg_style\":\"Custom wallpaper\"}";
+      CHECK(longan::apply_dashboard_settings(patch,holiday) && holiday.theme_preset==id &&
+            holiday.bg_style==longan::custom_wallpaper, "seasonal theme and custom wallpaper selectable");
+      CHECK(longan::settings_store(holiday,root), "save theme and wallpaper choice");
+      longan::settings_load(root);
+      CHECK(longan::dashboard_preferences_get().preset==id &&
+            longan::dashboard_preferences_get().background==longan::custom_wallpaper,
+            "seasonal theme and wallpaper choice persist");
+    }
     longan::settings_store(s,root);
   }
 

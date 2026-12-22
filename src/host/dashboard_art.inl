@@ -98,7 +98,10 @@ void draw_home_backdrop(int index, int mode) {
   }
   auto draw = [&](ID2D1Bitmap* image, float opacity, const std::string& title) {
     const auto size = image->GetSize();
-    const auto& crop = framing ? console_ui.draft : dashboard_history.titles[title];
+    const auto record=dashboard_history.titles.find(title);
+    const title_record centered{};
+    const auto& crop=framing ? console_ui.draft :
+        record==dashboard_history.titles.end() ? centered : record->second;
     const bool move = style.drift && !motion::reduced() && !framing;
     const bool point = !g_controller_active && g_ptr_x >= 0 && g_ptr_y >= 0;
     const auto box = crop_art(size.width,size.height,g_w,h,crop.x,crop.y,move,console_ui.clock,
@@ -111,7 +114,7 @@ void draw_home_backdrop(int index, int mode) {
     previous = get_hero_bitmap(g_hero_prev_key);
     if (!previous) previous = get_cover_bitmap(g_hero_prev_key);
   }
-  const float blend = previous ? ease_out_quart(g_hero_xfade_t) : 1;
+  const float blend = previous ? g_hero_xfade_t*g_hero_xfade_t*(3-2*g_hero_xfade_t) : 1;
   if (previous) draw(previous,1,g_hero_prev_key);
   draw(art,blend,key);
   if (style.accent) {
