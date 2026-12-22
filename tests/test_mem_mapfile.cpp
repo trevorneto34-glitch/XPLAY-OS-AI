@@ -33,6 +33,9 @@ u64 TRT_STDCALL trt_CreateFileMappingW(u64 hfile, void* attrs, u32 protect,
 void* TRT_STDCALL trt_MapViewOfFile(u64 h, u32 access, u32 off_high,
                                     u32 off_low, u64 bytes);
 int TRT_STDCALL trt_UnmapViewOfFile(void* view);
+int TRT_STDCALL trt_FlushViewOfFile(void* view, u64 bytes);
+int trt_file_pread(void* handle, u64 offset, void* dst, size_t bytes,
+                   size_t* read_out);
 void trt_mem_stats(u32* active_mappings, u32* active_views,
                    u64* total_view_bytes);
 u64 trt_mem_budget_committed(void);
@@ -497,16 +500,14 @@ int run_default() {
                                     nullptr);
         CHECK(fh2 && fh2 != (void*)(uintptr_t)-1, "file coherence: reopen");
         std::vector<u8> disk(16 * KiB, 0);
-        // read via host file
-        char host[512];
-        snprintf(host, sizeof(host), "%s/assets.pak", tmpdir2);
-        FILE* f = fopen(host, "rb");
-        bool persisted = false;
-        if (f) {
-          const size_t got = fread(disk.data(), 1, disk.size(), f);
-          fclose(f);
-          persisted = got >= 0x1235 && disk[0x1234] == 0x9C;
-        }
+        // Verify through the guest VFS, not the raw host path: D: is a
+        // read-only game drive, so writable opens materialize into the
+        // C:\_d_write overlay and reads resolve overlay-first. The base
+        // host file under tmpdir2 intentionally keeps the original bytes.
+        size_t got = 0;
+        const bool persisted =
+            trt_file_pread(fh2, 0, disk.data(), disk.size(), &got) &&
+            got >= 0x1235 && disk[0x1234] == 0x9C;
         CHECK(persisted, "file coherence: flush persisted to disk");
         trt_CloseHandle(fh2);
 
