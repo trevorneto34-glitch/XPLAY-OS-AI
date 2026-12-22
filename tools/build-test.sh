@@ -1855,3 +1855,13 @@ clang++ -std=c++20 -O2 -Wall -no-pie \
 #         RFC 6455 server fixture in the test; no external network. ---
 clang++ -std=c++20 -O2 -Wall -no-pie   tests/test_winhttp_websocket.cpp "$out/libtrt.a" -lpthread   -o "$out/test_winhttp_websocket"
 "$out/test_winhttp_websocket"
+
+# --- 78. HTTPS streaming: progressive/chunked/range/interim/truncated
+#         transport semantics, pull-source (OS TLS) streaming contract,
+#         WinHTTP/WinINet short reads + truthful QueryDataAvailable,
+#         URLMon truncated-download failure, https no-downgrade proof.
+#         Loopback mock server only. ---
+clang++ -std=c++20 -O2 -Wall -no-pie \
+  tests/test_https_streaming.cpp "$out/libtrt.a" -lpthread \
+  -o "$out/test_https_streaming"
+"$out/test_https_streaming"
