@@ -105,7 +105,7 @@ jobs:
           from pathlib import Path
           p = Path.home() / "uwp-crossbuild/scripts/fetch-sdk.sh"
           s = p.read_text()
-          start = s.index('\trm -rf "$STAGE"\\n')
+          start = s.index('\trm -rf "$STAGE"\n')
           end_marker = '\tcp -a "$STAGE/Windows Kits" "$SDK_ROOT/"'
           end = s.index(end_marker, start) + len(end_marker)
           replacement = '''\trm -rf "$STAGE"
