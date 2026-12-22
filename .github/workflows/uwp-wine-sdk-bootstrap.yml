@@ -35,6 +35,13 @@ jobs:
           set -euo pipefail
           mkdir -p "$(dirname "$WINEPREFIX")"
           xvfb-run -a wineboot --init
+          wine --version
+          # Install Wine Mono into this isolated 32-bit prefix; SetupUtility.exe requires .NET support.
+          mkdir -p "$HOME/.cache/wine"
+          mono_msi_url="https://dl.winehq.org/wine/wine-mono/9.0.0/wine-mono-9.0.0-x86.msi"
+          curl --fail --location --retry 3 "$mono_msi_url" -o "$HOME/.cache/wine/wine-mono-9.0.0-x86.msi"
+          WINEDEBUG=-all wine msiexec /i "$HOME/.cache/wine/wine-mono-9.0.0-x86.msi" /qn
+          WINEDEBUG=-all wineboot -u
           xvfb-run -a winetricks -q msxml6
           wine reg query 'HKCU\Software\Wine\DllOverrides' | tee wine-msxml6-registry.txt
           grep -qi msxml6 wine-msxml6-registry.txt
