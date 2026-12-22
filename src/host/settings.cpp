@@ -120,6 +120,7 @@ constexpr dashboard_setting<bool> dashboard_flags[] = {
     {"art_drift", &host_settings::art_drift},
     {"art_accent", &host_settings::art_accent},
     {"idle_gallery", &host_settings::idle_gallery},
+    {"clock_24h", &host_settings::clock_24h},
     {"nav_haptics", &host_settings::nav_haptics},
     {"quick_intro", &host_settings::quick_intro},
     {"pad_vibration", &host_settings::pad_vibration},
@@ -142,6 +143,8 @@ constexpr dashboard_setting<bool> dashboard_flags[] = {
     {"dev_drive_games", &host_settings::dev_drive_games},
 };
 constexpr dashboard_setting<int> dashboard_numbers[] = {
+    {"idle_seconds", &host_settings::idle_seconds},
+    {"menu_volume", &host_settings::menu_volume},
     {"art_dim", &host_settings::art_dim},
     {"sound_pack", &host_settings::sound_pack},
     {"mouse_speed", &host_settings::mouse_speed},
@@ -493,6 +496,9 @@ std::string host_settings::to_ini() const {
   s += "art_accent=" + std::to_string(art_accent) + "\n";
   s += "idle_gallery=" + std::to_string(idle_gallery) + "\n";
   s += "nav_haptics=" + std::to_string(nav_haptics) + "\n";
+  s += "clock_24h=" + std::to_string(clock_24h) + "\n";
+  s += "idle_seconds=" + std::to_string(idle_seconds) + "\n";
+  s += "menu_volume=" + std::to_string(menu_volume) + "\n";
   s += "art_dim=" + std::to_string(art_dim) + "\n";
   s += "sound_pack=" + std::to_string(sound_pack) + "\n";
   s += "quick_intro=" + std::to_string(quick_intro) + "\n";
@@ -651,6 +657,12 @@ int host_settings::apply_ini(const std::string& text) {
       idle_gallery = (val == "1" || val == "true");
     } else if (key == "nav_haptics") {
       nav_haptics = (val == "1" || val == "true");
+    } else if (key == "clock_24h") {
+      clock_24h = (val=="1" || val=="true");
+    } else if (key == "idle_seconds") {
+      idle_seconds = clampi(parse_ini_int(val), 5, 120);
+    } else if (key == "menu_volume") {
+      menu_volume = clampi(parse_ini_int(val), 0, 100);
     } else if (key == "art_dim") {
       art_dim = clampi(parse_ini_int(val), 0, 65);
     } else if (key == "sound_pack") {
@@ -703,6 +715,7 @@ static std::string settings_environment_ini() {
       "record_height",  "record_fps",
       "mod_profile",    "mod_path",           "mods_enabled",
       "theme_preset",   "bg_style",           "bg_brightness",
+      "clock_24h", "idle_seconds", "menu_volume",
       "art_drift", "art_accent", "idle_gallery", "nav_haptics", "art_dim", "sound_pack", "quick_intro",
       "bg_motion", "title_background", "startup_animation"};
   std::string text;
@@ -1774,7 +1787,7 @@ dashboard_preferences dashboard_preferences_get() {
   return {g_base.art_drift && g_base.bg_motion, g_base.art_accent, g_base.idle_gallery,
           g_base.nav_haptics && g_base.pad_vibration, g_base.art_dim, g_base.sound_pack,
           g_live.theme_preset, g_live.bg_style, g_live.bg_brightness, g_live.title_background,
-          g_live.bg_motion};
+          g_live.bg_motion, g_base.menu_volume, g_base.idle_seconds, g_base.clock_24h, g_base.show_qr};
 }
 
 int trt_settings_title_background() {

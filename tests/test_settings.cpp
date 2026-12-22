@@ -90,6 +90,12 @@ int main() {
   s.nav_haptics = true;
   s.art_dim = 30;
   s.sound_pack = 1;
+  s.clock_24h=true;
+  s.menu_volume=40;
+  s.idle_seconds=90;
+  s.mods_enabled=false;
+  s.dev_drive_games=false;
+  s.tfx_disable_depth=s.tfx_disable_hud=s.tfx_disable_camera=true;
   s.log_lines = 30;
   s.deferred_vmem_threshold_mb = 32;
   longan::settings_store(s, root);
@@ -130,6 +136,11 @@ int main() {
     art.apply_ini("title_background=-1\n");
     CHECK(art.title_background == 0, "invalid negative wallpaper setting clamped");
   }
+  CHECK(r.clock_24h && r.menu_volume==40 && r.idle_seconds==90 && !r.mods_enabled &&
+        !r.dev_drive_games && r.tfx_disable_depth && r.tfx_disable_hud && r.tfx_disable_camera,
+        "expanded console settings survive reload");
+  CHECK(appearance.clock_24h && appearance.menu_volume==40 && appearance.idle_seconds==90 &&
+        !appearance.show_qr, "live console options match saved values");
   CHECK(r.theme_preset == 8 && r.bg_style == 2 && !r.bg_motion,
         "existing Graphite and reduced background motion preferences survive reload");
 
@@ -188,11 +199,13 @@ int main() {
   wild.mouse_speed = -5;
   wild.wheel_speed = 5000;
   wild.log_lines = 9999;
+  wild.idle_seconds=300;
+  wild.menu_volume=-5;
   wild.os_major = 99;
   wild.default_input = "bogus";
   longan::settings_store(wild, root);
   const auto c = longan::settings_get();
-  CHECK(c.mouse_speed == 1 && c.wheel_speed == 100 && c.log_lines == 40 &&
+  CHECK(c.mouse_speed == 1 && c.wheel_speed == 100 && c.log_lines == 40 && c.idle_seconds==120 && c.menu_volume==0 &&
             c.os_major == 12 && c.default_input == "auto",
         "store clamps out-of-range values and bad choices");
 

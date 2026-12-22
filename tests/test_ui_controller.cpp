@@ -2,7 +2,7 @@
 // Automated regression tests for controller-first UI overhaul:
 //   1. Launch Failed modal: default Dismiss focus, B/A dismiss, L/R button focus
 //      cycling, focus trap, and game selection focus restoration.
-//   2. Settings two-zone navigation: 100% reachability of all 47 rows (0..46,
+//   2. Settings two-zone navigation: 100% reachability of all 57 rows (0..56,
 //      including previously orphaned row 28 "Play startup animation"), sidebar
 //      category navigation + Reset Defaults reachability, automatic viewport
 //      scrolling across 15-row Display section, and B back-out semantics.
@@ -11,6 +11,7 @@
 //      D-pad priority over stick drift, stick deadzone + hysteresis (no
 //      chatter), and dominant-axis cardinal lock (no diagonal double-fire).
 #include "../src/host/ui_controller.h"
+#include "../src/host/ui_sfx.h"
 
 #include "../src/host/dashboard_console.h"
 #include "../src/host/dashboard_art_budget.h"
@@ -31,6 +32,44 @@ static int g_pass = 0, g_fail = 0;
       printf("  FAIL: %s (line %d)\n", (msg), __LINE__); \
     }                                                    \
   } while (0)
+
+// Capture the actual UI mixer input without an XAudio device.
+namespace longan {
+static dashboard_preferences test_prefs{};
+static std::vector<int16_t> captured;
+static float gain;
+dashboard_preferences dashboard_preferences_get() { return test_prefs; }
+void audio_play_pcm_chunk(uint64_t, const void* pcm, uint32_t bytes,
+                          uint32_t rate, uint32_t channels, uint32_t bps, float volume) {
+  CHECK(rate==48000 && channels==2 && bps==2, "audio test sends stereo PCM16");
+  const auto* data=static_cast<const int16_t*>(pcm);
+  captured.assign(data,data+bytes/sizeof(int16_t));
+  gain=volume;
+}
+}
+
+static void test_audio_tool() {
+  using namespace longan;
+  test_prefs.menu_volume=50;
+  CHECK(ui_sfx_stereo_check() && std::abs(gain-.21f)<.001f, "audio test respects volume");
+  bool left=false, right=false, bleed=false;
+  for (size_t i=0;i+1<captured.size();i+=2) {
+    if (i<48000) {
+      left |= captured[i]!=0;
+      bleed |= captured[i+1]!=0;
+    } else {
+      right |= captured[i+1]!=0;
+      bleed |= captured[i]!=0;
+    }
+  }
+  CHECK(left && right && !bleed, "left and right play separately in order");
+  captured.clear();
+  test_prefs.sounds=2;
+  CHECK(!ui_sfx_stereo_check() && captured.empty(), "silent pack stays silent");
+  test_prefs.sounds=0;
+  test_prefs.menu_volume=0;
+  CHECK(!ui_sfx_stereo_check() && captured.empty(), "zero volume stays silent");
+}
 
 static void test_launch_failure_modal() {
   using namespace longan;
@@ -70,7 +109,7 @@ static void test_launch_failure_modal() {
 static void test_settings_100pct_reachability_and_scroll() {
   using namespace longan;
 
-  // Verify exact bijection: every row 0..46 appears in exactly one section.
+  // Verify exact bijection: every row 0..56 appears in exactly one section.
   std::array<int, k_settings_total_rows> seen{};
   int total_listed = 0;
   for (int s = 0; s < k_settings_section_count; ++s) {
@@ -78,14 +117,14 @@ static void test_settings_100pct_reachability_and_scroll() {
     CHECK(sec.row_count > 0 && sec.row_count <= 16, "section row count valid");
     for (int r = 0; r < sec.row_count; ++r) {
       const int id = sec.rows[r];
-      CHECK(id >= 0 && id < k_settings_total_rows, "row id in bounds 0..46");
+      CHECK(id >= 0 && id < k_settings_total_rows, "row id in bounds 0..56");
       if (id >= 0 && id < k_settings_total_rows) ++seen[id];
       ++total_listed;
     }
   }
-  CHECK(total_listed == k_settings_total_rows, "all 47 settings listed across sections");
+  CHECK(total_listed == k_settings_total_rows, "all 57 settings listed across sections");
   for (int id = 0; id < k_settings_total_rows; ++id) {
-    CHECK(seen[id] == 1, "each setting row 0..46 appears exactly once (incl. row 28)");
+    CHECK(seen[id] == 1, "each setting row 0..56 appears exactly once (incl. row 28)");
   }
 
   // Walk EVERY single setting AND Reset Defaults using ONLY D-pad + A + B!
@@ -137,7 +176,7 @@ static void test_settings_100pct_reachability_and_scroll() {
   }
 
   CHECK(static_cast<int>(visited_rows.size()) == k_settings_total_rows,
-        "100% of all 47 settings reached via D-pad");
+        "100% of all 57 settings reached via D-pad");
 
   // After the 7th section, Right landed directly on Reset Defaults (index 7)!
   CHECK(nav.on_reset_button(), "D-pad reaches Reset Defaults button in sidebar");
@@ -210,14 +249,17 @@ static void test_dpad_and_stick_repeater() {
 }
 
 static void test_tool_grid() {
-  using longan::tool_neighbor;
-  for (int i = 0; i < 8; ++i) {
-    CHECK(tool_neighbor(i, 8, true, -1, 0) == i - i % 2, "left stays on row");
-    CHECK(tool_neighbor(i, 8, true, 1, 0) == i - i % 2 + 1, "right stays on row");
-    CHECK(tool_neighbor(i, 8, true, 0, 1) == (i < 6 ? i + 2 : i), "down stays in column");
-    CHECK(tool_neighbor(i, 8, true, 0, -1) == (i >= 2 ? i - 2 : i), "up stays in column");
-    CHECK(tool_neighbor(i, 8, false, 1, 0) == i, "mods ignore horizontal input");
-    CHECK(tool_neighbor(i, 8, false, 0, 1) == std::min(i + 1, 7), "mods advance one row");
+  using namespace longan;
+  std::set<tool_action> seen;
+  for (int i=0;i<tool_count;++i) {
+    CHECK(tool_index(tool_catalog[i].action)==i,"back restores the action tile");
+    CHECK(seen.insert(tool_catalog[i].action).second,"tool actions are unique");
+    CHECK(tool_neighbor(i,tool_count,true,-1,0)==(i%3?i-1:i),"left stays on row");
+    CHECK(tool_neighbor(i,tool_count,true,1,0)==(i%3==2?i:i+1),"right stays on row");
+    CHECK(tool_neighbor(i,tool_count,true,0,1)==(i<tool_count-3?i+3:i),"down stays in column");
+    CHECK(tool_neighbor(i,tool_count,true,0,-1)==(i>=3?i-3:i),"up stays in column");
+    CHECK(tool_neighbor(i,tool_count,false,1,0)==i,"mods ignore horizontal input");
+    CHECK(tool_neighbor(i,tool_count,false,0,1)==std::min(i+1,tool_count-1),"mods advance one row");
   }
 }
 
@@ -312,7 +354,7 @@ static void test_console() {
     ui.back();
     CHECK(!ui.open() && !ui.drawer(), "back dismisses the library panel");
   }
-  for (int id : {1,2,14,15,16,18,24,32,36,44}) {
+  for (int id : {1,2,14,15,16,18,24,32,36,44,49,50,54,55}) {
     const auto r=slider_range(id);
     CHECK(r.high>r.low && r.value_at(-.1f)==r.low && r.value_at(1.1f)==r.high, "slider endpoints");
     int previous=r.low;
@@ -328,6 +370,10 @@ static void test_console() {
   CHECK(!ui.fade, "Home stays interactive until 15 seconds");
   for (int i=0;i<80;++i) ui.advance(1.f/60,true,false);
   CHECK(ui.fade==1 && ui.wake() && !ui.wake(), "only the wake press is consumed");
+  for (int i=0;i<200;++i) ui.advance(.1f,true,false,30);
+  CHECK(!ui.fade,"longer gallery delay survives original threshold");
+  for (int i=0;i<120;++i) ui.advance(.1f,true,false,30);
+  CHECK(ui.fade==1 && ui.wake(),"custom gallery delay activates");
   ui.show(console_page::guide);
   ui.recent_count=3;
   for (int i=0;i<1100;++i) ui.advance(1.f/60,true,false);
@@ -434,11 +480,11 @@ static void test_appearance_pages() {
     }
     if (p<2) CHECK(appearance_page_at(nav.row_slot())==p+1,"Down crosses to next panel");
   }
-  CHECK(expected==12 && nav.selected_row_id()==46,"short startup is the last setting");
+  CHECK(expected==13 && nav.selected_row_id()==46,"short startup is the last setting");
   nav.open_appearance_page(1);
   nav.step_vertical(-1);
   CHECK(nav.selected_row_id()==24 && appearance_page_at(nav.row_slot())==0,"Up returns to brightness");
-  nav.sync_to_row_id(42);
+  nav.sync_to_row_id(44);
   CHECK(appearance_page_at(nav.row_slot())==1,"direct navigation shows game art");
   nav.back();
   CHECK(nav.in_sidebar() && nav.active_section()==appearance_section,"back to Appearance");
@@ -476,6 +522,7 @@ static void test_dashboard_art_limits() {
 }
 
 int main() {
+  test_audio_tool();
   test_appearance_pages();
   test_dashboard_art_limits();
   test_console();

@@ -186,6 +186,8 @@ void ui_set_tools(const std::vector<ui_tool_item>& tools, int selected,
 void ui_set_tools_title(std::wstring title);
 void ui_tools_move(int dx, int dy);
 int ui_tools_selected();
+bool ui_tool_expanded();
+void ui_tool_expand(bool open);
 
 // One editable setting row on the Settings screen
 struct ui_setting {

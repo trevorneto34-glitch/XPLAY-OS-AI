@@ -23,7 +23,7 @@ struct preference_layout {
   }
   dashboard_box row(int slot) const {
     if (appearance) return art.row(slot);
-    return {sx(66),sy(198 + slot*76),setting_list_width(),sy(68)};
+    return {sx(66),sy(198 + slot*76),setting_list_width(),sy(72)};
   }
   float track_start(dashboard_box b) const { return b.x+b.w-sx(207); }
   float track_width() const { return sx(97); }
@@ -38,19 +38,19 @@ void draw_preference_preview(int section, int id) {
   const float x = layout.edge(), w = layout.width(), y = sy(196), h = sy(204);
   const float cx=x+w*.5f, cy=y+h*.5f;
   fill_rrect(x-sx(16),y-sy(15),w+sx(32),sy(542),sc(12),g_br_glass);
-  stroke_rrect(x-sx(16),y-sy(15),w+sx(32),sy(542),sc(12),g_br_border,sc(1));
+
   const bool art = section==1 && g_selected>=0 && g_selected<int(g_games.size());
   auto* picture = art ? get_hero_bitmap(g_games[g_selected].key_utf8) : nullptr;
   if (picture) {
     draw_clipped_cover(picture,x,y,w,h,sc(10),1,true);
     stroke_rrect(x,y,w,h,sc(10),g_br_border_hi,sc(1));
   } else if (section == 3) {
-    const bool mute = std::wcscmp(g_set_rows[45].value,L"Silent")==0;
+    const float level=std::wcscmp(g_set_rows[45].value,L"Silent")==0 ? 0.f : style.menu_volume*.01f;
     for (int i=0;i<41;++i) {
       const float t = i / 40.f;
-      const float amp = mute ? 0 : std::sin(t*3.14159f)*(.32f+.68f*std::abs(std::sin(i*2.44f)));
+      const float amp = level*std::sin(t*3.14159f)*(.32f+.68f*std::abs(std::sin(i*2.44f)));
       const float length = sy(4+amp*126);
-      fill_rrect(x+w*(.075f+i*.021f),cy-length*.5f,sx(4),length,sc(2),i<27 ? g_br_accent:g_br_dim);
+      fill_rrect(x+w*(.075f+i*.021f),cy-length*.5f,sx(4),length,sc(2),i<41*level ? g_br_accent:g_br_dim);
     }
   } else {
     draw_section_icon(section,cx-sc(51),cy-sc(51),g_br_accent,102);
@@ -59,6 +59,7 @@ void draw_preference_preview(int section, int id) {
   fill_rrect(x,sy(407),w,sc(1),0,g_br_border_hi);
   text_out(g_f_h2,x,sy(432),w,sy(70),g_set_rows[id].label,g_br_white);
   text_out(g_f_body,x,sy(502),w,sy(140),k_setting_help[id],g_br_sub);
+  if (id==48) text_out(g_f_small,x,sy(660),w,sy(52),L"Applies after restart",g_br_accent);
   if (id==4) text_out(g_f_small,x,sy(660),w,sy(52),L"Read only",g_br_accent);
   if (id==43 && g_set_rows[3].value[0]==L'0')
     text_out(g_f_small,x,sy(660),w,sy(52),L"Turn on Controller vibration to use this.",g_br_accent);
@@ -75,24 +76,24 @@ int draw_preference_rows(const preference_layout& layout,const settings_section_
     const bool hover=b.hover();
     const bool lit=sel || hover;
     if (hover) preview=id;
-    fill_rrect(b.x,b.y,b.w,b.h,sc(5),lit ? g_br_glass2 : g_br_glass);
-    if (sel) {
-      stroke_rrect(b.x-sc(2),b.y-sc(2),b.w+sc(4),b.h+sc(4),sc(7),g_br_accent,sc(3));
-      fill_rrect(b.x+sx(6),b.y+sy(12),sx(5),b.h-sy(24),sc(2),g_br_accent);
-    }
+    const bool inverse=lit && id!=22;
+    auto* ink=inverse?g_br_ink:g_br_white;
+    fill_rrect(b.x,b.y,b.w,b.h,sc(6),inverse?g_br_accent:lit?g_br_glass2:g_br_glass);
+    if (lit && id==22)
+      stroke_rrect(b.x,b.y,b.w,b.h,sc(6),g_br_accent,sc(3));
     if (id==22) {
       draw_theme_choices(layout.art);
       b.h=sy(68);
     }
     const float edge=b.x+b.w-sx(18), middle=b.y+b.h*.5f;
     const float value_w=sx(r.is_bool ? 88 : r.is_int ? 218 : 210);
-    text_out_line(g_f_h2,b.x+sx(26),b.y,b.w-sx(54)-value_w,b.h,preference_label(id),g_br_white,
+    text_out_line(g_f_h2,b.x+sx(26),b.y,b.w-sx(54)-value_w,b.h,preference_label(id),ink,
                   DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     if (r.is_bool) {
       const bool on=r.value[0]==L'1' || std::wcscmp(r.value,L"ON")==0;
       const float tw=sc(50),th=sc(27);
-      fill_rrect(edge-tw,middle-th*.5f,tw,th,th*.5f,on?g_br_accent:g_br_border_hi);
-      fill_rrect(edge-(on?sc(24):sc(47)),middle-sc(10.5f),sc(21),sc(21),sc(11),on?g_br_ink:g_br_white);
+      fill_rrect(edge-tw,middle-th*.5f,tw,th,th*.5f,inverse?g_br_ink:on?g_br_accent:g_br_border_hi);
+      fill_rrect(edge-(on?sc(24):sc(47)),middle-sc(10.5f),sc(21),sc(21),sc(11),inverse?g_br_accent:on?g_br_ink:g_br_white);
     } else {
       const bool open = id==26 || id==k_feedback_setting_row;
       const wchar_t* value = r.value;
@@ -104,15 +105,20 @@ int draw_preference_rows(const preference_layout& layout,const settings_section_
         value = r.value[0]==L'0' ? L"Uncapped" : fps;
       }
       if (open) value=L"Open   ›";
-      if (r.is_int) draw_setting_meter(id,r.value,layout.track_start(b),middle,layout.track_width());
+      if (r.is_int) {
+        const auto color=g_br_accent->GetColor();
+        if (inverse) g_br_accent->SetColor(g_br_ink->GetColor());
+        draw_setting_meter(id,r.value,layout.track_start(b),middle,layout.track_width());
+        if (inverse) g_br_accent->SetColor(color);
+      }
       if (lit && !open && (r.is_choice || r.is_int)) {
-        text_out_line(g_f_h2,edge-value_w,b.y,sx(18),b.h,L"‹",g_br_accent,
+        text_out_line(g_f_h2,edge-value_w,b.y,sx(18),b.h,L"‹",inverse?ink:g_br_accent,
                       DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        text_out_line(g_f_h2,edge-sx(18),b.y,sx(18),b.h,L"›",g_br_accent,
+        text_out_line(g_f_h2,edge-sx(18),b.y,sx(18),b.h,L"›",inverse?ink:g_br_accent,
                       DWRITE_TEXT_ALIGNMENT_TRAILING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
       }
       text_out_line(g_f_body,edge-value_w+sx(18),b.y,value_w-sx(38),b.h,value,
-                    lit ? g_br_accent:g_br_sub,DWRITE_TEXT_ALIGNMENT_TRAILING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                    inverse?ink:lit?g_br_accent:g_br_sub,DWRITE_TEXT_ALIGNMENT_TRAILING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     }
   }
   return preview;
@@ -142,7 +148,7 @@ void draw_settings_screen() {
   text_out_line(g_f_hero_md,sx(248),sy(103),sx(410),sy(78),group.title,g_br_white,
                 DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
   if(layout.appearance) draw_appearance_tabs(layout.art);
-  else draw_section_icon(section,sx(748),sy(125),g_br_accent,32);
+
 
   if (!layout.appearance && group.row_count>settings_window) {
     const auto range=std::to_wstring(first+1)+L"–"+std::to_wstring(end)+L" of "+std::to_wstring(group.row_count);

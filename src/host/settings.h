@@ -113,6 +113,9 @@ struct host_settings {
   bool nav_haptics = false;
   int art_dim = 0;
   int sound_pack = 0;
+  int menu_volume = 100;
+  int idle_seconds = 15;
+  bool clock_24h = false;
   bool quick_intro = true;
   int title_background = 2;            // 0=theme only, 1=short banner, 2=full screen
   bool bg_motion = true;               // animate background shader
@@ -243,6 +246,8 @@ struct dashboard_preferences {
   int dim, sounds;
   int preset, background, brightness, titles;
   bool animate;
+  int menu_volume=100, idle_seconds=15;
+  bool clock_24h=false, show_qr=true;
 };
 dashboard_preferences dashboard_preferences_get();
 int trt_settings_title_background();

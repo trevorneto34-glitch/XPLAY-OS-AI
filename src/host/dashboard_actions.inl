@@ -74,6 +74,9 @@
       } else if (row == 1) {
         longan::usb_storage::begin_folder_picker();
       } else if (row == 2) {
+        g_tools_view = tools_view::root;
+        g_tool_result.clear();
+        longan::ui_set_tools({},0,g_tool_result);
         enter_dashboard(longan::UI_TOOLS);
         sync_tools_list();
       } else if (row == 3) {

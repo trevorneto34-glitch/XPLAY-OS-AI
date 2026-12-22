@@ -57,7 +57,7 @@ inline std::vector<int16_t> make_tone(int pack,double dur_sec,double f0,double f
 }
 
 inline void play_tone(const std::vector<int16_t>& pcm,float volume) {
-  audio_play_pcm_chunk(next_voice_id(),pcm.data(),uint32_t(pcm.size()*sizeof(int16_t)),k_rate,2,2,volume);
+  audio_play_pcm_chunk(next_voice_id(),pcm.data(),uint32_t(pcm.size()*sizeof(int16_t)),k_rate,2,2,volume*dashboard_preferences_get().menu_volume*.01f);
 }
 
 inline void emit_tone(double dur_sec,double f0,double f1,double f2_ratio,
@@ -96,7 +96,7 @@ inline void emit_chord(double dur_sec, double fa, double fb, double fc,
   }
   audio_play_pcm_chunk(next_voice_id(), pcm.data(),
                        static_cast<uint32_t>(pcm.size() * sizeof(int16_t)),
-                       k_rate, 2u, 2u, vol);
+                       k_rate, 2u, 2u, vol*dashboard_preferences_get().menu_volume*.01f);
 }
 
 } // namespace ui_sfx_detail
@@ -112,6 +112,21 @@ inline void ui_sfx_move() {
     static const auto glass=ui_sfx_detail::make_tone(0,.041,700,1055,1.82,.003,7.2);
     ui_sfx_detail::play_tone(glass,.39f);
   }
+}
+
+// The explicit sound check follows the same mute and volume as navigation.
+inline bool ui_sfx_stereo_check() {
+  const auto prefs=dashboard_preferences_get();
+  if (prefs.sounds==2 || !prefs.menu_volume) return false;
+  using namespace ui_sfx_detail;
+  const auto tone=make_tone(prefs.sounds,.32,440,660,1.5,.012,3.5);
+  std::vector<int16_t> stereo(k_rate+tone.size());
+  for(size_t i=0;i<tone.size();i+=2) {
+    stereo[i]=tone[i];
+    stereo[k_rate+i+1]=tone[i];
+  }
+  play_tone(stereo,.42f);
+  return true;
 }
 
 // Smooth 55ms airy glass tab-switch chime

@@ -3178,110 +3178,147 @@ void sync_settings_rows() {
   g_set_rows[46] = {};
   wcscpy(g_set_rows[46].label, L"Short startup");
   set_bool(g_set_rows[46], s.quick_intro);
+  auto toggle = [&](int id,const wchar_t* name,bool enabled) {
+    auto& row = g_set_rows[id];
+    row = {};
+    wcscpy(row.label,name);
+    set_bool(row,enabled);
+  };
+  auto number = [&](int id,const wchar_t* name,int value) {
+    auto& row = g_set_rows[id];
+    row = {};
+    wcscpy(row.label,name);
+    row.is_int = true;
+    swprintf(row.value,64,L"%d",value);
+  };
+  toggle(47,L"Allow game mods",s.mods_enabled);
+  toggle(48,L"Install on Dev Drive",s.dev_drive_games);
+  number(49,L"Console log lines",s.log_lines);
+  number(50,L"Deferred memory (MB)",s.deferred_vmem_threshold_mb);
+  toggle(51,L"Frame generation depth",!s.tfx_disable_depth);
+  toggle(52,L"Preserve game HUD",!s.tfx_disable_hud);
+  toggle(53,L"Camera compensation",!s.tfx_disable_camera);
+  number(54,L"Menu volume (%)",s.menu_volume);
+  number(55,L"Idle delay (seconds)",s.idle_seconds);
+  toggle(56,L"24-hour clock",s.clock_24h);
   g_set_count = longan::k_settings_total_rows;
 }
 
-// Apply the current row buffers back into host_settings and persist.
-void apply_settings_rows() {
-  longan::host_settings s = longan::settings_get_global();
-  for (int i = 0; i < g_set_count; ++i) {
-    const longan::ui_setting& r = g_set_rows[i];
-    if (i == 40) { s.art_drift = wcscmp(r.value, L"1") == 0; continue; }
-    if (i == 41) { s.art_accent = wcscmp(r.value, L"1") == 0; continue; }
-    if (i == 42) { s.idle_gallery = wcscmp(r.value, L"1") == 0; continue; }
-    if (i == 43) { s.nav_haptics = wcscmp(r.value, L"1") == 0; continue; }
-    if (i == 46) { s.quick_intro = wcscmp(r.value, L"1") == 0; continue; }
-    if (i == 44) { s.art_dim = _wtoi(r.value); continue; }
-    if (i == 45) {
-      for (int k = 0; k < 3; ++k) if (!wcscmp(k_pack_choices[k], r.value)) s.sound_pack = k;
-      continue;
-    }
-    if (i == 0) {
-      for (int k = 0; k < 4; ++k)
-        if (wcscmp(r.value, k_input_choices[k]) == 0) {
-          char buf[16];
-          size_t n = 0;
-          for (const wchar_t* p = k_input_choices[k]; *p && n < 15; ++p)
-            buf[n++] = (char)*p;
-          buf[n] = 0;
-          s.default_input = buf;
-        }
-    } else if (i == 1) s.mouse_speed = _wtoi(r.value);
-    else if (i == 2) s.wheel_speed = _wtoi(r.value);
-    else if (i == 3) s.pad_vibration = (wcscmp(r.value, L"1") == 0);
-    else if (i == 4) swscanf(r.value, L"%d.%d.%d", &s.os_major, &s.os_minor,
-                             &s.os_build);
-    else if (i == 5) s.win11_personality = (wcscmp(r.value, L"1") == 0);
-    else if (i == 6) s.write_watch = (wcscmp(r.value, L"1") == 0);
-    else if (i == 7) s.steam_auth = (wcscmp(r.value, L"1") == 0);
-    else if (i == 8) s.show_qr = (wcscmp(r.value, L"1") == 0);
-    else if (i == 9) s.show_fps = (wcscmp(r.value, L"1") == 0);
-    else if (i == 10) s.show_sysinfo = (wcscmp(r.value, L"1") == 0);
-    else if (i == 11) s.quick_menu_enabled = (wcscmp(r.value, L"1") == 0);
-    else if (i == 12) s.vsync = (wcscmp(r.value, L"1") == 0);
-    else if (i == 13) s.frame_rate_cap = _wtoi(r.value);
-    else if (i == 14) s.memory_budget_mb = _wtoi(r.value);
-    else if (i == 15) s.input_deadzone = _wtoi(r.value);
-    else if (i == 16) s.audio_buffer_ms = _wtoi(r.value);
-    else if (i == 17) s.shader_cache = (wcscmp(r.value, L"1") == 0);
-    else if (i == 18) s.resolution_scale = _wtoi(r.value);
-    else if (i == 19) {
-      if (wcscmp(r.value, L"Low") == 0) s.texture_quality = 0;
-      else if (wcscmp(r.value, L"Medium") == 0) s.texture_quality = 1;
-      else if (wcscmp(r.value, L"Ultra") == 0) s.texture_quality = 3;
-      else s.texture_quality = 2;
-    } else if (i == 20) s.fsb_decode = (wcscmp(r.value, L"1") == 0);
-    else if (i == 21) s.crash_report = (wcscmp(r.value, L"1") == 0);
-    else if (i == 22 && g_set_selected==22) {
-      for (int k = 0; k < int(std::size(k_theme_choices)); ++k)
-        if (wcscmp(r.value, k_theme_choices[k]) == 0) { s.theme_preset = k; break; }
-    } else if (i == 23) {
-      for (int k = 0; k < int(std::size(k_bg_style_choices)); ++k)
-        if (wcscmp(r.value, k_bg_style_choices[k]) == 0) { s.bg_style = k; break; }
-    } else if (i == 24) {
-      s.bg_brightness = _wtoi(r.value);
-    } else if (i == longan::k_title_background_row) {
-      for (int k = 0; k < 3; ++k)
-        if (wcscmp(r.value, k_title_background_choices[k]) == 0) s.title_background = k;
-    } else if (i == 25) {
-      s.bg_motion = (wcscmp(r.value, L"1") == 0);
-    } else if (i == 27) {
-      s.check_for_updates = (wcscmp(r.value, L"1") == 0);
-    } else if (i == 28) {
-      s.startup_animation = (wcscmp(r.value, L"1") == 0);
-    } else if (i == 29) {
-      s.tfx_upscale = (wcscmp(r.value, L"1") == 0);
-    } else if (i == 30) {
-      if (wcscmp(r.value, L"fsr1") == 0) s.tfx_mode = "fsr1";
-      else if (wcscmp(r.value, L"integer") == 0) s.tfx_mode = "integer";
-      else if (wcscmp(r.value, L"rcas") == 0) s.tfx_mode = "rcas";
-      else s.tfx_mode = "auto";
-    } else if (i == 31) {
-      if (wcscmp(r.value, k_tfx_res_choices[0]) == 0) { s.tfx_internal_width = 1280; s.tfx_internal_height = 720; }
-      else if (wcscmp(r.value, k_tfx_res_choices[1]) == 0) { s.tfx_internal_width = 1600; s.tfx_internal_height = 900; }
-      else if (wcscmp(r.value, k_tfx_res_choices[2]) == 0) { s.tfx_internal_width = 960; s.tfx_internal_height = 540; }
-      else if (wcscmp(r.value, k_tfx_res_choices[3]) == 0) { s.tfx_internal_width = 0; s.tfx_internal_height = 0; }
-    } else if (i == 32) {
-      s.tfx_sharpness = _wtoi(r.value);
-    } else if (i == 33) {
-      if (wcscmp(r.value, L"auto") == 0) s.tfx_frame_gen = "auto";
-      else if (wcscmp(r.value, L"on") == 0) s.tfx_frame_gen = "on";
-      else s.tfx_frame_gen = "off";
-    } else if (i == 34) {
-      s.record_enabled = (wcscmp(r.value, L"1") == 0);
-    } else if (i == 35) {
-      if (wcscmp(r.value, k_record_res_choices[1]) == 0) { s.record_width = 1920; s.record_height = 1080; }
-      else if (wcscmp(r.value, k_record_res_choices[2]) == 0) { s.record_width = 1280; s.record_height = 720; }
-      else if (wcscmp(r.value, k_record_res_choices[3]) == 0) { s.record_width = 854; s.record_height = 480; }
-      else { s.record_width = 0; s.record_height = 0; }
-    } else if (i == 36) {
-      s.record_bitrate_bps = _wtoi(r.value) * 1000000;
-    } else if (i == 37) {
-      if (wcscmp(r.value, k_record_fps_choices[1]) == 0) s.record_fps = 30;
-      else if (wcscmp(r.value, k_record_fps_choices[2]) == 0) s.record_fps = 60;
-      else s.record_fps = 0;
-    }
+// An edit must not quantize unrelated custom INI values to menu presets.
+void apply_setting_row(longan::host_settings& s, int i, const longan::ui_setting& r) {
+  switch (i) {
+    case 47: s.mods_enabled = r.value[0]==L'1'; return;
+    case 48: s.dev_drive_games = r.value[0]==L'1'; return;
+    case 49: s.log_lines = _wtoi(r.value); return;
+    case 50: s.deferred_vmem_threshold_mb = _wtoi(r.value); return;
+    case 51: s.tfx_disable_depth = r.value[0]!=L'1'; return;
+    case 52: s.tfx_disable_hud = r.value[0]!=L'1'; return;
+    case 53: s.tfx_disable_camera = r.value[0]!=L'1'; return;
+    case 54: s.menu_volume = _wtoi(r.value); return;
+    case 55: s.idle_seconds = _wtoi(r.value); return;
+    case 56: s.clock_24h = r.value[0]==L'1'; return;
   }
+  if (i == 40) { s.art_drift = wcscmp(r.value, L"1") == 0; return; }
+  if (i == 41) { s.art_accent = wcscmp(r.value, L"1") == 0; return; }
+  if (i == 42) { s.idle_gallery = wcscmp(r.value, L"1") == 0; return; }
+  if (i == 43) { s.nav_haptics = wcscmp(r.value, L"1") == 0; return; }
+  if (i == 46) { s.quick_intro = wcscmp(r.value, L"1") == 0; return; }
+  if (i == 44) { s.art_dim = _wtoi(r.value); return; }
+  if (i == 45) {
+    for (int k = 0; k < 3; ++k) if (!wcscmp(k_pack_choices[k], r.value)) s.sound_pack = k;
+    return;
+  }
+  if (i == 0) {
+    for (int k = 0; k < 4; ++k)
+      if (wcscmp(r.value, k_input_choices[k]) == 0) {
+        char buf[16];
+        size_t n = 0;
+        for (const wchar_t* p = k_input_choices[k]; *p && n < 15; ++p)
+          buf[n++] = (char)*p;
+        buf[n] = 0;
+        s.default_input = buf;
+      }
+  } else if (i == 1) s.mouse_speed = _wtoi(r.value);
+  else if (i == 2) s.wheel_speed = _wtoi(r.value);
+  else if (i == 3) s.pad_vibration = (wcscmp(r.value, L"1") == 0);
+  else if (i == 4) swscanf(r.value, L"%d.%d.%d", &s.os_major, &s.os_minor,
+                           &s.os_build);
+  else if (i == 5) s.win11_personality = (wcscmp(r.value, L"1") == 0);
+  else if (i == 6) s.write_watch = (wcscmp(r.value, L"1") == 0);
+  else if (i == 7) s.steam_auth = (wcscmp(r.value, L"1") == 0);
+  else if (i == 8) s.show_qr = (wcscmp(r.value, L"1") == 0);
+  else if (i == 9) s.show_fps = (wcscmp(r.value, L"1") == 0);
+  else if (i == 10) s.show_sysinfo = (wcscmp(r.value, L"1") == 0);
+  else if (i == 11) s.quick_menu_enabled = (wcscmp(r.value, L"1") == 0);
+  else if (i == 12) s.vsync = (wcscmp(r.value, L"1") == 0);
+  else if (i == 13) s.frame_rate_cap = _wtoi(r.value);
+  else if (i == 14) s.memory_budget_mb = _wtoi(r.value);
+  else if (i == 15) s.input_deadzone = _wtoi(r.value);
+  else if (i == 16) s.audio_buffer_ms = _wtoi(r.value);
+  else if (i == 17) s.shader_cache = (wcscmp(r.value, L"1") == 0);
+  else if (i == 18) s.resolution_scale = _wtoi(r.value);
+  else if (i == 19) {
+    if (wcscmp(r.value, L"Low") == 0) s.texture_quality = 0;
+    else if (wcscmp(r.value, L"Medium") == 0) s.texture_quality = 1;
+    else if (wcscmp(r.value, L"Ultra") == 0) s.texture_quality = 3;
+    else s.texture_quality = 2;
+  } else if (i == 20) s.fsb_decode = (wcscmp(r.value, L"1") == 0);
+  else if (i == 21) s.crash_report = (wcscmp(r.value, L"1") == 0);
+  else if (i == 22) {
+    for (int k = 0; k < int(std::size(k_theme_choices)); ++k)
+      if (wcscmp(r.value, k_theme_choices[k]) == 0) { s.theme_preset = k; break; }
+  } else if (i == 23) {
+    for (int k = 0; k < int(std::size(k_bg_style_choices)); ++k)
+      if (wcscmp(r.value, k_bg_style_choices[k]) == 0) { s.bg_style = k; break; }
+  } else if (i == 24) {
+    s.bg_brightness = _wtoi(r.value);
+  } else if (i == longan::k_title_background_row) {
+    for (int k = 0; k < 3; ++k)
+      if (wcscmp(r.value, k_title_background_choices[k]) == 0) s.title_background = k;
+  } else if (i == 25) {
+    s.bg_motion = (wcscmp(r.value, L"1") == 0);
+  } else if (i == 27) {
+    s.check_for_updates = (wcscmp(r.value, L"1") == 0);
+  } else if (i == 28) {
+    s.startup_animation = (wcscmp(r.value, L"1") == 0);
+  } else if (i == 29) {
+    s.tfx_upscale = (wcscmp(r.value, L"1") == 0);
+  } else if (i == 30) {
+    if (wcscmp(r.value, L"fsr1") == 0) s.tfx_mode = "fsr1";
+    else if (wcscmp(r.value, L"integer") == 0) s.tfx_mode = "integer";
+    else if (wcscmp(r.value, L"rcas") == 0) s.tfx_mode = "rcas";
+    else s.tfx_mode = "auto";
+  } else if (i == 31) {
+    if (wcscmp(r.value, k_tfx_res_choices[0]) == 0) { s.tfx_internal_width = 1280; s.tfx_internal_height = 720; }
+    else if (wcscmp(r.value, k_tfx_res_choices[1]) == 0) { s.tfx_internal_width = 1600; s.tfx_internal_height = 900; }
+    else if (wcscmp(r.value, k_tfx_res_choices[2]) == 0) { s.tfx_internal_width = 960; s.tfx_internal_height = 540; }
+    else if (wcscmp(r.value, k_tfx_res_choices[3]) == 0) { s.tfx_internal_width = 0; s.tfx_internal_height = 0; }
+  } else if (i == 32) {
+    s.tfx_sharpness = _wtoi(r.value);
+  } else if (i == 33) {
+    if (wcscmp(r.value, L"auto") == 0) s.tfx_frame_gen = "auto";
+    else if (wcscmp(r.value, L"on") == 0) s.tfx_frame_gen = "on";
+    else s.tfx_frame_gen = "off";
+  } else if (i == 34) {
+    s.record_enabled = (wcscmp(r.value, L"1") == 0);
+  } else if (i == 35) {
+    if (wcscmp(r.value, k_record_res_choices[1]) == 0) { s.record_width = 1920; s.record_height = 1080; }
+    else if (wcscmp(r.value, k_record_res_choices[2]) == 0) { s.record_width = 1280; s.record_height = 720; }
+    else if (wcscmp(r.value, k_record_res_choices[3]) == 0) { s.record_width = 854; s.record_height = 480; }
+    else { s.record_width = 0; s.record_height = 0; }
+  } else if (i == 36) {
+    s.record_bitrate_bps = _wtoi(r.value) * 1000000;
+  } else if (i == 37) {
+    if (wcscmp(r.value, k_record_fps_choices[1]) == 0) s.record_fps = 30;
+    else if (wcscmp(r.value, k_record_fps_choices[2]) == 0) s.record_fps = 60;
+    else s.record_fps = 0;
+  }
+}
+
+void apply_settings_rows() {
+  if (g_set_selected < 0 || g_set_selected >= g_set_count) return;
+  auto s = longan::settings_get_global();
+  apply_setting_row(s, g_set_selected, g_set_rows[g_set_selected]);
   if (g_set_selected==21 && !s.crash_report) longan::telemetry_purge_queue(g_local_state);
   if (!longan::settings_store(s, g_local_state)) {
     sync_settings_rows();
@@ -3395,7 +3432,7 @@ static void TRT_GUEST_ABI host_builtin_log_u32(unsigned tag, unsigned value) {
   longan::log_line(line);
 }
 static unsigned TRT_GUEST_ABI host_builtin_query_build(void) {
-  return 0x00020000u;  // runtime ABI 0.2 (package manifest 0.2.69.0)
+  return 0x00020000u;  // runtime ABI 0.2 (package manifest 0.2.70.0)
 }
 
 #ifdef _WIN32
@@ -3943,7 +3980,8 @@ struct tiramisu_host
     return nullptr;
   }
 
-  void sync_tools_list() {
+  void sync_tools_list(int focus = -1) {
+    if (focus < 0) focus = longan::ui_tools_selected();
     if (g_tools_view == tools_view::mods_games) {
       longan::ui_set_tools_title(L"Mods — Select Game");
       std::vector<longan::ui_tool_item> items;
@@ -3974,7 +4012,7 @@ struct tiramisu_host
         }
         items.push_back({u82ws(ge.name), desc, badge});
       }
-      longan::ui_set_tools(items, longan::ui_tools_selected(), g_tool_result);
+      longan::ui_set_tools(items, focus, g_tool_result);
       return;
     }
     if (g_tools_view == tools_view::mods_detail) {
@@ -3992,7 +4030,7 @@ struct tiramisu_host
       items.push_back({L"Master Mods Toggle",
                        longan::trt_settings_mods_enabled()
                            ? L"Enable or disable all mods for this game"
-                           : L"Global mods_enabled=0 in Settings",
+                           : L"Allow game mods is off in Console settings",
                        mst.mods_enabled ? L"ON" : L"OFF"});
       items.push_back({L"Active Profile",
                        L"Press A to cycle profile (" +
@@ -4014,22 +4052,20 @@ struct tiramisu_host
                            desc, m.enabled ? L"ON" : L"OFF"});
         }
       }
-      longan::ui_set_tools(items, longan::ui_tools_selected(), g_tool_result);
+      longan::ui_set_tools(items, focus, g_tool_result);
       return;
     }
 
     longan::ui_set_tools_title(L"Console Tools");
-    std::vector<longan::ui_tool_item> items = {
-        {L"Mods", L"Game profiles and switches", L"OPEN"},
-        {L"Scan library", L"Find games on SSD and USB", L"RUN"},
-        {L"Cover art", L"Refresh game artwork", L"RUN"},
-        {L"Runtime test", L"Check PE64 and system hooks", L"RUN"},
-        {L"Stick pointer", L"Right stick  ·  R3 or F1", g_mouse_mode ? L"ON" : L"OFF"},
-        {L"Keyboard pointer", L"Arrows or numpad  ·  F8", g_kbd_mouse_mode ? L"ON" : L"OFF"},
-        {L"On-screen keyboard", L"Open the Xbox keyboard", L"OPEN"},
-        {L"Storage & health", L"Update space and diagnostics", L"RUN"},
-    };
-    longan::ui_set_tools(items, longan::ui_tools_selected(), g_tool_result);
+    std::vector<longan::ui_tool_item> items;
+    items.reserve(longan::tool_count);
+    for (const auto& tool : longan::tool_catalog) {
+      const wchar_t* state=L"";
+      if (tool.action==longan::tool_action::stick) state=g_mouse_mode ? L"On" : L"Off";
+      if (tool.action==longan::tool_action::keyboard) state=g_kbd_mouse_mode ? L"On" : L"Off";
+      items.push_back({tool.title,tool.description,state});
+    }
+    longan::ui_set_tools(items, focus, g_tool_result);
   }
 
   void run_console_tool(int idx) {
@@ -4037,8 +4073,7 @@ struct tiramisu_host
       if (idx == 0) {
         g_tools_view = tools_view::root;
         g_tool_result.clear();
-        longan::ui_set_tools({}, 0, g_tool_result);
-        sync_tools_list();
+        sync_tools_list(longan::tool_index(longan::tool_action::mods));
         longan::ui_sfx_back();
         return;
       }
@@ -4058,8 +4093,7 @@ struct tiramisu_host
       if (!ge || idx == 0) {
         g_tools_view = tools_view::mods_games;
         g_tool_result.clear();
-        longan::ui_set_tools({}, 0, g_tool_result);
-        sync_tools_list();
+        sync_tools_list(ge ? int(ge - g_games.data()) + 1 : 0);
         longan::ui_sfx_back();
         return;
       }
@@ -4104,8 +4138,59 @@ struct tiramisu_host
       return;
     }
 
-    switch (idx) {
-      case 0:
+    using longan::tool_action;
+    if (longan::ui_tool_expanded()) {
+      longan::ui_tool_expand(false);
+      g_tool_result.clear();
+      sync_tools_list();
+      longan::ui_sfx_back();
+      return;
+    }
+    if (idx<0 || idx>=longan::tool_count) return;
+    const auto action=longan::tool_catalog[idx].action;
+    g_tool_result.clear();
+    switch (action) {
+      case tool_action::transfer:
+      case tool_action::backup:
+      case tool_action::support:
+      case tool_action::stream:
+      case tool_action::logs:
+        longan::ui_tool_expand(true);
+        break;
+      case tool_action::stats: {
+        uint64_t seconds=0, sessions=0, longest=0;
+        std::wstring most;
+        const auto& records=longan::dashboard_history.titles;
+        for (const auto& game : g_games) {
+          const auto it=records.find(game.name);
+          if (it==records.end()) continue;
+          seconds+=it->second.seconds;
+          sessions+=it->second.sessions;
+          if (it->second.seconds>longest) {
+            longest=it->second.seconds;
+            most=u82ws(game.name);
+          }
+        }
+        g_tool_result=std::to_wstring(seconds/3600)+L"h "+std::to_wstring(seconds/60%60)+
+          L"m    /    "+std::to_wstring(sessions)+L" sessions";
+        if (!most.empty()) g_tool_result+=L"\nMost played     "+most;
+        longan::ui_tool_expand(true);
+        break;
+      }
+      case tool_action::usb:
+      case tool_action::folder:
+      case tool_action::find:
+        enter_dashboard(longan::UI_LIBRARY);
+        longan::ui_library_set_filter(action==tool_action::usb ? 1 : 0);
+        if (action==tool_action::find) open_find();
+        else if (action==tool_action::folder) longan::usb_storage::begin_folder_picker();
+        else longan::usb_storage::poll(true);
+        return;
+      case tool_action::sound:
+        longan::ui_toast(longan::ui_sfx_stereo_check() ? L"Left     →     Right" :
+                         L"Turn up menu sounds in Audio first",2.f);
+        return;
+      case tool_action::mods:
         g_tools_view = tools_view::mods_games;
         g_tool_result = g_games.empty() ? L"No games installed yet"
                                         : L"Pick a game to manage mods";
@@ -4113,50 +4198,51 @@ struct tiramisu_host
         sync_tools_list();
         longan::ui_sfx_confirm();
         return;
-      case 1:
+      case tool_action::rescan:
         longan::usb_storage::poll(true);
         rescan_games("manual");
         g_tool_result = L"Rescanned: " + std::to_wstring(g_games.size()) + L" games";
         break;
-      case 2:
+      case tool_action::covers:
         longan::cover_art_reset_queue();
         rescan_games("manual");
         g_tool_result = L"Cover art refresh queued for " +
                         std::to_wstring(g_games.size()) + L" games";
         break;
-      case 3: {
+      case tool_action::runtime: {
         const auto gr = run_game("selftest", "guest_hello.exe", package_install_path());
         g_tool_result = L"Self-test: " + u82ws(trt_errstr(gr.map_rc));
         break;
       }
-      case 4:
+      case tool_action::stick:
         g_mouse_mode = !g_mouse_mode;
+        refresh_control_hint();
         g_tool_result = g_mouse_mode ? L"Gamepad-as-Mouse ON" : L"Gamepad-as-Mouse OFF";
         break;
-      case 5:
+      case tool_action::keyboard:
         g_kbd_mouse_mode = !g_kbd_mouse_mode;
         refresh_control_hint();
         g_tool_result = g_kbd_mouse_mode ? L"KBM Cursor ON (F8)" : L"KBM Cursor OFF";
         break;
-      case 6:
+      case tool_action::typing:
         try {
-          winrt::Windows::UI::ViewManagement::InputPane::GetForCurrentView().TryShow();
-          g_tool_result = L"On-Screen Keyboard requested";
+          g_tool_result = winrt::Windows::UI::ViewManagement::InputPane::GetForCurrentView().TryShow()
+             ? L"Keyboard requested" : L"Keyboard unavailable here";
         } catch (...) {
           g_tool_result = L"On-Screen Keyboard unavailable";
         }
         break;
-      case 7:
+      case tool_action::storage:
         refresh_storage_stats();
         run_probes();
-        g_tool_result = L"Storage & hardware probes refreshed";
+        longan::ui_tool_expand(true);
         break;
       default:
         break;
     }
     sync_tools_list();
     longan::ui_sfx_confirm();
-    if (!g_tool_result.empty()) longan::ui_toast(g_tool_result, 2.8f);
+    if (!longan::ui_tool_expanded() && !g_tool_result.empty()) longan::ui_toast(g_tool_result, 2.8f);
   }
 
   void handle_delete_game(int idx) {
@@ -6438,18 +6524,10 @@ struct tiramisu_host
           } else if (!want_st) y_btn = false;
           if (want_back && !b_btn) {
             b_btn = true;
-            if (g_tools_view == tools_view::mods_detail) {
-              g_tools_view = tools_view::mods_games;
-              g_tool_result.clear();
-              longan::ui_set_tools({}, 0, g_tool_result);
-              sync_tools_list();
-              longan::ui_sfx_back();
-            } else if (g_tools_view == tools_view::mods_games) {
-              g_tools_view = tools_view::root;
-              g_tool_result.clear();
-              longan::ui_set_tools({}, 0, g_tool_result);
-              sync_tools_list();
-              longan::ui_sfx_back();
+            if (longan::ui_tool_expanded()) {
+              run_console_tool(longan::ui_tools_selected());
+            } else if (g_tools_view != tools_view::root) {
+              run_console_tool(0);
             } else {
               on_screen_enter(longan::UI_SHELF);
             }
@@ -7172,10 +7250,13 @@ struct tiramisu_host
           }
         }
         static ULONGLONG next_tools_log_update = 0;
-        if (tab_changed || dashboard_now_ms >= next_tools_log_update) {
+        const bool reading_logs = longan::ui_tool_expanded() &&
+            longan::ui_tools_selected() == longan::tool_index(longan::tool_action::logs);
+        if (!reading_logs) next_tools_log_update = 0;
+        if (reading_logs && (tab_changed || dashboard_now_ms >= next_tools_log_update)) {
           next_tools_log_update = dashboard_now_ms + 250;
           char logbuf[16384];
-          longan::log_get_recent(logbuf, sizeof(logbuf), 60);
+          longan::log_get_recent(logbuf, sizeof(logbuf), longan::settings_get_global().log_lines);
           std::vector<std::wstring> tail;
           const char* entry = logbuf;
           while (*entry) {

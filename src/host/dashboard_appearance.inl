@@ -145,7 +145,8 @@ void draw_appearance_preview(int page,int id) {
     hint=L"Choose Banner or Full screen under Title background.";
   else if (id==40 && g_set_rows[25].value[0]==L'0') hint=L"Turn on Background animation to use this.";
   else if ((id==40 || id==25) && motion::reduced()) hint=L"Reduced motion is on.";
-  else if (id==42 && style.titles!=2) hint=L"Choose Full screen under Title background.";
+  else if (id==55 && !style.gallery) hint=L"Turn on Idle gallery first.";
+  else if ((id==42 || id==55) && style.titles!=2) hint=L"Choose Full screen under Title background.";
   else if (id==46 && g_set_rows[28].value[0]==L'0') hint=L"Turn on Play startup animation to use this.";
   if (compact) {
     winter_caption(x,sy(450),w,sy(hint?270:216));

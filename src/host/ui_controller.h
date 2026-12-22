@@ -2,6 +2,7 @@
 // Pure, WinRT-free controller navigation state machines shared by main.cpp,
 // ui.cpp, and offline regression tests (tests/test_ui_controller.cpp).
 #pragma once
+#include "dashboard_tools.h"
 
 #include <algorithm>
 #include <array>
@@ -103,14 +104,13 @@ constexpr cover_fit fit_cover(float w, float h, float image_w, float image_h) {
   return {(w - fw) * .5f, (h - fh) * .5f, fw, fh};
 }
 
-// Root tools use two columns. Mod lists stay vertical, including eight-item lists.
+// A vertical mod list never inherits root-grid navigation.
 inline int tool_neighbor(int index, int count, bool grid, int dx, int dy) {
-  if (!dy && grid && ((dx < 0 && index % 2 == 0) || (dx > 0 && index % 2 == 1)))
-    return index;
-  const int next = index + (grid ? (dy ? 2 * dy : dx) : dy);
+  const int cols = grid ? tool_columns : 1;
+  const int next = index + (dy ? cols * dy : dx);
+  if (!dy && index/cols != next/cols) return index;
   return next >= 0 && next < count ? next : index;
 }
-
 
 // ============================================================================
 // 1. Responsive Console-Standard D-Pad & Left-Stick Navigation Repeater
@@ -366,7 +366,7 @@ struct title_preview {
 // - Zone 0 (sidebar): 7 categories + Reset Defaults (index 7)
 // - Zone 1 (rows): scrollable row list with automatic viewport tracking
 inline constexpr int k_title_background_row = 39;
-inline constexpr int k_settings_total_rows = 47;
+inline constexpr int k_settings_total_rows = 57;
 
 // Controller steps and the pointer's slider share limits. The first two
 // speed settings also allow a final partial step to either endpoint.
@@ -391,6 +391,10 @@ constexpr setting_range slider_range(int row) {
     case 32: return {0,100,5};
     case 36: return {1,50,1};
     case 44: return {0,65,5};
+    case 49: return {4,40,1};
+    case 50: return {1,512,1};
+    case 54: return {0,100,5};
+    case 55: return {5,120,5};
     default: return {0,0,1};
   }
 }
@@ -417,24 +421,24 @@ inline constexpr std::array<settings_section_def, k_settings_section_count>
          {12, 13, 18, 19, 29, 30, 31, 32, 33, 34, 35, 36, 37, 9, 10}},
         {L"Appearance",
          L"Choose a theme and see how game artwork will look on Home.",
-         12,
-         {22, 23, 25, 24, k_title_background_row, 40, 41, 44, 42, 26, 28, 46}},
+         13,
+         {22, 23, 25, 24, k_title_background_row, 40, 41, 44, 26, 42, 55, 28, 46}},
         {L"Audio",
          L"Choose menu sounds and adjust the delay between game action and audio.",
-         3,
-         {45, 16, 20}},
+         4,
+         {45, 54, 16, 20}},
         {L"Console",
          L"Steam linking, LAN dashboard, updates and in-game menu.",
-         4,
-         {7, 8, 11, 27}},
+         7,
+         {56, 7, 8, 11, 27, 47, 48}},
         {L"Compatibility",
          L"Change the Windows version games see, adjust memory limits and reuse compiled shaders.",
-         5,
-         {4, 5, 6, 14, 17}},
+         9,
+         {4, 5, 6, 14, 17, 50, 51, 52, 53}},
         {L"Help & Feedback",
          L"Send feedback or manage anonymous crash and launch reports.",
-         2,
-         {38, 21}},
+         3,
+         {38, 21, 49}},
     }};
 
 enum class settings_focus_zone : int {
@@ -460,7 +464,7 @@ struct appearance_page {
   int first, end;
 };
 inline constexpr std::array<appearance_page,3> appearance_pages{{
-    {L"Theme",0,4}, {L"Game art",4,9}, {L"Motion",9,12}
+    {L"Theme",0,4}, {L"Game art",4,8}, {L"Motion",8,13}
 }};
 static_assert(appearance_pages.back().end==k_settings_section_defs[appearance_section].row_count);
 constexpr int appearance_page_at(int slot) {

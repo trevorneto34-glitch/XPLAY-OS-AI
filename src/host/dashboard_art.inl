@@ -1,11 +1,12 @@
 // Device-owned geometry is created once and released along with the UI brushes.
 #include "dashboard_icons.inl"
-winrt::com_ptr<ID2D1PathGeometry> section_icons[18];
+winrt::com_ptr<ID2D1PathGeometry> section_icons[26];
 void draw_section_icon(int i, float x, float y, ID2D1Brush* brush, float size = 21.12f) {
   static constexpr const unsigned char* paths[] = {
       kSection0, kSection1, kSection2, kSection3, kSection4, kSection5, kSection6,
       kSection7, kSection8, kSection9, kSection10, kSection11, kSection12, kSection13,
-      kSection14, kSection15, kSection16, kSection17};
+      kSection14, kSection15, kSection16, kSection17, kSection18, kSection19, kSection20,
+      kSection21, kSection22, kSection23, kSection24, kSection25};
   static_assert(std::size(paths) == std::size(section_icons));
   if (i < 0 || i >= int(std::size(paths)) || !g_factory) return;
   auto& icon = section_icons[i];

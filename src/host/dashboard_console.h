@@ -98,14 +98,14 @@ struct console_state {
     quiet = fade = intro = 0;
     return consume;
   }
-  void advance(float dt, bool can_idle, bool reduced) {
+  void advance(float dt, bool can_idle, bool reduced, float delay=15.f) {
     dt = std::clamp(dt,0.f,.1f);
     clock = std::fmod(clock + dt, 120.f);
     age = std::min(1.f,age + dt);
     intro = reduced ? 0.f : std::max(0.f,intro - dt);
     if (!can_idle || open() || intro > 0) { quiet = fade = 0; return; }
-    quiet = std::min(17.f, quiet + dt);
-    fade = quiet < 15 ? 0.f : reduced ? 1.f : std::min(1.f,(quiet-15.f)/.85f);
+    quiet = std::min(delay+2.f, quiet + dt);
+    fade = quiet < delay ? 0.f : reduced ? 1.f : std::min(1.f,(quiet-delay)/.85f);
   }
   bool drawer() const { return page==console_page::manage || page==console_page::sources; }
   int count() const {
