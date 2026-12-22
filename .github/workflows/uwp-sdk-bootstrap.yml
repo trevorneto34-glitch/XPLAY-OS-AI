@@ -1,0 +1,75 @@
+name: UWP SDK bootstrap
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  xwin-sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout XPLAY OS
+        uses: actions/checkout@v4
+
+      - name: Install LLVM 22 and base tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y wget lsb-release software-properties-common curl p7zip-full python3
+          wget -q https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 22
+          sudo apt-get install -y clang-22 lld-22 llvm-22 llvm-22-tools
+          sudo ln -sf /usr/bin/clang-cl-22 /usr/local/bin/clang-cl
+          sudo ln -sf /usr/bin/lld-link-22 /usr/local/bin/lld-link
+          for tool in llvm-readobj llvm-dlltool llvm-lib llvm-ar llvm-nm; do
+            candidate="/usr/bin/${tool}-22"
+            if [ -x "$candidate" ]; then
+              sudo ln -sf "$candidate" "/usr/local/bin/$tool"
+            fi
+          done
+
+      - name: Install pinned xwin 0.9.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo install xwin --version 0.9.0 --locked
+          xwin --version
+
+      - name: Download and splat Windows SDK headers and libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.cache/uwp-crossbuild"
+          xwin --accept-license --arch x86_64 --sdk-version 10.0.22621 \
+            --cache-dir "$HOME/.cache/uwp-crossbuild/xwin-download" \
+            splat --output "$HOME/.cache/uwp-crossbuild/xwin"
+          test -d "$HOME/.cache/uwp-crossbuild/xwin/sdk/include"
+          test -d "$HOME/.cache/uwp-crossbuild/xwin/crt/include"
+          echo "xwin SDK 10.0.22621 headers and libraries are present."
+
+      - name: Pin upstream scripts and normalize C++/WinRT header casing
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone https://github.com/gianlucamazza/uwp-crossbuild.git "$HOME/uwp-crossbuild"
+          git -C "$HOME/uwp-crossbuild" checkout c11db254a4acd96f714a32ea7872303966894582
+          "$HOME/uwp-crossbuild/scripts/fix-header-case.sh" \
+            "$HOME/.cache/uwp-crossbuild/xwin/sdk/include/cppwinrt/winrt" --canonical
+          echo "Pinned uwp-crossbuild revision:"
+          git -C "$HOME/uwp-crossbuild" rev-parse HEAD
+
+      - name: Validate SDK layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f "$HOME/.cache/uwp-crossbuild/xwin/sdk/include/cppwinrt/winrt/base.h"
+          test -d "$HOME/.cache/uwp-crossbuild/xwin/sdk/lib"
+          echo "UWP xwin SDK bootstrap passed."
