@@ -1,0 +1,68 @@
+name: UWP toolchain preflight
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  llvm22-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout XPLAY OS
+        uses: actions/checkout@v4
+
+      - name: Install LLVM 22
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y wget lsb-release software-properties-common
+          wget -q https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 22
+          sudo apt-get install -y clang-22 lld-22 llvm-22 llvm-22-tools
+          sudo ln -sf /usr/bin/clang-22 /usr/local/bin/clang
+          sudo ln -sf /usr/bin/clang-cl-22 /usr/local/bin/clang-cl
+          sudo ln -sf /usr/bin/lld-link-22 /usr/local/bin/lld-link
+          for tool in llvm-readobj llvm-dlltool llvm-lib llvm-ar llvm-nm; do
+            candidate="/usr/bin/${tool}-22"
+            if [ -x "$candidate" ]; then
+              sudo ln -sf "$candidate" "/usr/local/bin/$tool"
+            fi
+          done
+
+      - name: Verify LLVM 22 compiler and linker
+        shell: bash
+        run: |
+          set -euo pipefail
+          clang-cl --version
+          lld-link --version
+          for tool in llvm-readobj llvm-dlltool llvm-lib llvm-ar llvm-nm; do
+            command -v "$tool"
+          done
+          clang-cl --version | grep -q '22'
+          echo "LLVM 22 compiler/linker preflight passed."
+
+      - name: Pin and inspect UWP cross-build prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone https://github.com/gianlucamazza/uwp-crossbuild.git .uwp-crossbuild
+          git -C .uwp-crossbuild checkout c11db254a4acd96f714a32ea7872303966894582
+          test -x .uwp-crossbuild/scripts/check-deps.sh
+          echo "Pinned uwp-crossbuild revision:"
+          git -C .uwp-crossbuild rev-parse HEAD
+          echo
+          echo "Full toolchain report (missing Wine/MSXML6/xwin SDK items are expected on this preflight runner):"
+          set +e
+          .uwp-crossbuild/scripts/check-deps.sh
+          report_status=$?
+          set -e
+          if [ "$report_status" -ne 0 ]; then
+            echo "::notice::LLVM 22 is available, but the full UWP environment is not provisioned on this runner. See docs/uwp-toolchain-plan.md."
+          else
+            echo "All upstream prerequisites reported present."
+          fi
