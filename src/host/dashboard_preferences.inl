@@ -12,8 +12,11 @@ struct preference_layout {
         std::min(k_settings_section_defs[g_set_nav.active_section()].row_count,first_slot()+settings_window);
   }
   dashboard_box category(int i) const {
-    const int pitch=winter_settings()?260:332;
-    return {sx(66+pitch*(i%4)),sy(227+192*(i/4)),sx(pitch-20),sy(172)};
+    // Match the controller footer and both shoulder buttons on every theme.
+    static_assert(k_settings_sidebar_item_count==2*game_columns);
+    const float gutter=sx(48), gap=sx(20);
+    const float width=(g_w-2*gutter-(game_columns-1)*gap)/game_columns;
+    return {gutter+(width+gap)*(i%game_columns),sy(194+262*(i/game_columns)),width,sy(242)};
   }
   dashboard_box back() const {
     return {sx(60),sy(113),sx(164),sy(58)};

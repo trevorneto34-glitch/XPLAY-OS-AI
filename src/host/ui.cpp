@@ -148,6 +148,7 @@ void ui_apply_theme_if_dirty() {
 IDWriteTextFormat* g_f_hero = nullptr;    // 58pt Bold
 IDWriteTextFormat* g_f_hero_md = nullptr; // 36pt Bold (auto-fit long hero titles)
 IDWriteTextFormat* g_f_stat = nullptr;    // 44pt Bold
+IDWriteTextFormat* g_f_category = nullptr; // TV settings tile captions
 IDWriteTextFormat* g_f_h2 = nullptr;      // 24pt SemiBold
 IDWriteTextFormat* g_f_nav = nullptr;     // 18pt SemiBold
 IDWriteTextFormat* g_f_body = nullptr;    // 18pt Normal
@@ -4892,6 +4893,7 @@ int32_t ui_init(unsigned width, unsigned height, void* d2d_factory_v,
   create_font(DWRITE_FONT_WEIGHT_BOLD, 58.0f * fscale, &g_f_hero);
   create_font(DWRITE_FONT_WEIGHT_BOLD, 36.0f * fscale, &g_f_hero_md);
   create_font(DWRITE_FONT_WEIGHT_BOLD, 44.0f * fscale, &g_f_stat);
+  create_font(DWRITE_FONT_WEIGHT_SEMI_BOLD, 28.0f * fscale, &g_f_category);
   create_font(DWRITE_FONT_WEIGHT_SEMI_BOLD, 24.0f * fscale, &g_f_h2);
   create_font(DWRITE_FONT_WEIGHT_SEMI_BOLD, 18.0f * fscale, &g_f_nav);
   create_font(DWRITE_FONT_WEIGHT_NORMAL, 18.0f * fscale, &g_f_body);
@@ -4980,7 +4982,7 @@ void ui_shutdown() {
   rel(g_br_stm_green_bg); rel(g_br_stm_green_txt); rel(g_br_stm_online);
   rel(g_br_stm_gray); rel(g_br_stm_white); rel(g_br_stm_scrim);
   rel(g_br_stm_track); rel(g_br_stm_danger);
-  rel(g_f_hero); rel(g_f_hero_md); rel(g_f_stat); rel(g_f_h2); rel(g_f_nav);
+  rel(g_f_hero); rel(g_f_hero_md); rel(g_f_stat); rel(g_f_category); rel(g_f_h2); rel(g_f_nav);
   rel(g_f_body); rel(g_f_small); rel(g_f_mono); rel(g_f_btn);
   rel(g_cursor_shape);
   rel(g_ctx); rel(g_dw); rel(g_d2d_device); rel(g_swap); rel(g_factory);

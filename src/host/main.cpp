@@ -3382,7 +3382,7 @@ static void TRT_GUEST_ABI host_builtin_log_u32(unsigned tag, unsigned value) {
   longan::log_line(line);
 }
 static unsigned TRT_GUEST_ABI host_builtin_query_build(void) {
-  return 0x00020000u;  // runtime ABI 0.2 (package manifest 0.2.67.0)
+  return 0x00020000u;  // runtime ABI 0.2 (package manifest 0.2.68.0)
 }
 
 #ifdef _WIN32
