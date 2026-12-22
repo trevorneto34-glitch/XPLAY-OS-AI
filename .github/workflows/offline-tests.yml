@@ -1,0 +1,66 @@
+name: XPLAY OS AI - Offline Tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: offline-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline-tests:
+    name: Build and run offline test suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            clang-19 \
+            llvm-19 \
+            lld-19 \
+            python3 \
+            python3-pil \
+            pkg-config \
+            libssl-dev \
+            zlib1g-dev
+
+      - name: Configure LLVM 19 tools
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          ln -sf /usr/lib/llvm-19/bin/clang "$HOME/.local/bin/clang-19"
+          ln -sf /usr/lib/llvm-19/bin/lld-link "$HOME/.local/bin/lld-link"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"
+          ln -sf /usr/lib/llvm-19/bin/clang "$HOME/.local/bin/clang"
+          ln -sf /usr/lib/llvm-19/bin/clang++ "$HOME/.local/bin/clang++"
+          clang --version
+          clang++ --version
+          lld-link --version
+
+      - name: Run offline test gate
+        run: bash tools/build-test.sh
+
+      - name: Upload test output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xplay-os-ai-offline-test-output
+          path: tests/out/
+          if-no-files-found: ignore
+          retention-days: 7
