@@ -570,7 +570,7 @@ dialog::backdrop { background: #080b08d9; }
   "['audio_buffer_ms','Audio buffer ms (10-50)','int',null],"
   "['shader_cache','Shader compile cache','bool',null],"
   "['texture_quality','Texture quality (0=Low, 3=Ultra)','int',null],"
-  "['theme_preset','Color theme','choice',['Champagne','Azure','Crimson','Emerald','Ultraviolet','Sunset','Sakura','Ghost','Graphite']],"
+  "['theme_preset','Color theme','choice',['Champagne','Azure','Crimson','Emerald','Ultraviolet','Sunset','Sakura','Ghost','Graphite','Christmas']],"
   "['bg_style','Background','choice',['Waves','Gradient','Solid','Aurora','Starfield','Particles','Plasma','Neon Grid']],"
   "['bg_brightness','Background brightness (50-100)','int',null],"
   "['title_background','Title background','choice',['Off','Banner','Full screen']],"

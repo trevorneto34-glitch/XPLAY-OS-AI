@@ -2874,9 +2874,9 @@ void steam_begin() {
 const wchar_t* k_input_choices[4] = {L"auto", L"controller", L"kbm",
                                      L"pad2kbm"};
 const wchar_t* k_cap_choices[4] = {L"0", L"30", L"60", L"120"};
-const wchar_t* k_theme_choices[9] = {
+const wchar_t* k_theme_choices[] = {
     L"Champagne", L"Azure", L"Crimson", L"Emerald",
-    L"Ultraviolet", L"Sunset", L"Sakura", L"Ghost", L"Graphite"};
+    L"Ultraviolet", L"Sunset", L"Sakura", L"Ghost", L"Graphite", L"Christmas"};
 const wchar_t* k_pack_choices[] = {L"Glass", L"Velvet", L"Silent"};
 const wchar_t* k_title_background_choices[] = {L"Off", L"Banner", L"Full screen"};
 const wchar_t* k_bg_style_choices[8] = {
@@ -3018,7 +3018,7 @@ void sync_settings_rows() {
   wcscpy(g_set_rows[i].label, L"Color theme");
   g_set_rows[i].is_bool = false; g_set_rows[i].is_choice = true;
   g_set_rows[i].is_int = false;
-  wcscpy(g_set_rows[i].value, k_theme_choices[std::clamp(longan::motion::theme_index(s.theme_preset), 0, 8)]);
+  wcscpy(g_set_rows[i].value, k_theme_choices[std::clamp(longan::motion::theme_index(s.theme_preset), 0, int(std::size(k_theme_choices))-1)]);
   ++i;
   // 23 Background style
   wcscpy(g_set_rows[i].label, L"Theme background");
@@ -3220,7 +3220,7 @@ void apply_settings_rows() {
     } else if (i == 20) s.fsb_decode = (wcscmp(r.value, L"1") == 0);
     else if (i == 21) s.crash_report = (wcscmp(r.value, L"1") == 0);
     else if (i == 22 && g_set_selected==22) {
-      for (int k = 0; k < 9; ++k)
+      for (int k = 0; k < int(std::size(k_theme_choices)); ++k)
         if (wcscmp(r.value, k_theme_choices[k]) == 0) { s.theme_preset = k; break; }
     } else if (i == 23) {
       for (int k = 0; k < 8; ++k)
@@ -3342,7 +3342,7 @@ bool edit_setting_row(int dir) {
     int count = 4;
     if (g_set_selected == 13) { list = k_cap_choices; count = 4; }
     else if (g_set_selected == 19) { list = k_tex_choices; count = 4; }
-    else if (g_set_selected == 22) { list = k_theme_choices; count = 9; }
+    else if (g_set_selected == 22) { list = k_theme_choices; count = int(std::size(k_theme_choices)); }
     else if (g_set_selected == longan::k_title_background_row) {
       list = k_title_background_choices;
       count = int(std::size(k_title_background_choices));
@@ -3382,7 +3382,7 @@ static void TRT_GUEST_ABI host_builtin_log_u32(unsigned tag, unsigned value) {
   longan::log_line(line);
 }
 static unsigned TRT_GUEST_ABI host_builtin_query_build(void) {
-  return 0x00020000u;  // runtime ABI 0.2 (package manifest 0.2.65.0)
+  return 0x00020000u;  // runtime ABI 0.2 (package manifest 0.2.66.0)
 }
 
 #ifdef _WIN32
@@ -4800,6 +4800,7 @@ struct tiramisu_host
 
   void boot_all() {
     const std::string install = package_install_path();
+    if (!install.empty()) longan::ui_set_winter_path(install + "\\christmas.jpg");
     g_package_games_dir = install.empty()
         ? std::string()
         : install + std::string(1, static_cast<char>(92)) + "network-games";
@@ -6423,7 +6424,7 @@ struct tiramisu_host
             b_btn = want_back;
           } else {
             // Two-zone controller-first Settings navigation:
-            // Zone 0 (Sidebar): Categories + Reset Defaults; Right/A enters rows, B -> Home.
+            // Zone 0: D-pad moves between tiles, A opens, B returns Home.
             // Zone 1 (Rows): Scrollable list; Up/Down moves, L/R adjusts choices/ints
             // (Left on bool/action returns to Sidebar), A toggles/opens, B -> Sidebar.
             // Triggers change sections. X cycles groups within Appearance.

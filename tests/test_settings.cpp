@@ -133,6 +133,17 @@ int main() {
   CHECK(r.theme_preset == 8 && r.bg_style == 2 && !r.bg_motion,
         "existing Graphite and reduced background motion preferences survive reload");
 
+  {
+    auto holiday=s;
+    CHECK(longan::apply_dashboard_settings(R"({"theme_preset":"Christmas"})",holiday) &&
+          holiday.theme_preset==longan::christmas_theme, "Christmas selectable by name");
+    CHECK(longan::settings_store(holiday,root), "write Christmas theme");
+    longan::settings_load(root);
+    CHECK(longan::dashboard_preferences_get().preset==9 && !longan::dashboard_preferences_get().animate &&
+          std::string(longan::trt_theme_at(9).name)=="Christmas", "Christmas persists with snow off");
+    longan::settings_store(s,root);
+  }
+
   // 3. bridge getters see the same values
   int mj = 0, mn = 0, bd = 0;
   longan::trt_settings_os(&mj, &mn, &bd);

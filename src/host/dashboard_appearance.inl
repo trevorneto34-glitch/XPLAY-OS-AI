@@ -3,15 +3,15 @@
 struct appearance_layout {
   int page;
   dashboard_box tab(int index) const {
-    return {sx(398+142*index),sy(180),sx(126),sy(52)};
+    return {sx(66+194*index),sy(178),sx(178),sy(54)};
   }
   dashboard_box row(int slot) const {
     const bool palette = page==0 && slot==0;
     const int inset = page==0 && slot>0 ? 74 : 0;
-    return {sx(382),sy(258+slot*88+inset),sx(534),sy(palette?154:80)};
+    return {sx(66),sy(258+slot*88+inset),sx(752),sy(palette?154:80)};
   }
   dashboard_box swatch(int index) const {
-    return {sx(399+56*index),sy(327),sx(50),sy(64)};
+    return {sx(90+71*index),sy(327),sx(65),sy(64)};
   }
 };
 
@@ -20,7 +20,7 @@ void draw_appearance_tabs(const appearance_layout& layout) {
     const auto b=layout.tab(i);
     const bool selected=i==layout.page;
     if (b.hover()) fill_rrect(b.x,b.y,b.w,b.h,sc(7),g_br_pill_bg);
-    text_out_line(g_f_nav,b.x,b.y,b.w,b.h,appearance_pages[i].title,
+    text_out_line(g_f_h2,b.x,b.y,b.w,b.h,appearance_pages[i].title,
                   selected?g_br_white:g_br_sub,DWRITE_TEXT_ALIGNMENT_CENTER,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     if (selected) fill_rrect(b.x+sx(14),b.y+b.h-sc(4),b.w-sx(28),sc(4),sc(2),g_br_accent);
   }
@@ -34,9 +34,15 @@ void draw_theme_choices(const appearance_layout& layout) {
     const auto& theme=trt_theme_at(i);
     const auto& c=theme.accent;
     g_br_accent->SetColor(D2D1::ColorF(c[0],c[1],c[2]));
-    g_ctx->FillEllipse(D2D1_ELLIPSE{{x,y},sc(18),sc(18)},g_br_accent);
+    g_ctx->FillEllipse(D2D1_ELLIPSE{{x,y},sc(22),sc(22)},g_br_accent);
     if (i==g_applied_theme || b.hover())
-      g_ctx->DrawEllipse(D2D1_ELLIPSE{{x,y},sc(23),sc(23)},i==g_applied_theme?g_br_white:g_br_sub,sc(2));
+      g_ctx->DrawEllipse(D2D1_ELLIPSE{{x,y},sc(27),sc(27)},i==g_applied_theme?g_br_white:g_br_sub,sc(2));
+    if (i==christmas_theme && i!=g_applied_theme) {
+      for (int ray=0;ray<3;++ray) {
+        const float dx=sc(11)*std::sin(ray*1.0472f),dy=sc(11)*std::cos(ray*1.0472f);
+        g_ctx->DrawLine({x-dx,y-dy},{x+dx,y+dy},g_br_ink,sc(2.5f));
+      }
+    }
     if (i==g_applied_theme) {
       g_ctx->DrawLine({x-sc(8),y},{x-sc(2),y+sc(6)},g_br_ink,sc(3));
       g_ctx->DrawLine({x-sc(3),y+sc(6)},{x+sc(9),y-sc(7)},g_br_ink,sc(3));
@@ -50,14 +56,15 @@ void draw_theme_choices(const appearance_layout& layout) {
 void draw_home_sample(float x,float y,float w,float h) {
   const int count=int(g_games.size());
   const bool has_game=g_selected>=0 && g_selected<count;
-  const int mode=style.titles;
-  auto* art=has_game && mode ? get_hero_bitmap(g_games[g_selected].key_utf8) : nullptr;
+  const bool holiday=bool(winter::wallpaper) && (appearance_page_at(g_set_nav.row_slot())==0 || !style.titles);
+  const int mode=holiday ? 2 : style.titles;
+  auto* art=holiday ? winter::wallpaper.get() : has_game && mode ? get_hero_bitmap(g_games[g_selected].key_utf8) : nullptr;
   const float radius=sc(10);
   fill_rrect(x,y,w,h,radius,g_br_glass);
   if (art) {
     const float height=mode==1?h*.67f:h;
     draw_clipped_cover(art,x,y,w,height,radius,1,true);
-    const int dim=style.dim;
+    const int dim=holiday ? 100-style.brightness : style.dim;
     if (dim) {
       g_br_ink->SetOpacity(dim*.01f);
       fill_rrect(x,y,w,height,radius,g_br_ink);
@@ -71,7 +78,7 @@ void draw_home_sample(float x,float y,float w,float h) {
   }
   if (has_game) {
     const auto theme=g_br_accent->GetColor();
-    if (art && style.accent) {
+    if (!holiday && art && style.accent) {
       const auto it=g_hero_bmps.find(g_games[g_selected].key_utf8);
       if (it!=g_hero_bmps.end() && it->second.accent)
         g_br_accent->SetColor(D2D1::ColorF(it->second.accent,1.f));
@@ -90,9 +97,23 @@ void draw_home_sample(float x,float y,float w,float h) {
   stroke_rrect(x,y,w,h,radius,g_br_border_hi,sc(1));
 }
 
+const wchar_t* preference_label(int id) {
+  if (g_applied_theme==christmas_theme) {
+    if (id==23) return L"Background after Christmas";
+    if (id==25) return L"Background animation & snow";
+  }
+  return g_set_rows[id].label;
+}
+
+// Keep the type legible over the lit windows without dimming the whole scene.
+void winter_caption(float x,float y,float w,float h) {
+  if (!winter::wallpaper) return;
+  fill_rrect(x-sx(16),y,w+sx(32),h,sc(9),g_br_glass);
+}
+
 void draw_appearance_preview(int page,int id) {
-  const float x=sx(962), w=sx(430);
-  text_out_line(g_f_nav,x,sy(180),w,sy(52),L"Home preview",g_br_sub,
+  const float x=sx(894), w=sx(476);
+  text_out_line(g_f_nav,x,sy(180),w,sy(52),page==0 ? L"Theme preview" : L"Home preview",g_br_sub,
                 DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
   draw_home_sample(x,sy(258),w,sy(242));
   const wchar_t* descriptions[]={
@@ -100,10 +121,13 @@ void draw_appearance_preview(int page,int id) {
     L"Choose where game artwork appears and how it responds as you browse.",
     L"Customize transitions and choose how Tiramisu starts."
   };
-  const auto title=id<0?appearance_pages[page].title:g_set_rows[id].label;
-  const auto help=id<0?descriptions[page]:k_setting_help[id];
-  text_out_line(g_f_h2,x,sy(523),w,sy(44),title,g_br_white);
-  text_out(g_f_body,x,sy(578),w,sy(95),help,g_br_sub);
+  const auto title=id<0?appearance_pages[page].title:preference_label(id);
+  const wchar_t* help=id<0?descriptions[page]:k_setting_help[id];
+  if (g_applied_theme==christmas_theme) {
+    if (id==22) help=L"Christmas brings a winter landscape, soft snowfall and golden highlights to the dashboard.";
+    if (id==23) help=L"Choose the background to use when you switch away from Christmas.";
+    if (id==25) help=L"Turn background motion and snowfall on or off. Reduced motion also stops the snow.";
+  }
   const wchar_t* hint=nullptr;
   if ((id==40 || id==41 || id==44) && !style.titles)
     hint=L"Choose Banner or Full screen under Title background.";
@@ -111,5 +135,8 @@ void draw_appearance_preview(int page,int id) {
   else if ((id==40 || id==25) && motion::reduced()) hint=L"Reduced motion is on.";
   else if (id==42 && style.titles!=2) hint=L"Choose Full screen under Title background.";
   else if (id==46 && g_set_rows[28].value[0]==L'0') hint=L"Turn on Play startup animation to use this.";
+  winter_caption(x,sy(513),w,sy(hint ? 219 : 161));
+  text_out_line(g_f_h2,x,sy(523),w,sy(44),title,g_br_white);
+  text_out(g_f_body,x,sy(578),w,sy(95),help,g_br_sub);
   if (hint) text_out(g_f_small,x,sy(675),w,sy(60),hint,g_br_accent);
 }

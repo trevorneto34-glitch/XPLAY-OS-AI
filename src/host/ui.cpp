@@ -3,6 +3,11 @@
 // Tiramisu dashboard, controllers, settings, and in-game overlays.
 #include "ui.h"
 #include <cwchar>
+#include <chrono>
+#include <fstream>
+#include <future>
+#include <memory>
+#include "vendor/stb_image.h"
 #include "dashboard_dissolve.h"
 #include "dashboard_art_budget.h"
 #include "dashboard_motion_editor.h"
@@ -895,7 +900,7 @@ void draw_steam_background() {
 
 // Subtle scrim over the optional procedural background.
 void draw_ambient_background() {
-  if (motion::session.current().effect == motion::classic && style.background == 2) return;
+  if (g_applied_theme!=christmas_theme && motion::session.current().effect == motion::classic && style.background == 2) return;
   const D2D1_GRADIENT_STOP st[3] = {
       {0.0f, D2D1::ColorF(.03f,.035f,.05f,.74f)},
       {.55f, D2D1::ColorF(.03f,.035f,.05f,.55f)},
@@ -1501,6 +1506,7 @@ void draw_verdict_badge(float x, float y, float h) {
 
 
 #include "dashboard_art.inl"
+#include "dashboard_winter.inl"
 
 // The same rectangles drive drawing and pointer input at every render scale.
 struct dashboard_box {
@@ -4457,8 +4463,8 @@ int ui_console_hit(int x, int y) {
 }
 
 int ui_settings_step(int direction) {
-  g_set_nav.set_zone(settings_focus_zone::rows);
-  if (g_set_nav.step_vertical(direction) == settings_nav_action::moved) ui_sfx_move();
+  const auto action=g_set_nav.in_sidebar() ? g_set_nav.cycle_section(direction) : g_set_nav.step_vertical(direction);
+  if (action==settings_nav_action::moved) ui_sfx_move();
   g_set_selected = g_set_nav.selected_row_id();
   return g_set_selected;
 }
@@ -4469,7 +4475,8 @@ int ui_settings_shortcut() {
   const int page=appearance_page_at(g_set_nav.row_slot());
   g_set_nav.open_appearance_page((page+1)%int(appearance_pages.size()));
   ui_sfx_move();
-  return g_set_selected=g_set_nav.selected_row_id();
+  g_set_selected=g_set_nav.selected_row_id();
+  return g_set_selected;
 }
 
 int ui_settings_next_section() {
@@ -4917,7 +4924,11 @@ int32_t ui_init(unsigned width, unsigned height, void* d2d_factory_v,
   return S_OK;
 }
 
+void ui_set_winter_path(const std::string& path) { winter::path=path; }
+
 void ui_shutdown() {
+  winter::wallpaper=nullptr;
+  winter::attempted=false;
   for (auto& mask : cover_masks) mask = {};
   next_cover_mask = 0;
   art_time = {};
@@ -5121,6 +5132,7 @@ void ui_set_screen(ui_screen s) {
   }
   if (s != g_screen) {
     console_ui.close();
+    if (s==UI_SETTINGS) g_set_nav.set_zone(settings_focus_zone::sidebar);
     title_hover = {};
     preview_index = -1;
     home_rows.snap(home_cards.row(g_selected));
@@ -6101,6 +6113,7 @@ void ui_render() {
   if (motion::enabled(motion::morph))
     tab_morph.step(1.f, dt, motion::session.current());
   style = dashboard_preferences_get();
+  winter::update(motion::theme_index(style.preset)==christmas_theme);
   const bool interrupted = g_telemetry_modal || g_update_modal || g_loader.visible ||
       g_launch_card.visible || g_crash_log.open || ui_feedback_visible() || g_first_run;
   const bool stale = console_ui.open() && console_ui.page != console_page::sources && console_ui.page != console_page::guide &&
@@ -6209,11 +6222,15 @@ void ui_render() {
         if (g_screen == UI_STEAM) {
           draw_steam_background();
         } else {
+          if (!motion::session.editing) winter::draw();
           draw_ambient_background();
           update_title_for_frame(dt);
+          if (!motion::session.editing && !console_ui.open()) winter::snow();
           if ((g_screen==UI_LIBRARY && (!console_ui.open() || console_ui.drawer())) ||
               (g_screen==UI_SETTINGS && !motion::session.editing)) {
-            g_br_ink->SetOpacity(.55f);
+            const bool tiles=g_screen==UI_SETTINGS && g_set_nav.in_sidebar();
+            const float dim=g_screen==UI_LIBRARY ? .55f : tiles ? (winter::wallpaper ? .12f : .33f) : .59f;
+            g_br_ink->SetOpacity(dim);
             g_ctx->FillRectangle(D2D1::RectF(0,0,g_w,g_h),g_br_ink);
             g_br_ink->SetOpacity(1);
           }

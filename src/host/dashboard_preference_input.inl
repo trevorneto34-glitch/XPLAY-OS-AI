@@ -2,13 +2,18 @@
 ui_click hit_preferences(int x,int y) {
   const preference_layout layout;
   g_set_nav.set_visible_rows(settings_window);
-  if (layout.category(k_settings_reset_sidebar_idx).contains(float(x),float(y)))
-    return {ui_click_type::reset_settings,0};
-  for (int i=0;i<k_settings_section_count;++i) {
-    if (layout.category(i).contains(float(x),float(y))) {
+  if (g_set_nav.in_sidebar()) {
+    for (int i=0;i<k_settings_sidebar_item_count;++i) {
+      if (!layout.category(i).contains(float(x),float(y))) continue;
+      if (i==k_settings_reset_sidebar_idx) return {ui_click_type::reset_settings,0};
       g_set_nav.select_section(i,true);
-      return {ui_click_type::select_settings_section,k_settings_section_defs[i].rows[0]};
+      return {ui_click_type::select_settings_section,g_set_nav.selected_row_id()};
     }
+    return {ui_click_type::none,0};
+  }
+  if (layout.back().contains(float(x),float(y))) {
+    g_set_nav.back();
+    return {ui_click_type::select_settings_section,g_set_nav.selected_row_id()};
   }
   const auto& group = k_settings_section_defs[g_set_nav.active_section()];
   if (layout.appearance) {

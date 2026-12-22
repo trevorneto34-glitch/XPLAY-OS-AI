@@ -3493,6 +3493,12 @@ void swapchain_render_frame(double t, bool draw_background) {
   const auto prefs = dashboard_preferences_get();
   const int preset = motion::theme_index(prefs.preset);
   const auto& theme = trt_theme_at(preset);
+  if (preset==christmas_theme && !motion::session.editing) {
+    if (motion::gallery_page<1) motion::gpu.suspend();
+    const float night[]={.012f,.045f,.094f,1.f};
+    g_ctx->ClearRenderTargetView(g_rtv.get(),night);
+    return;
+  }
   const bool animate = prefs.animate;
   const bool custom_background = motion::session.current().effect != motion::classic;
   bool drawn = false;

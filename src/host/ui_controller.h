@@ -536,18 +536,7 @@ class settings_nav_state {
 
   settings_nav_action step_vertical(int dir) {
     if (dir == 0) return settings_nav_action::none;
-    if (zone_ == settings_focus_zone::sidebar) {
-      const int next = std::clamp(sidebar_idx_ + dir, 0, k_settings_sidebar_item_count - 1);
-      if (next == sidebar_idx_) return settings_nav_action::none;
-      sidebar_idx_ = next;
-      if (sidebar_idx_ < k_settings_section_count) {
-        active_section_ = sidebar_idx_;
-        row_slot_ = 0;
-        scroll_offset_ = 0;
-      }
-      clamp_scroll();
-      return settings_nav_action::moved;
-    }
+    if (in_sidebar()) return move_tile(0,dir);
     const auto& sec = k_settings_section_defs[active_section_];
     const int next = std::clamp(row_slot_ + dir, 0, sec.row_count - 1);
     if (next == row_slot_) return settings_nav_action::none;
@@ -558,17 +547,7 @@ class settings_nav_state {
 
   settings_nav_action step_horizontal(int dir, bool current_row_adjustable) {
     if (dir == 0) return settings_nav_action::none;
-    if (zone_ == settings_focus_zone::sidebar) {
-      if (dir > 0) {
-        if (sidebar_idx_ >= k_settings_section_count) {
-          sidebar_idx_ = active_section_;
-        }
-        zone_ = settings_focus_zone::rows;
-        clamp_scroll();
-        return settings_nav_action::moved;
-      }
-      return settings_nav_action::none;
-    }
+    if (in_sidebar()) return move_tile(dir,0);
     // In rows zone:
     if (current_row_adjustable) {
       return (dir < 0) ? settings_nav_action::adjust_left : settings_nav_action::adjust_right;
@@ -615,6 +594,15 @@ class settings_nav_state {
   }
 
  private:
+  // The old sidebar zone is now a four-column console category grid.
+  settings_nav_action move_tile(int dx,int dy) {
+    const int next=game_neighbor(sidebar_idx_,k_settings_sidebar_item_count,dx,dy);
+    if (next==sidebar_idx_) return settings_nav_action::none;
+    if (next==k_settings_reset_sidebar_idx) sidebar_idx_=next;
+    else select_section(next);
+    return settings_nav_action::moved;
+  }
+
   void clamp_scroll() {
     const int count = k_settings_section_defs[active_section_].row_count;
     row_slot_ = std::clamp(row_slot_, 0, std::max(0, count - 1));

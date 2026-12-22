@@ -92,12 +92,13 @@ static void test_settings_100pct_reachability_and_scroll() {
   nav.set_visible_rows(7);
   nav.select_section(0, false);  // start in sidebar at Input
 
+  CHECK(nav.step_vertical(-1)==settings_nav_action::none &&
+        nav.step_horizontal(-1,false)==settings_nav_action::none, "top left does not wrap");
   std::set<int> visited_rows;
   for (int s = 0; s < k_settings_section_count; ++s) {
     CHECK(nav.in_sidebar(), "in sidebar before entering section");
     CHECK(nav.active_section() == s, "sidebar aligned with section");
-    // Enter rows with D-pad Right
-    CHECK(nav.step_horizontal(1, false) == settings_nav_action::moved, "Right enters rows");
+    CHECK(nav.activate() == settings_nav_action::moved, "A opens the focused tile");
     CHECK(!nav.in_sidebar(), "now in rows zone");
 
     const auto& sec = k_settings_section_defs[s];
@@ -120,17 +121,24 @@ static void test_settings_100pct_reachability_and_scroll() {
       CHECK(nav.scroll_offset() == 0, "Display section scrolled back to top (offset 0)");
     }
 
-    // B returns cleanly from Rows to Sidebar
-    CHECK(nav.back() == settings_nav_action::moved, "B returns from rows to sidebar");
-    CHECK(nav.in_sidebar(), "back in sidebar");
-    // Move down to next sidebar item
-    CHECK(nav.step_vertical(1) == settings_nav_action::moved, "Down moves to next sidebar item");
+    CHECK(nav.back()==settings_nav_action::moved && nav.in_sidebar() &&
+          nav.sidebar_index()==s, "B returns to the same tile");
+    if (s==3) {
+      CHECK(nav.step_horizontal(1,false)==settings_nav_action::none, "right edge does not wrap");
+      CHECK(nav.step_vertical(1)==settings_nav_action::moved && nav.on_reset_button(),
+            "Down moves to the same column on row two");
+      CHECK(nav.step_vertical(1)==settings_nav_action::none, "bottom edge does not wrap");
+      for(int i=0;i<3;++i)
+        CHECK(nav.step_horizontal(-1,false)==settings_nav_action::moved, "Left moves across row two");
+    } else {
+      CHECK(nav.step_horizontal(1,false)==settings_nav_action::moved, "Right moves one tile");
+    }
   }
 
   CHECK(static_cast<int>(visited_rows.size()) == k_settings_total_rows,
         "100% of all 47 settings reached via D-pad");
 
-  // After the 7th section, Down landed directly on Reset Defaults (index 7)!
+  // After the 7th section, Right landed directly on Reset Defaults (index 7)!
   CHECK(nav.on_reset_button(), "D-pad reaches Reset Defaults button in sidebar");
   CHECK(nav.activate() == settings_nav_action::reset_defaults,
         "A on Reset Defaults triggers reset_defaults");
