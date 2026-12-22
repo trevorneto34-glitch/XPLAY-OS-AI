@@ -68,6 +68,13 @@ jobs:
           cargo install xwin --version 0.9.0 --locked
           xwin --version
 
+      - name: Checkout pinned uwp-crossbuild helper scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone https://github.com/gianlucamazza/uwp-crossbuild.git "$HOME/uwp-crossbuild"
+          git -C "$HOME/uwp-crossbuild" checkout c11db254a4acd96f714a32ea7872303966894582
+
       - name: Download matching xwin Windows SDK headers and libraries
         shell: bash
         run: |
@@ -79,8 +86,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git clone https://github.com/gianlucamazza/uwp-crossbuild.git "$HOME/uwp-crossbuild"
-          git -C "$HOME/uwp-crossbuild" checkout c11db254a4acd96f714a32ea7872303966894582
           chmod +x "$HOME/uwp-crossbuild/scripts/fetch-sdk.sh"
           "$HOME/uwp-crossbuild/scripts/fetch-sdk.sh" 2>&1 | tee fetch-sdk.log
 
