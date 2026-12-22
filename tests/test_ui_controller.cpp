@@ -252,7 +252,46 @@ static void test_vertical_games() {
   }
 }
 
+static void test_home_lineup() {
+  using namespace longan;
+  struct Game { std::string name; };
+  std::vector<Game> library;
+  std::vector<std::string> history;
+  home_lineup home;
+  home.rebuild(library, history);
+  CHECK(home.count == 0 && home.move(0, 0, 1) == 0, "empty Home stays at Transfer");
+  for (int n = 1; n <= 37; ++n) {
+    library.push_back({std::to_string(n)});
+    home.rebuild(library, history);
+    CHECK(home.count == std::min(n, 8), "Home stays capped at two rows");
+    CHECK(home.recent_count == 0, "no invented play history");
+    CHECK(home.move(0, 0, 1) == (n > 4 ? 4 : 0), "second row only if available");
+    const int last = home.count - 1;
+    CHECK(home.move(last, 0, 1) == last, "repeated Down cannot expose row three");
+    CHECK(home.move(last, 1, 0) == last, "end of shelf cannot wrap");
+  }
+  for (int n = 1; n <= 14; ++n) remember_game(history, std::to_string(n));
+  remember_game(history, "11");
+  CHECK(history.size() == 8 && history.front() == "11", "replays move to front without duplicates");
+  remember_game(history, "not installed");
+  remember_game(history, "");
+  remember_game(history, "bad\nname");
+  home.rebuild(library, history);
+  CHECK(home.recent_count == 7, "offline games are skipped");
+  CHECK(home.games[0] == 10 && home.games[7] == 0, "unplayed installed games fill open slots");
+  CHECK(home.row(10) == 0 && home.row(0) == 1, "use Home position rather than Library index");
+  CHECK(home.move(10, 0, 1) == home.games[4], "down follows visible column after reordering");
+  CHECK(home.move(home.games[4], 0, -1) == 10, "up returns to the same game");
+  CHECK(home.move(10, 1, 0) == 13, "right follows recency order");
+  CHECK(game_neighbor(10, int(library.size()), 0, 1) == 14, "Library retains its own order");
+  library.erase(library.begin());
+  home.rebuild(library, history);
+  CHECK(home.games[0] == 9 && library[home.games[0]].name == "11", "rescan remaps launch index");
+  CHECK(home.slot(36) == -1, "unlisted games do not alias a visible slot");
+}
+
 int main() {
+  test_home_lineup();
   test_vertical_games();
   test_title_preview();
   test_tool_grid();

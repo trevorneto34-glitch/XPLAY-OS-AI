@@ -1549,27 +1549,26 @@ struct dashboard_box {
 };
 
 row_scroll home_rows, library_rows;
+home_lineup home_cards;
 
 struct shelf_layout {
   const float margin = sx(48);
   const float width = g_w - 2 * margin;
   const float tile_w = (width - sx(48)) / game_columns;
-  // Grow the viewport from one row to three, then scroll behind the header.
-  const float offset = home_rows.position;
-  const float depth = std::min(2.f, offset);
+  // The art always keeps the upper half of Home. The full grid lives in Library.
+  const float depth = home_cards.count > game_columns ? std::clamp(home_rows.position, 0.f, 1.f) : 0.f;
   const float pitch = sy(170);
   const float top = sy(614) - depth * pitch;
   const float bottom = sy(776);
-  dashboard_box play{margin, sy(392 - 116 * depth), sx(194), sy(60 - 8 * depth)};
+  dashboard_box play{margin, sy(392 - 104 * depth), sx(194), sy(60 - 4 * depth)};
   dashboard_box executables{play.x + play.w + sx(16), play.y, sx(202), play.h};
-  dashboard_box library{margin, top - sy(64), sx(236), sy(48)};
-  dashboard_box view_all{g_w - margin - sx(114), library.y, sx(114), library.h};
+  dashboard_box library{margin, top - sy(64), sx(home_cards.recent_count ? 244 : 192), sy(48)};
+  dashboard_box view_all{g_w - margin - sx(240), library.y, sx(240), library.h};
   dashboard_box tile(int i) const {
     return {margin + (i % game_columns) * (tile_w + sx(16)),
-            sy(614) + (i / game_columns - offset) * pitch, tile_w, sy(152)};
+            top + (i / game_columns) * pitch, tile_w, sy(152)};
   }
-  int first() const { return std::max(0, int(offset) - 2) * game_columns; }
-  int end() const { return std::min(int(g_games.size()), (int(offset) + 2) * game_columns); }
+  int end() const { return std::min(home_cards.count, depth > 0 ? home_capacity : game_columns); }
 };
 
 // Shared by the renderer, hover preview and pointer activation, including mid-scroll.
@@ -1602,11 +1601,11 @@ struct library_tiles {
 
 int shelf_tile_at(const shelf_layout& l, float px, float py) {
   if (py < l.top - sy(8) || py >= l.bottom) return -1;
-  for (int i = l.first(); i < l.end(); ++i) {
+  for (int i = 0; i < l.end(); ++i) {
     auto b = l.tile(i);
     b.y -= sy(4);
     b.h += sy(4);
-    if (b.contains(px,py)) return i;
+    if (b.contains(px,py)) return home_cards.games[i];
   }
   return -1;
 }
@@ -1695,13 +1694,25 @@ void draw_home_screen() {
   }
   const auto& header = l.library;
   const auto& link = l.view_all;
-  motion_heading(x, header.y + sy(6), header.w, sy(36),
-                 total ? L"Continue playing" : L"Library");
-  if (header.hover())
-    fill_rrect(x, header.y + sy(44), sx(total ? 180 : 84), sy(3), sc(1), g_br_accent);
-  text_out_line(g_f_nav, link.x, link.y, link.w, link.h, L"View all  ›",
+  const bool expandable = home_cards.count > game_columns;
+  const wchar_t* heading = !total ? L"Library" : home_cards.recent_count
+                               ? L"Continue playing" : L"Your games";
+  motion_heading(x, header.y + sy(6), header.w, sy(36), heading);
+  if (expandable) {
+    // A single reversible hint beside the heading, with the entire label clickable.
+    const float cx = x + header.w - sx(17), cy = header.y + header.h * .5f;
+    const float d = sy(3) * (1 - 2 * l.depth);
+    auto* ink = header.hover() ? g_br_accent : g_br_sub;
+    g_ctx->DrawLine({cx - sx(7), cy - d}, {cx, cy + d}, ink, sc(2));
+    g_ctx->DrawLine({cx, cy + d}, {cx + sx(7), cy - d}, ink, sc(2));
+  }
+  const float pad = g_controller_active ? sx(54) : 0.f;
+  const auto label = total ? L"All games  ·  " + std::to_wstring(total) : std::wstring(L"Library");
+  text_out_line(g_f_nav, link.x, link.y, link.w - pad, link.h, label.c_str(),
                 link.hover() ? g_br_accent : g_br_white, DWRITE_TEXT_ALIGNMENT_TRAILING,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+  if (g_controller_active)
+    draw_bumper_pill(link.x + link.w - sx(40), link.y + sy(7), sx(40), sy(34), L"RB");
   if (g_upload_total > 0 && g_upload_done < g_upload_total) {
     wchar_t progress[40]{};
     swprintf(progress, std::size(progress), L"Transferring  %d%%",
@@ -1715,12 +1726,14 @@ void draw_home_screen() {
                   L"Your library will appear here after the first install.", g_br_sub);
   }
   g_ctx->PushAxisAlignedClip({0, l.top - sy(8), g_w, l.bottom}, D2D1_ANTIALIAS_MODE_ALIASED);
-  for (int i = l.first(); i < l.end(); ++i) {
+  for (int i = 0; i < l.end(); ++i) {
     const int slot = i % game_columns;
-    const auto& game_card = g_games[i];
+    const int game_index = home_cards.games[i];
+    if (game_index < 0 || game_index >= total) continue;
+    const auto& game_card = g_games[game_index];
     auto box = l.tile(i);
     if (box.y >= l.bottom || box.y + box.h <= l.top - sy(8)) continue;
-    const bool selected = i == shown, hot = box.hover();
+    const bool selected = game_index == shown, hot = box.hover();
     const float focus = ease_out_quart(g_hero_xfade_t);
     const float lift = motion::reduced() ? 0.f : selected ? sy(4) * focus : hot ? sy(2) : 0.f;
     box.y -= lift;
@@ -5571,6 +5584,12 @@ void ui_shutdown() {
   rel(g_ctx); rel(g_dw); rel(g_d2d_device); rel(g_swap); rel(g_factory);
 }
 
+void ui_set_home_lineup(const home_lineup& lineup) {
+  home_cards = lineup;
+  title_hover = {};
+  preview_index = -1;
+}
+
 void ui_set_games(std::vector<ui_game> games, int selected) {
   {
     // The Present-hook overlay draw reads g_games under
@@ -5579,7 +5598,7 @@ void ui_set_games(std::vector<ui_game> games, int selected) {
     g_games = std::move(games);
   }
   ui_set_game_selection(selected);
-  home_rows.snap(std::max(0, selected) / game_columns);
+  home_rows.snap(home_cards.row(selected));
   library_rows.snap(library_tiles{}.target);
   library_scroll = {library_rows.position, 0};
 }
@@ -5603,7 +5622,7 @@ void update_title_for_frame(float dt) {
   const bool library = g_screen == UI_LIBRARY && g_lib_filter == 0;
   const bool games = g_screen == UI_SHELF || library;
   if (g_screen == UI_SHELF) {
-    home_rows.advance(std::max(0, g_selected) / game_columns, dt, motion::reduced());
+    home_rows.advance(home_cards.row(g_selected), dt, motion::reduced());
   } else if (library) {
     const int target = library_tiles{}.target;
     if (motion::enabled(motion::scrolling)) {
@@ -5710,7 +5729,7 @@ void ui_set_screen(ui_screen s) {
   if (s != g_screen) {
     title_hover = {};
     preview_index = -1;
-    home_rows.snap(std::max(0, g_selected) / game_columns);
+    home_rows.snap(home_cards.row(g_selected));
     library_rows.snap(library_tiles{}.target);
     library_scroll = {library_rows.position, 0};
     bool shared =
@@ -5867,6 +5886,9 @@ ui_click ui_hit_test(int x, int y) {
   if (g_screen == UI_SHELF) {
     const shelf_layout l;
     auto inside = [&](dashboard_box b) { return hits(b.x,b.y,b.w,b.h); };
+    if (inside(l.library) && home_cards.count > game_columns)
+      return {ui_click_type::select_game,
+              home_cards.move(g_selected, 0, home_cards.row(g_selected) ? -1 : 1)};
     if (inside(l.library) || inside(l.view_all)) {
       g_lib_filter = 0;
       return {ui_click_type::tab, UI_LIBRARY};

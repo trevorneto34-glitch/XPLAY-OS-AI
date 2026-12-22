@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <initializer_list>
 #include <vector>
+#include <string>
 
 namespace longan {
 
@@ -25,6 +26,48 @@ constexpr int game_neighbor(int index, int count, int dx, int dy) {
   }
   return std::clamp(index + dx, row * game_columns,
                     std::min(count, (row + 1) * game_columns) - 1);
+}
+
+// Home is a bounded view into the full collection. Every action uses the
+// original library index, even when the visible cards are in a different order.
+constexpr int home_capacity = 2 * game_columns;
+struct home_lineup {
+  std::array<int, home_capacity> games{};
+  int count = 0;
+  int recent_count = 0;
+
+  int slot(int game) const {
+    for (int i = 0; i < count; ++i)
+      if (games[i] == game) return i;
+    return -1;
+  }
+  int row(int game) const { return slot(game) >= game_columns ? 1 : 0; }
+  int move(int game, int dx, int dy) const {
+    if (!count) return 0;
+    return games[game_neighbor(slot(game), count, dx, dy)];
+  }
+  template<class Entries>
+  void rebuild(const Entries& library, const std::vector<std::string>& history) {
+    count = 0;
+    for (const auto& name : history) {
+      if (count == home_capacity) break;
+      for (int i = 0; i < int(library.size()); ++i) {
+        if (library[i].name != name) continue;
+        if (slot(i) < 0) games[count++] = i;
+        break;
+      }
+    }
+    recent_count = count;
+    for (int i = 0; count < home_capacity && i < int(library.size()); ++i)
+      if (slot(i) < 0) games[count++] = i;
+  }
+};
+
+inline void remember_game(std::vector<std::string>& history, const std::string& name) {
+  if (name.empty() || name.find_first_of("\r\n") != std::string::npos) return;
+  history.erase(std::remove(history.begin(), history.end(), name), history.end());
+  history.insert(history.begin(), name);
+  if (history.size() > home_capacity) history.resize(home_capacity);
 }
 
 // Row units keep a running transition stable across resolution changes.

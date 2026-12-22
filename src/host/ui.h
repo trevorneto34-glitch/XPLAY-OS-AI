@@ -196,6 +196,7 @@ int32_t ui_init(unsigned width, unsigned height, void* d2d_factory_v,
              void* dwrite_factory_v, void* d2d_device_v, void* swapchain_v);
 void ui_set_swapchain(void* swapchain_v);
 void ui_shutdown();
+void ui_set_home_lineup(const home_lineup& lineup);
 void ui_set_games(std::vector<ui_game> games, int selected);
 void ui_set_game_selection(int selected);
 void ui_set_selected_mod_badge(std::wstring badge);

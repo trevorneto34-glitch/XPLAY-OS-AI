@@ -765,6 +765,55 @@ std::vector<game_entry> g_games;
 int g_selected = 0;
 uint64_t g_games_revision = 0;
 
+longan::home_lineup g_home;
+std::vector<std::string> g_recent_games;
+std::string g_home_focus;
+
+void refresh_home(bool newest = false) {
+  g_home.rebuild(g_games, g_recent_games);
+  longan::ui_set_home_lineup(g_home);
+  if (!g_home.count) {
+    g_home_focus.clear();
+    g_selected = 0;
+    return;
+  }
+  int focus = g_home.games[0];
+  if (!newest) {
+    for (int slot = 0; slot < g_home.count; ++slot) {
+      const int index = g_home.games[slot];
+      if (g_games[index].name == g_home_focus) { focus = index; break; }
+    }
+  }
+  g_home_focus = g_games[focus].name;
+  if (g_screen == longan::UI_SHELF) g_selected = focus;
+}
+
+void load_recent_games() {
+  if (g_local_state.empty()) return;
+  std::ifstream file(g_local_state + "\\home_recent.txt");
+  std::string name;
+  while (g_recent_games.size() < longan::home_capacity && std::getline(file, name))
+    if (!name.empty()) g_recent_games.push_back(name);
+}
+
+void record_played_game(const std::string& name) {
+  longan::remember_game(g_recent_games, name);
+  refresh_home(true);
+  if (g_local_state.empty()) return;
+  std::ofstream file(g_local_state + "\\home_recent.txt", std::ios::trunc);
+  for (const auto& game : g_recent_games) file << game << '\n';
+}
+
+void enter_dashboard(longan::ui_screen next) {
+  if (g_screen == longan::UI_SHELF && g_selected >= 0 && g_selected < int(g_games.size()))
+    g_home_focus = g_games[g_selected].name;
+  if (g_screen == longan::UI_SHELF && next == longan::UI_LIBRARY)
+    longan::ui_library_set_filter(0);
+  g_screen = next;
+  if (next == longan::UI_SHELF) refresh_home();
+  longan::ui_set_screen(next);
+}
+
 void refresh_storage_stats() {
   // Dev Mode D: drive (issue #21): the games live on D: when it is the
   // install root, so report that volume -- U: free space would hide a
@@ -961,6 +1010,7 @@ void rescan_games(const char* reason) {
     }
   }
   longan::sort_games_shelf(g_games);
+  refresh_home();
   ++g_games_revision;
   if (g_selected >= (int)g_games.size()) g_selected = 0;
   g_last_rescan_ms = (ULONGLONG)GetTickCount64();
@@ -1008,6 +1058,7 @@ void rescan_games_root_only(const char* reason) {
     longan::scan_games_root(g_games, g_network_games_dir, 0, prev_choice);
   for (auto& eg : external_games) g_games.push_back(std::move(eg));
   longan::sort_games_shelf(g_games);
+  refresh_home();
   ++g_games_revision;
   if (g_selected >= (int)g_games.size()) g_selected = 0;
   g_last_rescan_ms = (ULONGLONG)GetTickCount64();
@@ -1052,6 +1103,7 @@ void rescan_one_game(const std::string& name, const char* reason = "install") {
       longan::scan_game_entry(g_games, g_games_dir, name + ext, false, 0, prev_choice);
   }
   longan::sort_games_shelf(g_games);
+  refresh_home();
   ++g_games_revision;
   if (g_selected >= (int)g_games.size()) g_selected = 0;
   g_last_rescan_ms = (ULONGLONG)GetTickCount64();
@@ -3282,7 +3334,7 @@ static void TRT_GUEST_ABI host_builtin_log_u32(unsigned tag, unsigned value) {
   longan::log_line(line);
 }
 static unsigned TRT_GUEST_ABI host_builtin_query_build(void) {
-  return 0x00020000u;  // runtime ABI 0.2 (package manifest 0.2.61.0)
+  return 0x00020000u;  // runtime ABI 0.2 (package manifest 0.2.62.0)
 }
 
 #ifdef _WIN32
@@ -3771,6 +3823,7 @@ struct tiramisu_host
         direct.input_mode = "auto";
         g_games.push_back(std::move(direct));
         ++g_games_revision;
+        refresh_home();
         launch_name = g_games.back().name;
       }
       g_pending_launch = {launch_name, it.install_dir, install.executable};
@@ -4234,7 +4287,7 @@ struct tiramisu_host
         break;
       case overlay_action::go_home:
         overlay_set_open(false);
-        longan::ui_set_screen(longan::UI_SHELF);
+        enter_dashboard(longan::UI_SHELF);
         request_guest_stop();
         break;
       case overlay_action::launch_game: {
@@ -4501,13 +4554,11 @@ struct tiramisu_host
           g_setup_active = false;
           longan::ui_dismiss_first_run();
         }
-        g_screen = longan::UI_SHELF;
-        longan::ui_set_screen(g_screen);
+        enter_dashboard(longan::UI_SHELF);
         break;
       case longan::ui_click_type::tab:
         if (g_setup_active) break;
-        g_screen = static_cast<longan::ui_screen>(hit.index);
-        longan::ui_set_screen(g_screen);
+        enter_dashboard(static_cast<longan::ui_screen>(hit.index));
         if (g_screen == longan::UI_SETTINGS) {
           sync_settings_rows();
           longan::ui_set_settings(g_set_rows, g_set_count, g_set_selected);
@@ -4523,8 +4574,7 @@ struct tiramisu_host
       case longan::ui_click_type::open_transfer:
         g_setup_active = false;
         longan::ui_dismiss_first_run();
-        g_screen = longan::UI_TOOLS;
-        longan::ui_set_screen(g_screen);
+        enter_dashboard(longan::UI_TOOLS);
         sync_tools_list();
         break;
       case longan::ui_click_type::select_game:
@@ -5015,6 +5065,7 @@ struct tiramisu_host
                  L"Audio ready", url_step},
                 L"Scanning for games…", false);
     longan::usb_storage::poll(true);
+    load_recent_games();
     rescan_games("boot");
     longan::steam_client_init(g_local_state, g_games_dir);
     setup_steps({L"Storage ready", graphics_step, L"Gamepads probed",
@@ -5291,6 +5342,7 @@ struct tiramisu_host
     bool dashboard_drawing = true;
     g_boot_ms = (ULONGLONG)GetTickCount64();
     std::string reportable_game;
+    std::string pending_recent;
     while (!g_shutdown.load()) {
       // Heartbeat (item 10): a line every 60 s so a wedged app is
       // distinguishable from a quiet one in tiramisu.log. Wall clock, not
@@ -5536,7 +5588,9 @@ struct tiramisu_host
                        (g_screen == longan::UI_SHELF ||
                         (g_screen == longan::UI_LIBRARY && !longan::ui_library_filter())) &&
                        !g_games.empty()) {
-              g_selected = longan::game_neighbor(g_selected, int(g_games.size()), 0, dir);
+              g_selected = g_screen == longan::UI_SHELF
+                               ? g_home.move(g_selected, 0, dir)
+                               : longan::game_neighbor(g_selected, int(g_games.size()), 0, dir);
             }
           }
         }
@@ -5544,8 +5598,7 @@ struct tiramisu_host
         // RB/LB cycle dashboard screens (Home -> Library -> Steam -> Tools -> Settings)
         // on the launcher; keyboard: Tab / Shift+Tab.
         auto on_screen_enter = [&](longan::ui_screen s) {
-          g_screen = s;
-          longan::ui_set_screen(g_screen);
+          enter_dashboard(s);
           if (g_screen == longan::UI_SETTINGS) {
             sync_settings_rows();
             longan::ui_set_settings(g_set_rows, g_set_count, g_set_selected);
@@ -5797,6 +5850,13 @@ struct tiramisu_host
           }
         }
         guest_was_running = g_guest_running.load();
+        // Ignore failed boots and menu previews. Record once on the launcher
+        // thread after the guest presents, even if the app is later suspended.
+        if (!pending_recent.empty() && !reportable_game.empty() &&
+            longan::launch_stage_get().state == longan::launch_stage_state::completed) {
+          record_played_game(pending_recent);
+          pending_recent.clear();
+        }
         if (!guest_was_running && !reportable_game.empty()) {
           const auto issue = g_launch_issue_code.exchange(-1);
           if (issue != -1) {
@@ -6038,8 +6098,10 @@ struct tiramisu_host
         } else if (!g_guest_running.load() && g_screen == longan::UI_SHELF) {
           const bool modal = g_setup_active || longan::ui_launch_failure_visible();
           if (!modal && !want_back && !g_games.empty()) {
-            g_selected = longan::game_neighbor(g_selected, int(g_games.size()),
-                                               int(step_rt) - int(step_lt), int(step_dn) - int(step_up));
+            g_selected = g_home.move(g_selected, int(step_rt) - int(step_lt),
+                                     int(step_dn) - int(step_up));
+          } else if (!modal && want_back && !b_btn && g_home.row(g_selected)) {
+            g_selected = g_home.move(g_selected, 0, -1);
           }
           if (want_go && !a_btn && !want_back) {
             a_btn = true;
@@ -6549,6 +6611,7 @@ struct tiramisu_host
               longan::log_line(found_line);
               g_games.push_back(std::move(fge));
               ++g_games_revision;
+              refresh_home();
             } else {
               char drop[160];
               snprintf(drop, sizeof(drop),
@@ -6616,6 +6679,7 @@ struct tiramisu_host
               }
               g_running_game_name = want;
               reportable_game = want;
+              pending_recent = ge.name;
               g_launch_issue_code.store(-1);
               note_launch_started(want);
               g_guest_running.store(true);
@@ -6869,6 +6933,9 @@ struct tiramisu_host
       }
       if (!g_setup_active) {
         const bool inspect = g_screen == longan::UI_LIBRARY && longan::ui_library_filter() == 0;
+        if (g_screen == longan::UI_SHELF && g_selected >= 0 && g_selected < int(g_games.size()) &&
+            g_home_focus != g_games[g_selected].name)
+          g_home_focus = g_games[g_selected].name;
         m_dashboard_shelf.update(g_games, g_games_revision, g_selected, g_local_state,
                                  inspect, inspect && g_mod_badge_dirty.exchange(false),
                                  dashboard_now_ms);
