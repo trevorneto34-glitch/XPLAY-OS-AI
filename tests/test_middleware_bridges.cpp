@@ -212,6 +212,40 @@ int TRT_GUEST_ABI miles_AIL_set_sample_channel_levels(void* sam, float l1,
 int TRT_GUEST_ABI miles_AIL_set_sample_playback_rate(void* sam, int rate);
 int TRT_GUEST_ABI miles_AIL_minimum_sample_buffer_size(void* dig, int rate, int format);
 int TRT_GUEST_ABI miles_AIL_register_EOB_callback(void* sam, void* cb);
+int TRT_GUEST_ABI miles_AIL_set_sample_volume(void* sam, int vol);
+int TRT_GUEST_ABI miles_AIL_set_sample_pan(void* sam, int pan);
+int TRT_GUEST_ABI miles_AIL_set_sample_loop_count(void* sam, int count);
+int TRT_GUEST_ABI miles_AIL_set_sample_type(void* sam, int format, unsigned flags);
+int TRT_GUEST_ABI miles_AIL_set_sample_address(void* sam, const void* start, unsigned len);
+int TRT_GUEST_ABI miles_AIL_set_sample_position(void* sam, unsigned pos);
+unsigned TRT_GUEST_ABI miles_AIL_sample_position(void* sam);
+int TRT_GUEST_ABI miles_AIL_sample_volume(void* sam);
+int TRT_GUEST_ABI miles_AIL_sample_pan(void* sam);
+int TRT_GUEST_ABI miles_AIL_sample_playback_rate(void* sam);
+int TRT_GUEST_ABI miles_AIL_sample_loop_count(void* sam);
+int TRT_GUEST_ABI miles_AIL_sample_volume_pan(void* sam, float* vol, float* pan);
+int TRT_GUEST_ABI miles_AIL_set_sample_volume_level(void* sam, float vol);
+float TRT_GUEST_ABI miles_AIL_sample_volume_level(void* sam);
+int TRT_GUEST_ABI miles_AIL_sample_channel_levels(void* sam, float* levels, int n);
+int TRT_GUEST_ABI miles_AIL_set_sample_loop_block(void* sam, int loop_start, int loop_end);
+void* TRT_GUEST_ABI miles_AIL_register_SOB_callback(void* sam, void* cb);
+void* TRT_GUEST_ABI miles_AIL_register_EOS_callback(void* sam, void* cb);
+int TRT_GUEST_ABI miles_AIL_sample_ms_position(void* sam, int* total_ms, int* current_ms);
+int TRT_GUEST_ABI miles_AIL_set_sample_ms_position(void* sam, int ms);
+int TRT_GUEST_ABI miles_AIL_active_sample_count(void* dig);
+int TRT_GUEST_ABI miles_AIL_set_digital_master_volume(void* dig, int vol);
+int TRT_GUEST_ABI miles_AIL_digital_master_volume(void* dig);
+int TRT_GUEST_ABI miles_AIL_lock(void);
+int TRT_GUEST_ABI miles_AIL_unlock(void);
+int TRT_GUEST_ABI miles_AIL_service(void);
+int TRT_GUEST_ABI miles_AIL_digital_latency(void* dig);
+void* TRT_GUEST_ABI miles_AIL_3D_provider_open(void* dig, const char* name);
+const char* TRT_GUEST_ABI miles_AIL_last_error(void);
+int TRT_GUEST_ABI miles_AIL_set_error(const char* msg);
+const char* TRT_GUEST_ABI bink_BinkGetError(void);
+int TRT_GUEST_ABI bink_BinkGetRects(void* bnk, unsigned flags);
+unsigned TRT_GUEST_ABI bink_BinkGetKeyFrame(void* bnk, unsigned frame, int flags);
+void TRT_GUEST_ABI bink_BinkGetRealtime(void* bnk, void* rt);
 
 int TRT_GUEST_ABI cri_CriAtom_Initialize(const void* config);
 int TRT_GUEST_ABI cri_CriAtom_Finalize(void);
@@ -313,6 +347,11 @@ static void TRT_GUEST_ABI wwise_test_bank_cb_old(unsigned bank,
   g_wwise_bank_result = result;
   g_wwise_bank_cookie = cookie;
 }
+
+static int g_miles_sob_calls = 0;
+static int g_miles_eos_calls = 0;
+static int TRT_GUEST_ABI miles_sob_cb(void*) { ++g_miles_sob_calls; return 0; }
+static int TRT_GUEST_ABI miles_eos_cb(void*) { ++g_miles_eos_calls; return 0; }
 
 int main() {
   printf("test_middleware_bridges: audio & video middleware bridges\n");
@@ -765,6 +804,43 @@ int main() {
   CHECK(bnk_dir != nullptr, "BinkOpenDirect returns non-null dummy structure");
   CHECK(bink_BinkClose(bnk_dir) == 0, "BinkClose succeeds for direct open");
 
+  // ---- Bink S1 ABI fixes ---------------------------------------------------
+  // BinkGetError is char*: an unreadable movie names itself there.
+  void* bnk_err = bink_BinkOpen("trt_no_such_movie_xyz.bik", 0);
+  CHECK(bnk_err != nullptr && bink_BinkGetError() != nullptr &&
+            strstr(bink_BinkGetError(), "trt_no_such_movie_xyz.bik") != nullptr,
+        "BinkGetError names the movie BinkOpen could not open");
+  // BinkGetRects is S32(bnk, flags): no decode, so an honest 0 rects.
+  CHECK(bink_BinkGetRects(bnk_err, 0) == 0 &&
+            ((BinkHeader*)bnk_err)->NumRects == 0,
+        "BinkGetRects reports 0 dirty rects for an undecoded frame");
+  // BinkGetKeyFrame is 3-arg: frame 1 is the keyframe it can honestly name.
+  CHECK(bink_BinkGetKeyFrame(bnk_err, 0, 0) == 0 &&
+            bink_BinkGetKeyFrame(bnk_err, 1, 0) == 1 &&
+            bink_BinkGetKeyFrame(nullptr, 10, 0) == 0,
+        "BinkGetKeyFrame(bnk, frame, flags) answers frame 1, 0 for frame 0/null");
+  // BinkGetRealtime is 2-arg: sample = frames since the last call.
+  {
+    unsigned rt[14];
+    memset(rt, 0xAA, sizeof(rt));
+    bink_BinkGetRealtime(bnk_err, rt);
+    CHECK(rt[0] == 1 && rt[3] == 1,
+          "BinkGetRealtime first sample covers frame 1");
+    bink_BinkGetRealtime(bnk_err, rt);
+    CHECK(rt[3] == 0, "BinkGetRealtime with no new frames samples 0");
+  }
+  CHECK(bink_BinkClose(bnk_err) == 0, "BinkClose releases the error handle");
+  // Decorated stdcall spellings bind on the 32-bit DLLs (no name
+  // normalization in the resolver, so these are registered explicitly).
+  CHECK(trt_resolve_module(nullptr, "binkw32.dll", "_BinkOpen@8", 0) != nullptr &&
+            trt_resolve_module(nullptr, "bink2w32.dll", "_BinkGetRealtime@8", 0) !=
+                nullptr &&
+            trt_resolve_module(nullptr, "binkw32.dll", "_BinkGetError@0", 0) !=
+                nullptr,
+        "decorated _Bink*@n names resolve on binkw32/bink2w32");
+  CHECK(trt_resolve_module(nullptr, "bink2w64.dll", "_BinkOpen@8", 0) == nullptr,
+        "decorated names are not registered on the 64-bit DLL");
+
   // 3. Miles Sound System tests
   printf("-- Miles Sound System\n");
   CHECK(trt_bridge_register_miles() == 0, "trt_bridge_register_miles succeeds");
@@ -842,6 +918,120 @@ int main() {
             miles_AIL_end_sample(sample) == 1,
         "AIL_end_sample completes with no EOB callback registered");
   CHECK(miles_AIL_free_sample_handle(sample) == 1, "AIL_free_sample_handle succeeds");
+
+  // ---- core-sample completion (S1): per-handle state, not constants -------
+  {
+    void* s2 = miles_AIL_allocate_sample_handle(nullptr);
+    CHECK(s2 != nullptr, "S1 sample handle allocated");
+    // 441 stereo frames of raw PCM at 44100 Hz = 10 ms of audio.
+    static short s1_pcm[441 * 2];
+    for (int i = 0; i < 441 * 2; ++i) s1_pcm[i] = (short)(i * 10);
+    CHECK(miles_AIL_set_sample_type(s2, 3, 0) == 1,
+          "AIL_set_sample_type(STEREO_16) succeeds");
+    CHECK(miles_AIL_set_sample_address(s2, s1_pcm, sizeof(s1_pcm)) == 1,
+          "AIL_set_sample_address ingests the raw PCM");
+    miles_AIL_set_sample_playback_rate(s2, 44100);
+    CHECK(miles_AIL_sample_playback_rate(s2) == 44100,
+          "AIL_sample_playback_rate reads back the set rate");
+    int total_ms = -1, current_ms = -1;
+    CHECK(miles_AIL_sample_ms_position(s2, &total_ms, &current_ms) == 1 &&
+              total_ms == 10 && current_ms == 0,
+          "AIL_sample_ms_position reports 10ms total, 0 current");
+    CHECK(miles_AIL_set_sample_ms_position(s2, 5) == 1 &&
+              miles_AIL_sample_position(s2) == 220u * 4u,
+          "AIL_set_sample_ms_position(5) seeks to frame 220 (880 bytes)");
+    CHECK(miles_AIL_set_sample_position(s2, 400) == 1 &&
+              miles_AIL_sample_position(s2) == 400,
+          "AIL_set_sample_position/AIL_sample_position round-trip");
+    CHECK(miles_AIL_set_sample_position(s2, 999999) == 1 &&
+              miles_AIL_sample_position(s2) == sizeof(s1_pcm),
+          "a seek past the end clamps to the sample length");
+    miles_AIL_set_sample_position(s2, 0);
+    miles_AIL_set_sample_volume(s2, 64);
+    miles_AIL_set_sample_pan(s2, 32);
+    CHECK(miles_AIL_sample_volume(s2) == 64 && miles_AIL_sample_pan(s2) == 32,
+          "AIL_sample_volume/AIL_sample_pan read back the set values");
+    float fvol = -1.0f, fpan = -1.0f;
+    CHECK(miles_AIL_sample_volume_pan(s2, &fvol, &fpan) == 1 &&
+              fvol > 0.50f && fvol < 0.51f && fpan > 0.25f && fpan < 0.26f,
+          "AIL_sample_volume_pan reports the float pair");
+    CHECK(miles_AIL_set_sample_volume_level(s2, 0.25f) == 1 &&
+              miles_AIL_sample_volume_level(s2) == 0.25f &&
+              miles_AIL_sample_volume(s2) == 32,
+          "AIL_set_sample_volume_level/AIL_sample_volume_level round-trip");
+    miles_AIL_set_sample_channel_levels(s2, 0.5f, 0.25f, 0.0f, 0.0f);
+    float levels[4] = {-1, -1, -1, -1};
+    CHECK(miles_AIL_sample_channel_levels(s2, levels, 4) == 1 &&
+              levels[0] == 0.5f && levels[1] == 0.25f,
+          "AIL_sample_channel_levels reads back the set levels");
+    miles_AIL_set_sample_loop_count(s2, 0);
+    CHECK(miles_AIL_sample_loop_count(s2) == 0,
+          "AIL_sample_loop_count reads back infinite loop");
+    miles_AIL_set_sample_loop_count(s2, 1);
+    CHECK(miles_AIL_set_sample_loop_block(s2, 100, 900) == 1,
+          "AIL_set_sample_loop_block stores the loop region");
+    // SOB fires on start, EOS on end; register returns the previous callback.
+    g_miles_sob_calls = 0;
+    g_miles_eos_calls = 0;
+    CHECK(miles_AIL_register_SOB_callback(s2, (void*)&miles_sob_cb) == nullptr &&
+              miles_AIL_register_EOS_callback(s2, (void*)&miles_eos_cb) == nullptr,
+          "SOB/EOS register returns the previous (null) callback");
+    CHECK(miles_AIL_active_sample_count(nullptr) == 0,
+          "no active samples before start");
+    miles_AIL_start_sample(s2);
+    CHECK(g_miles_sob_calls == 1, "SOB callback fires on AIL_start_sample");
+    CHECK(miles_AIL_active_sample_count(nullptr) == 1,
+          "AIL_active_sample_count counts the started sample");
+    // 10ms sample: after it elapses, AIL_service completes it and fires EOS.
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    CHECK(miles_AIL_service() >= 1 && g_miles_eos_calls == 1,
+          "AIL_service completes the elapsed sample and fires EOS");
+    CHECK(miles_AIL_active_sample_count(nullptr) == 0,
+          "the completed sample is no longer active");
+    // Digital master volume scales the submitted voice gain.
+    CHECK(miles_AIL_set_digital_master_volume(nullptr, 64) == 1 &&
+              miles_AIL_digital_master_volume(nullptr) == 64,
+          "AIL_set_digital_master_volume/AIL_digital_master_volume round-trip");
+    {
+      static float s1_gain = -1.0f;
+      trt_audio_set_voice_hook(
+          [](u64, const void*, u32, u32, u32, u32, u32, float gain, void*) -> int {
+            s1_gain = gain;
+            return 0;
+          },
+          nullptr);
+      miles_AIL_set_sample_volume_level(s2, 1.0f);
+      miles_AIL_start_sample(s2);
+      trt_audio_set_voice_hook(nullptr, nullptr);
+      CHECK(s1_gain > 0.50f && s1_gain < 0.51f,
+            "master volume 64/127 scales the submitted gain");
+    }
+    miles_AIL_set_digital_master_volume(nullptr, 127);
+    miles_AIL_end_sample(s2);
+    CHECK(g_miles_eos_calls == 2, "EOS callback fires on AIL_end_sample");
+    CHECK(miles_AIL_lock() == 1 && miles_AIL_lock() == 1 &&
+              miles_AIL_unlock() == 1 && miles_AIL_unlock() == 1 &&
+              miles_AIL_unlock() == 1,
+          "AIL_lock/AIL_unlock nest and tolerate a stray unlock");
+    CHECK(miles_AIL_set_error("probe error") == 1 &&
+              strcmp(miles_AIL_last_error(), "probe error") == 0,
+          "AIL_set_error/AIL_last_error round-trip");
+    CHECK(miles_AIL_digital_latency(nullptr) == 20,
+          "AIL_digital_latency reports the 20ms submission period");
+    CHECK(miles_AIL_3D_provider_open(nullptr, "Miles Fast 2D Positional Audio") ==
+                  nullptr &&
+              strstr(miles_AIL_last_error(), "3D") != nullptr,
+          "AIL_3D_provider_open named-fails instead of faking a provider");
+    // Decorated spellings bind on mss32 (no resolver normalization).
+    CHECK(trt_resolve_module(nullptr, "mss32.dll", "_AIL_sample_position@4", 0) !=
+                  nullptr &&
+              trt_resolve_module(nullptr, "mss32.dll", "_AIL_start_sample@4", 0) !=
+                  nullptr &&
+              trt_resolve_module(nullptr, "mss32.dll",
+                                 "_AIL_register_SOB_callback@8", 0) != nullptr,
+          "decorated _AIL_*@n names resolve on mss32");
+    CHECK(miles_AIL_free_sample_handle(s2) == 1, "S1 sample handle freed");
+  }
 
   void* stream = miles_AIL_open_stream(nullptr, "music.wav", 0);
   CHECK(stream != nullptr, "AIL_open_stream returns valid non-null handle");

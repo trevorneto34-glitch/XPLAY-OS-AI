@@ -3503,7 +3503,7 @@ static int lookup_arg_count(const char* module, const char* symbol) {
         {"bink","BinkCopyToBuffer",7},{"bink","BinkDoFrame",1},
         {"bink","BinkFreeFrameBuffers",1},{"bink","BinkGetAudioInfo",2},
         {"bink","BinkGetError",0},{"bink","BinkGetFrameNum",1},
-        {"bink","BinkGetKeyFrame",3},{"bink","BinkGetRealtime",3},
+        {"bink","BinkGetKeyFrame",3},{"bink","BinkGetRealtime",2},
         {"bink","BinkGetRects",2},{"bink","BinkGetSummary",2},
         {"bink","BinkGetVideoInfo",2},{"bink","BinkGoto",3},
         {"bink","BinkNextFrame",1},{"bink","BinkOpen",2},
@@ -3801,6 +3801,19 @@ static int lookup_arg_count(const char* module, const char* symbol) {
         {"mss32","AIL_set_sample_channel_levels",5},{"mss32","AIL_set_sample_playback_rate",2},
         {"mss32","AIL_minimum_sample_buffer_size",3},{"mss32","AIL_mem_alloc_lock_info",3},
         {"mss32","AIL_mem_free_lock",1},
+        // Miles core-sample completion (S1)
+        {"mss32","AIL_set_error",1},{"mss32","AIL_set_sample_type",3},
+        {"mss32","AIL_set_sample_address",3},{"mss32","AIL_set_sample_position",2},
+        {"mss32","AIL_sample_position",1},{"mss32","AIL_sample_volume",1},
+        {"mss32","AIL_sample_pan",1},{"mss32","AIL_sample_playback_rate",1},
+        {"mss32","AIL_sample_loop_count",1},{"mss32","AIL_sample_volume_pan",3},
+        {"mss32","AIL_set_sample_volume_level",2},{"mss32","AIL_sample_volume_level",1},
+        {"mss32","AIL_sample_channel_levels",3},{"mss32","AIL_set_sample_loop_block",3},
+        {"mss32","AIL_register_SOB_callback",2},{"mss32","AIL_register_EOS_callback",2},
+        {"mss32","AIL_sample_ms_position",3},{"mss32","AIL_set_sample_ms_position",2},
+        {"mss32","AIL_active_sample_count",1},{"mss32","AIL_set_digital_master_volume",2},
+        {"mss32","AIL_digital_master_volume",1},{"mss32","AIL_lock",0},
+        {"mss32","AIL_unlock",0},
         // mf / mfplat
         {"mf","MFCreateFile",5},{"mf","MFCreateSourceResolver",1},
         // crt thread helpers (cdecl via module_is_cdecl)
