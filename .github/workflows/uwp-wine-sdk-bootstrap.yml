@@ -138,6 +138,7 @@ jobs:
           path: |
             fetch-sdk.log
             layout-inventory.txt
+            msiexec-*.log
             uwp-dependencies.txt
             wine-msxml6-registry.txt
           if-no-files-found: ignore
