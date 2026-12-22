@@ -111,6 +111,13 @@ jobs:
               echo "SDK work directory does not exist: $UWP_SDK_WORK"
             fi
           } | tee layout-inventory.txt
+          echo "MSI extraction logs:"
+          for log in "$UWP_SDK_WORK"/msiexec-*.log; do
+            [ -f "$log" ] || continue
+            echo "===== $log ====="
+            tail -80 "$log" || true
+            cp "$log" .
+          done
           exit "$sdk_status"
 
       - name: Validate complete UWP toolchain prerequisites
