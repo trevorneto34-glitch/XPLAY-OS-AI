@@ -86,6 +86,10 @@ int main() {
   s.bg_style = 2;
   s.bg_motion = false;
   s.title_background = 1;
+  s.art_drift = s.art_accent = s.idle_gallery = s.quick_intro = false;
+  s.nav_haptics = true;
+  s.art_dim = 30;
+  s.sound_pack = 1;
   s.log_lines = 30;
   s.deferred_vmem_threshold_mb = 32;
   longan::settings_store(s, root);
@@ -101,6 +105,8 @@ int main() {
             r.win11_personality && r.deferred_vmem_threshold_mb == 32 && r.startup_animation,
         "round-trip restores every field");
 
+  CHECK(!r.art_drift && !r.art_accent && !r.idle_gallery && !r.quick_intro &&
+        r.nav_haptics && r.art_dim == 30 && r.sound_pack == 1, "console options persist");
   CHECK(r.title_background == 1, "title banner survives save with motion disabled");
   {
     longan::host_settings art{};
@@ -113,6 +119,8 @@ int main() {
           "web response includes art preference");
     CHECK(!longan::apply_dashboard_settings(R"({"title_background":"oops"})",art)
         && art.title_background == 2, "reject unknown modes");
+    art.apply_ini("sound_pack=99\nart_dim=-8\n");
+    CHECK(art.sound_pack==2 && !art.art_dim, "clamp sound and dimming");
     art.apply_ini("title_background=-1\n");
     CHECK(art.title_background == 0, "invalid negative wallpaper setting clamped");
   }

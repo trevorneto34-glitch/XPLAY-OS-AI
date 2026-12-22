@@ -2,7 +2,7 @@
 // Automated regression tests for controller-first UI overhaul:
 //   1. Launch Failed modal: default Dismiss focus, B/A dismiss, L/R button focus
 //      cycling, focus trap, and game selection focus restoration.
-//   2. Settings two-zone navigation: 100% reachability of all 40 rows (0..39,
+//   2. Settings two-zone navigation: 100% reachability of all 47 rows (0..46,
 //      including previously orphaned row 28 "Play startup animation"), sidebar
 //      category navigation + Reset Defaults reachability, automatic viewport
 //      scrolling across 15-row Display section, and B back-out semantics.
@@ -12,6 +12,7 @@
 //      chatter), and dominant-axis cardinal lock (no diagonal double-fire).
 #include "../src/host/ui_controller.h"
 
+#include "../src/host/dashboard_console.h"
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -67,7 +68,7 @@ static void test_launch_failure_modal() {
 static void test_settings_100pct_reachability_and_scroll() {
   using namespace longan;
 
-  // Verify exact bijection: every row 0..39 appears in exactly one section.
+  // Verify exact bijection: every row 0..46 appears in exactly one section.
   std::array<int, k_settings_total_rows> seen{};
   int total_listed = 0;
   for (int s = 0; s < k_settings_section_count; ++s) {
@@ -75,14 +76,14 @@ static void test_settings_100pct_reachability_and_scroll() {
     CHECK(sec.row_count > 0 && sec.row_count <= 16, "section row count valid");
     for (int r = 0; r < sec.row_count; ++r) {
       const int id = sec.rows[r];
-      CHECK(id >= 0 && id < k_settings_total_rows, "row id in bounds 0..39");
+      CHECK(id >= 0 && id < k_settings_total_rows, "row id in bounds 0..46");
       if (id >= 0 && id < k_settings_total_rows) ++seen[id];
       ++total_listed;
     }
   }
-  CHECK(total_listed == k_settings_total_rows, "all 40 settings listed across sections");
+  CHECK(total_listed == k_settings_total_rows, "all 47 settings listed across sections");
   for (int id = 0; id < k_settings_total_rows; ++id) {
-    CHECK(seen[id] == 1, "each setting row 0..39 appears exactly once (incl. row 28)");
+    CHECK(seen[id] == 1, "each setting row 0..46 appears exactly once (incl. row 28)");
   }
 
   // Walk EVERY single setting AND Reset Defaults using ONLY D-pad + A + B!
@@ -126,7 +127,7 @@ static void test_settings_100pct_reachability_and_scroll() {
   }
 
   CHECK(static_cast<int>(visited_rows.size()) == k_settings_total_rows,
-        "100% of all 40 settings reached via D-pad");
+        "100% of all 47 settings reached via D-pad");
 
   // After the 7th section, Down landed directly on Reset Defaults (index 7)!
   CHECK(nav.on_reset_button(), "D-pad reaches Reset Defaults button in sidebar");
@@ -290,7 +291,51 @@ static void test_home_lineup() {
   CHECK(home.slot(36) == -1, "unlisted games do not alias a visible slot");
 }
 
+static void test_console() {
+  using namespace longan;
+  console_state ui;
+  for (int i=0;i<890;++i) ui.advance(1.f/60,true,false);
+  CHECK(!ui.fade, "Home stays interactive until 15 seconds");
+  for (int i=0;i<80;++i) ui.advance(1.f/60,true,false);
+  CHECK(ui.fade==1 && ui.wake() && !ui.wake(), "only the wake press is consumed");
+  ui.show(console_page::guide);
+  ui.recent_count=3;
+  for (int i=0;i<1100;++i) ui.advance(1.f/60,true,false);
+  CHECK(!ui.fade && ui.count()==9, "guide inhibits idle and supports three recent games");
+  ui.show(console_page::power);
+  ui.back();
+  CHECK(ui.focus==8 && !ui.move(0,1), "guide restores last selection");
+  ui.show(console_page::framing);
+  for (int i=0;i<15;++i) ui.move(-1,1);
+  CHECK(ui.draft.x==0 && ui.draft.y==100, "crop focus remains in bounds");
+  ui.back();
+  CHECK(ui.page==console_page::game && ui.focus==2 && !ui.move(1,0), "media hidden without an ID");
+  ui.media=true;
+  CHECK(ui.move(1,0) && ui.focus==3,"valid title has media");
+  ui.close();
+  ui.advance(.03f,false,true);
+  CHECK(!ui.open() && !ui.fade,"close and disable idle");
+  bool fits=true;
+  for (int x : {0,50,100}) for (int y : {0,50,100})
+    for (int h : {620,1080,2880}) for (int f=0;f<1200;++f) {
+      auto box=crop_art(1920,float(h),1440,810,x,y,true,f*.1f,-1,1);
+      fits &= box.left>=0 && box.top>=0 && box.right<=1920 && box.bottom<=h &&
+              std::abs((box.right-box.left)/(box.bottom-box.top)-16.f/9)<.001f;
+    }
+  CHECK(fits,"all animated crops preserve aspect and stay inside the art");
+  uint8_t pix[] = {2,10,235,255};
+  CHECK(artwork_color(pix,1,1)>>16==255,"accent uses decoded BGRA ordering");
+  title_history log;
+  log.begin("Test",500);
+  log.tick(1550,true);
+  log.tick(2600,false);
+  log.tick(8800,true);
+  log.tick(9800,true);
+  CHECK(log.titles["Test"].seconds==2,"play time excludes hidden and suspended frames");
+}
+
 int main() {
+  test_console();
   test_home_lineup();
   test_vertical_games();
   test_title_preview();

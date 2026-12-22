@@ -5,6 +5,7 @@
 #define TIRAMISU_HOST_UI_SFX_H
 
 #include "audio.h"
+#include "settings.h"
 
 #include <algorithm>
 #include <atomic>
@@ -28,6 +29,11 @@ inline uint64_t next_voice_id() {
 
 inline void emit_tone(double dur_sec, double f0, double f1, double f2_ratio,
                       double attack_sec, double decay_exp, float vol) {
+  const int pack = dashboard_preferences_get().sounds;
+  if (pack == 2) return;
+  if (pack == 1) {
+    f0 *= .56; f1 *= .56; f2_ratio = 2.01; attack_sec = .005; vol *= .68f;
+  }
   const uint32_t frames =
       std::max(64u, static_cast<uint32_t>(dur_sec * (double)k_rate));
   std::vector<int16_t> pcm((size_t)frames * 2u);
@@ -56,6 +62,9 @@ inline void emit_tone(double dur_sec, double f0, double f1, double f2_ratio,
 
 inline void emit_chord(double dur_sec, double fa, double fb, double fc,
                        float vol) {
+  const int pack = dashboard_preferences_get().sounds;
+  if (pack == 2) return;
+  if (pack == 1) { fa *= .67; fb *= .67; fc *= .67; vol *= .68f; }
   const uint32_t frames =
       std::max(64u, static_cast<uint32_t>(dur_sec * (double)k_rate));
   std::vector<int16_t> pcm((size_t)frames * 2u);

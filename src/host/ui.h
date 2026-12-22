@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include "dashboard_status.h"
+#include "dashboard_console.h"
 #include "launch_verdict.h"
 #include "vendor/qrcodegen.h"
 #include "overlay_state.h"
@@ -109,6 +110,8 @@ void ui_set_input_mode(bool controller_active, dashboard_input active_input, con
 void ui_set_pointer_pos(int x, int y);
 void ui_set_cursor_visible(bool visible);
 bool ui_can_draw_cursor();
+int ui_console_hit(int x, int y);
+void ui_console_steam(bool friends);
 int ui_settings_step(int direction);
 int ui_settings_next_section();
 int ui_settings_prev_section();
@@ -289,6 +292,8 @@ enum class ui_click_type {
   steam_refresh,
   run_tool,
   quick_menu_item,
+  game_details,
+  dashboard_guide,
   library_filter,
   install_usb_game,
   pick_usb_folder,
