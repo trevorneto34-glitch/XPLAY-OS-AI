@@ -6702,10 +6702,14 @@ static void test_e127_exit_diag_and_mono() {
           "e127log: LoadLibraryA(bink2w64.dll) returns synthetic handle");
     check(ring_tail().find("synth-load:bink2w64.dll") != std::string::npos,
           "e127log: synthesized LoadLibrary success recorded as synth-load:");
-    check(proc(hbink, "BinkGetError") != nullptr,
-          "e127log: GPA BinkGetError (named-silent) resolves");
-    check(ring_tail().find("stub:bink2w64.dll!BinkGetError") != std::string::npos,
+    check(proc(hbink, "BinkGetKeyFrame") != nullptr,
+          "e127log: GPA BinkGetKeyFrame (named-silent) resolves");
+    check(ring_tail().find("stub:bink2w64.dll!BinkGetKeyFrame") != std::string::npos,
           "e127log: stub-class GPA success recorded as stub:");
+    check(proc(hbink, "BinkGetError") != nullptr,
+          "e127log: GPA BinkGetError (real char* impl) resolves");
+    check(ring_tail().find("stub:bink2w64.dll!BinkGetError") == std::string::npos,
+          "e127log: real BinkGetError GPA success is not recorded as stub:");
     check(proc(hbink, "BinkOpen") != nullptr,
           "e127log: GPA BinkOpen (real impl) resolves");
     check(ring_tail().find("stub:bink2w64.dll!BinkOpen") == std::string::npos,
