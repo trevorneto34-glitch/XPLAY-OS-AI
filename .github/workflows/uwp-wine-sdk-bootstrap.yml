@@ -99,23 +99,23 @@ jobs:
           from pathlib import Path
           p = Path.home() / "uwp-crossbuild/scripts/fetch-sdk.sh"
           s = p.read_text()
-          start = s.index('\\trm -rf "$STAGE"\\n')
-          end_marker = '\\tcp -a "$STAGE/Windows Kits" "$SDK_ROOT/"'
+          start = s.index('\trm -rf "$STAGE"\\n')
+          end_marker = '\tcp -a "$STAGE/Windows Kits" "$SDK_ROOT/"'
           end = s.index(end_marker, start) + len(end_marker)
-          replacement = r'''\\trm -rf "$STAGE"
-          \\tmkdir -p "$STAGE"
-          \\tlog="$WORK/msi-extract-${msi// /_}.log"
-          \\t# Extract MSI payloads natively on Linux; avoid Wine administrative install.
-          \\tmsiextract --directory "$STAGE" "$WORK/layout/Installers/$msi" >"$log" 2>&1 ||
-          \\t\\tdie "msiextract failed for $msi
+          replacement = '''\trm -rf "$STAGE"
+          \tmkdir -p "$STAGE"
+          \tlog="$WORK/msi-extract-${msi// /_}.log"
+          \t# Extract MSI payloads natively on Linux; avoid Wine administrative install.
+          \tmsiextract --directory "$STAGE" "$WORK/layout/Installers/$msi" >"$log" 2>&1 ||
+          \t\tdie "msiextract failed for $msi
           $(tail -40 "$log")
             full log: $log"
-          \\tkits_dir="$(find "$STAGE" -type d -name 'Windows Kits' -print -quit)"
-          \\t[[ -n "$kits_dir" ]] || die "msiextract did not produce a Windows Kits directory for $msi
+          \tkits_dir="$(find "$STAGE" -type d -name 'Windows Kits' -print -quit)"
+          \t[[ -n "$kits_dir" ]] || die "msiextract did not produce a Windows Kits directory for $msi
             extracted files:
           $(find "$STAGE" -maxdepth 5 -print | head -100)
             full log: $log"
-          \\tcp -a "$kits_dir" "$SDK_ROOT/"'''
+          \tcp -a "$kits_dir" "$SDK_ROOT/"'''
           p.write_text(s[:start] + replacement + s[end:])
           PY
           # Diagnostic: expose Windows process startup/exit details for the SDK layout installer under Wine.
