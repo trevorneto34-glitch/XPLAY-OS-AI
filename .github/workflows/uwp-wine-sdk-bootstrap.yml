@@ -27,7 +27,7 @@ jobs:
           set -euo pipefail
           sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y             wget curl git p7zip-full python3 build-essential             software-properties-common lsb-release             wine wine32:i386 winetricks xvfb cabextract
+          sudo apt-get install -y             wget curl git p7zip-full python3 build-essential             software-properties-common lsb-release             wine wine32:i386 winetricks xvfb cabextract msitools
 
       - name: Initialize Wine and install MSXML6
         shell: bash
@@ -94,6 +94,30 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x "$HOME/uwp-crossbuild/scripts/fetch-sdk.sh"
+          # Replace only the upstream MSI extraction block with native Linux msiextract.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path.home() / "uwp-crossbuild/scripts/fetch-sdk.sh"
+          s = p.read_text()
+          start = s.index('\\trm -rf "$STAGE"\\n')
+          end_marker = '\\tcp -a "$STAGE/Windows Kits" "$SDK_ROOT/"'
+          end = s.index(end_marker, start) + len(end_marker)
+          replacement = r'''\\trm -rf "$STAGE"
+          \\tmkdir -p "$STAGE"
+          \\tlog="$WORK/msi-extract-${msi// /_}.log"
+          \\t# Extract MSI payloads natively on Linux; avoid Wine administrative install.
+          \\tmsiextract --directory "$STAGE" "$WORK/layout/Installers/$msi" >"$log" 2>&1 ||
+          \\t\\tdie "msiextract failed for $msi
+          $(tail -40 "$log")
+            full log: $log"
+          \\tkits_dir="$(find "$STAGE" -type d -name 'Windows Kits' -print -quit)"
+          \\t[[ -n "$kits_dir" ]] || die "msiextract did not produce a Windows Kits directory for $msi
+            extracted files:
+          $(find "$STAGE" -maxdepth 5 -print | head -100)
+            full log: $log"
+          \\tcp -a "$kits_dir" "$SDK_ROOT/"'''
+          p.write_text(s[:start] + replacement + s[end:])
+          PY
           # Diagnostic: expose Windows process startup/exit details for the SDK layout installer under Wine.
           sed -i 's/WINEDEBUG=-all wine "$WORK\/sdksetup.exe"/WINEDEBUG=+process wine "$WORK\/sdksetup.exe"/' "$HOME/uwp-crossbuild/scripts/fetch-sdk.sh"
           set +e
@@ -111,8 +135,8 @@ jobs:
               echo "SDK work directory does not exist: $UWP_SDK_WORK"
             fi
           } | tee layout-inventory.txt
-          echo "MSI extraction logs:"
-          for log in "$UWP_SDK_WORK"/msiexec-*.log; do
+          echo "Native MSI extraction logs:"
+          for log in "$UWP_SDK_WORK"/msi-extract-*.log; do
             [ -f "$log" ] || continue
             echo "===== $log ====="
             tail -80 "$log" || true
