@@ -97,7 +97,7 @@ jobs:
             file "$UWP_SDK_WORK/sdksetup.exe" 2>&1 || true
             echo "SDK work directory inventory:"
             if [ -d "$UWP_SDK_WORK" ]; then
-              find "$UWP_SDK_WORK" -maxdepth 5 -printf '%y %p\\n' | sort
+              find "$UWP_SDK_WORK" -maxdepth 5 -print | sort
             else
               echo "SDK work directory does not exist: $UWP_SDK_WORK"
             fi
