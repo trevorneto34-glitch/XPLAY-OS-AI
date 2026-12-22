@@ -1,0 +1,107 @@
+name: UWP Wine and SDK bootstrap
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wine-sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      WINEPREFIX: /home/runner/.cache/uwp-crossbuild/wine32
+      WINEARCH: win32
+      UWP_SDK_VERSION: 10.0.22621.0
+      UWP_XWIN_ROOT: /home/runner/.cache/uwp-crossbuild/xwin
+      UWP_SDK_ROOT: /home/runner/.cache/uwp-crossbuild/sdk
+      UWP_SDK_WORK: /home/runner/.cache/uwp-crossbuild/work
+    steps:
+      - name: Checkout XPLAY OS
+        uses: actions/checkout@v4
+
+      - name: Install Wine 32-bit and SDK utilities
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y             wget curl git p7zip-full python3 build-essential             software-properties-common lsb-release             wine wine32:i386 winetricks xvfb cabextract
+
+      - name: Initialize Wine and install MSXML6
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$(dirname "$WINEPREFIX")"
+          xvfb-run -a wineboot --init
+          xvfb-run -a winetricks -q msxml6
+          wine reg query 'HKCU\Software\Wine\DllOverrides' | tee wine-msxml6-registry.txt
+          grep -qi msxml6 wine-msxml6-registry.txt
+
+      - name: Install LLVM 22
+        shell: bash
+        run: |
+          set -euo pipefail
+          wget -q https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 22
+          sudo apt-get install -y clang-22 lld-22 llvm-22 llvm-22-tools
+          sudo ln -sf /usr/bin/clang-cl-22 /usr/local/bin/clang-cl
+          sudo ln -sf /usr/bin/lld-link-22 /usr/local/bin/lld-link
+          for tool in llvm-readobj llvm-dlltool llvm-lib llvm-ar llvm-nm; do
+            candidate="/usr/bin/${tool}-22"
+            if [ -x "$candidate" ]; then
+              sudo ln -sf "$candidate" "/usr/local/bin/$tool"
+            fi
+          done
+          clang-cl --version | head -1
+          lld-link --version | head -1
+
+      - name: Install pinned xwin 0.9.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo install xwin --version 0.9.0 --locked
+          xwin --version
+
+      - name: Download matching xwin Windows SDK headers and libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          xwin --accept-license --arch x86_64 --sdk-version 10.0.22621             --cache-dir "$HOME/.cache/uwp-crossbuild/xwin-download"             splat --output "$UWP_XWIN_ROOT"
+          "$HOME/uwp-crossbuild/scripts/fix-header-case.sh"             "$UWP_XWIN_ROOT/sdk/include/cppwinrt/winrt" --canonical
+
+      - name: Fetch official Windows SDK tools and UCRT
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone https://github.com/gianlucamazza/uwp-crossbuild.git "$HOME/uwp-crossbuild"
+          git -C "$HOME/uwp-crossbuild" checkout c11db254a4acd96f714a32ea7872303966894582
+          chmod +x "$HOME/uwp-crossbuild/scripts/fetch-sdk.sh"
+          "$HOME/uwp-crossbuild/scripts/fetch-sdk.sh" 2>&1 | tee fetch-sdk.log
+
+      - name: Validate complete UWP toolchain prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/usr/local/bin:$HOME/.cargo/bin:$PATH"
+          "$HOME/uwp-crossbuild/scripts/check-deps.sh" | tee uwp-dependencies.txt
+          test -f "$UWP_SDK_ROOT/Windows Kits/10/bin/$UWP_SDK_VERSION/x64/midlrt.exe" -o                -f "$UWP_SDK_ROOT/Windows Kits/10/bin/$UWP_SDK_VERSION/x86/midlrt.exe"
+          test -f "$UWP_SDK_ROOT/cppwinrt/bin/cppwinrt.exe"
+          echo "Wine + MSXML6 + xwin + Windows SDK tools validated." | tee -a uwp-dependencies.txt
+
+      - name: Upload bootstrap report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: uwp-wine-sdk-bootstrap-report
+          path: |
+            fetch-sdk.log
+            uwp-dependencies.txt
+            wine-msxml6-registry.txt
+          if-no-files-found: ignore
+          retention-days: 7
