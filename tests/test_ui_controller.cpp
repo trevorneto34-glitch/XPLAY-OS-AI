@@ -294,6 +294,26 @@ static void test_home_lineup() {
 static void test_console() {
   using namespace longan;
   console_state ui;
+  for (auto page : {console_page::manage, console_page::sources}) {
+    ui.show(page);
+    CHECK(ui.drawer() && ui.count()==5 && !ui.move(0,-1), "library panel opens at the first action");
+    for (int i=1;i<5;++i) ui.move(0,1);
+    CHECK(ui.focus==4 && !ui.move(0,1), "last library action never wraps");
+    ui.back();
+    CHECK(!ui.open() && !ui.drawer(), "back dismisses the library panel");
+  }
+  for (int id : {1,2,14,15,16,18,24,32,36,44}) {
+    const auto r=slider_range(id);
+    CHECK(r.high>r.low && r.value_at(-.1f)==r.low && r.value_at(1.1f)==r.high, "slider endpoints");
+    int previous=r.low;
+    for (int i=0;i<=100;++i) {
+      const int value=r.value_at(i*.01f);
+      CHECK(value>=previous && value<=r.high,"slider values increase within range");
+      previous=value;
+    }
+  }
+  CHECK(slider_range(14).value_at(.5f)==4608 && slider_range(44).value_at(.52f)==35,
+        "memory and dimming snap to supported steps");
   for (int i=0;i<890;++i) ui.advance(1.f/60,true,false);
   CHECK(!ui.fade, "Home stays interactive until 15 seconds");
   for (int i=0;i<80;++i) ui.advance(1.f/60,true,false);

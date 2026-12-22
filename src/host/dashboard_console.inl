@@ -1,6 +1,7 @@
 // Dashboard-only overlays. The in-game Steam menu owns a separate input route.
 dashboard_box console_button(int i) {
   const auto& s = console_ui;
+  if (s.drawer()) return {sx(932),sy(310+i*72),sx(464),sy(62)};
   if (s.page == console_page::guide)
     return {sx(40),sy(122 + i*66 + (i >= s.recent_count && s.recent_count ? 30 : 0)),sx(408),sy(56)};
   if (s.page == console_page::game)
@@ -66,7 +67,77 @@ void draw_console_title(const ui_game& game, float bottom) {
 }
 
 std::unordered_map<std::string,gpu_cover> gallery_bitmaps;
+dashboard_box library_drawer_back() {
+  return {sx(932),sy(708),sx(150),sy(54)};
+}
+
+void draw_library_drawer() {
+  const auto& s = console_ui;
+  const bool manage = s.page == console_page::manage;
+  if (manage && (g_selected<0 || g_selected>=int(g_games.size()))) return;
+  const auto* game = manage ? &g_games[g_selected] : nullptr;
+  g_br_ink->SetOpacity(.62f);
+  fill_rrect(0,0,g_w,g_h,0,g_br_ink);
+  g_br_ink->SetOpacity(1);
+  anim_scope slide(s.age,0,.22f,sx(80),0);
+  if (!slide.visible) return;
+  fill_rrect(sx(894),0,sx(546),g_h,0,g_br_ink);
+  fill_rrect(sx(894),0,sx(546),g_h,0,g_br_glass);
+  const float left=sx(932), width=sx(464);
+  text_out_line(g_f_stat,left,sy(56),width,sy(66),manage ? L"Manage" : L"Add games",g_br_white);
+  if (game) {
+    auto* art=get_cover_bitmap(game->key_utf8);
+    if (art) draw_clipped_cover(art,left,sy(144),sx(196),sy(92),sc(7),1,false,false,true);
+    const float inset=art ? sx(216) : 0;
+    text_out(g_f_h2,left+inset,sy(144),width-inset,sy(70),game->name.c_str(),g_br_white);
+    text_out_line(g_f_small,left+inset,sy(213),width-inset,sy(32),
+        game->is_external ? L"USB drive" : L"Internal storage",g_br_sub);
+  } else {
+    text_out(g_f_body,left,sy(154),width,sy(106),
+             L"Install a game from a drive, transfer files from your computer or sign in to Steam.",g_br_sub);
+  }
+  fill_rrect(left,sy(278),width,sc(1),0,g_br_border);
+  const wchar_t* sources[]={L"Browse USB drives",L"Choose a folder",L"Network transfer",L"Steam library",L"Rescan library"};
+  const wchar_t* actions[]={L"Game details",L"Executable",L"Input mode",L"Mods",
+     game && game->is_external ? L"Save to Xbox" :
+     g_delete_confirm_idx==g_selected ? L"Confirm uninstall" : L"Uninstall"};
+  const int source_icons[]={13,14,15,7,8};
+  const int icons[]={17,7,0,5,13};
+  for (int i=0;i<s.count();++i) {
+    const auto b=console_button(i);
+    const bool focus=i==s.focus;
+    const bool remove=game && i==4 && !game->is_external;
+    auto* ink=focus ? g_br_ink : remove ? g_br_xbox_b : g_br_white;
+    if (focus || b.hover()) fill_rrect(b.x,b.y,b.w,b.h,sc(8),focus ? g_br_accent : g_br_glass2);
+    draw_section_icon(manage ? icons[i] : source_icons[i],b.x+sx(14),b.y+sy(19),ink,24);
+    std::wstring value;
+    if (game && i==1) value=game->exe;
+    if (game && i==2) {
+      value=game->meta;
+      if (value==L"auto") value=L"Automatic";
+      if (value==L"kbm") value=L"Keyboard & mouse";
+      if (value==L"controller") value=L"Controller";
+    }
+    if (game && i==3) {
+      value=game->mod_badge;
+      if (value.find(L"Mods: ")==0) value.erase(0,6);
+      if (value==L"vanilla") value=L"Off";
+    }
+    text_out_line(g_f_nav,b.x+sx(54),b.y,value.empty()?sx(392):sx(168),b.h,
+                  manage ? actions[i] : sources[i],ink,DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    if (!value.empty())
+      text_out_line(g_f_body,b.x+sx(224),b.y,sx(222),b.h,value.c_str(),focus?ink:g_br_sub,
+                    DWRITE_TEXT_ALIGNMENT_TRAILING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER,true);
+  }
+  const auto back=library_drawer_back();
+  if (back.hover()) fill_rrect(back.x,back.y,back.w,back.h,sc(8),g_br_glass2);
+  text_out_line(g_f_nav,back.x+sx(14),back.y,back.w,back.h,
+                g_controller_active ? L"B   Back" : L"‹   Back",g_br_sub,
+                DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+}
+
 void draw_console_content() {
+  if (console_ui.drawer()) { draw_library_drawer(); return; }
   const auto& s = console_ui;
   if (s.page == console_page::guide) { draw_console_guide(); return; }
   anim_scope rise(s.age,0,.25f,0,sy(16));

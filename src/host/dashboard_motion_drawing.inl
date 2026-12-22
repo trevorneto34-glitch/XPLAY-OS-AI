@@ -1,5 +1,5 @@
 // Native dashboard drawing helpers. Included inside ui.cpp's private namespace.
-motion::Spring nav_spring, library_scroll, stat_count, tab_morph;
+motion::Spring nav_spring, library_scroll, tab_morph;
 float ripple_time = 1.f, ripple_x = .5f, ripple_y = .5f;
 struct motion_transform {
   D2D1::Matrix3x2F original;

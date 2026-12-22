@@ -11,6 +11,16 @@
     longan::ui_sfx_confirm();
   }
 
+  void open_library_drawer(bool manage) {
+    if (g_setup_active || (manage && (g_selected<0 || g_selected>=int(g_games.size())))) return;
+    auto& ui = longan::console_ui;
+    g_del_confirm_idx = -1;
+    longan::ui_set_delete_confirm(-1);
+    ui.key = manage ? g_games[g_selected].name : std::string{};
+    ui.show(manage ? longan::console_page::manage : longan::console_page::sources);
+    longan::ui_sfx_confirm();
+  }
+
   void open_guide() {
     g_del_confirm_idx = -1;
     longan::ui_set_delete_confirm(-1);
@@ -36,6 +46,28 @@
     auto& ui = longan::console_ui;
     if (row == -2) return;
     if (row < 0 || row >= ui.count()) { ui.back(); return; }
+    if (ui.page == page::sources) {
+      ui.close();
+      longan::ui_sfx_confirm();
+      if (row == 0) {
+        longan::ui_library_set_filter(1);
+        longan::usb_storage::poll(true);
+      } else if (row == 1) {
+        longan::usb_storage::begin_folder_picker();
+      } else if (row == 2) {
+        enter_dashboard(longan::UI_TOOLS);
+        sync_tools_list();
+      } else if (row == 3) {
+        enter_dashboard(longan::UI_STEAM);
+        const auto acct = longan::steam_client_account();
+        if (!acct.signed_in && !acct.busy && acct.qr_url.empty()) steam_begin();
+      } else {
+        longan::usb_storage::poll(true);
+        rescan_games("manual");
+        longan::ui_toast(L"Library rescanned",2.f);
+      }
+      return;
+    }
     if (ui.page == page::guide) {
       const int item = row-ui.recent_count;
       if (item < 0) {
@@ -68,6 +100,28 @@
       ui.close();
       return;
     }
+    if (ui.page == page::manage) {
+      ui.focus = row;
+      if (row != 4) {
+        g_del_confirm_idx = -1;
+        longan::ui_set_delete_confirm(-1);
+      }
+      if (row == 0) { open_game_card(); return; }
+      if (row == 1) cycle_selected_exe(g_selected,1);
+      else if (row == 2) cycle_selected_input(g_selected);
+      else if (row == 3) cycle_selected_mods(g_selected);
+      else if (g_games[g_selected].is_external) {
+        const auto& game = g_games[g_selected];
+        longan::usb_storage::start_install_by_id(game.usb_id,game.name);
+        ui.close();
+      } else {
+        handle_delete_game(g_selected);
+        if (g_del_confirm_idx<0) ui.close();
+        return;
+      }
+      longan::ui_sfx_confirm();
+      return;
+    }
     auto& history = longan::dashboard_history;
     if (ui.page == page::framing) {
       if (row == 1) { ui.draft.x = ui.draft.y = 50; return; }
@@ -83,6 +137,8 @@
       ui.close();
       longan::ui_library_set_filter(0);
       enter_dashboard(longan::UI_LIBRARY);
+      open_library_drawer(true);
+      return;
     } else if (row == 2) {
       ui.draft = history.titles[ui.key];
       ui.show(page::framing);

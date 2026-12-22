@@ -78,7 +78,7 @@ void draw_home_backdrop(int index, int mode) {
   if (!mode || index < 0 || index >= int(g_games.size())) return;
   const auto& key = g_games[index].key_utf8;
   auto* art = get_hero_bitmap(key);
-  const bool library = g_screen == UI_LIBRARY && !console_ui.open();
+  const bool library = g_screen == UI_LIBRARY && (!console_ui.open() || console_ui.drawer());
   const bool framing = console_ui.page == console_page::framing;
   if (!art) art = get_cover_bitmap(key);
   if (!art) return;

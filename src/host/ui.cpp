@@ -222,10 +222,10 @@ constexpr const wchar_t* k_setting_help[] = {
     L"Limits the runtime's target frame rate. Off removes the cap.",
     L"Limits the guest heap inside the console's available memory.",
     L"Ignores small stick movements around the controller's neutral position.",
-    L"Sets the requested audio buffer duration.",
+    L"Shorter buffers reduce delay. Increase this if you hear clicks or dropouts.",
     L"Reuses compiled shaders in runtime paths that support caching.",
-    L"Sets the render scale used by compatible runtime graphics paths.",
-    L"Sets the texture preference used by compatible graphics paths.",
+    L"Lower the scale for a smoother frame rate. Raise it for a sharper picture.",
+    L"Lower texture quality if a game runs out of memory.",
     L"Enables the runtime's FSB5 decoding path.",
     L"Sends anonymous crash codes and launch outcomes to help improve Tiramisu.",
     L"Chooses the dashboard color theme and background tint. Applies immediately.",
@@ -240,7 +240,7 @@ constexpr const wchar_t* k_setting_help[] = {
     L"Sets the internal render resolution override when TFX upscaling is active (720p default).",
     L"Adjusts TFX RCAS sharpening intensity from 0 (soft) to 100 (maximum crispness).",
     L"Controls TFX Frame Generation per game: off (default), auto (adaptive), or on (forced).",
-    L"Streams the game's video to a PC on the local network. Open the LAN address and /stream in OBS. Video only; audio comes later.",
+    L"Stream video to OBS on your local network. Add /stream to the console address. Audio stays on the console.",
     L"Sets the captured resolution. Native captures the display size; smaller sizes cost less bandwidth.",
     L"Sets the H.264 bitrate. Higher is sharper and needs more network headroom.",
     L"Sets the capture frame rate. Present follows the game's own frame rate.",
@@ -251,7 +251,7 @@ constexpr const wchar_t* k_setting_help[] = {
     L"Fade Home to artwork and a clock after 15 seconds. Press any button to wake.",
     L"A short pulse when moving between games. Requires controller vibration.",
     L"Darken title backgrounds without affecting your covers or menus.",
-    L"Choose the character of dashboard navigation and startup sounds.",
+    L"Choose Glass or Velvet for menu and startup sounds, or Silent to turn them off.",
     L"Play a short logo reveal instead of the full startup movie when enabled.",
 };
 static_assert(std::size(k_setting_help) == k_settings_total_rows);
@@ -1585,14 +1585,11 @@ struct shelf_layout {
 // Shared by the renderer, hover preview and pointer activation, including mid-scroll.
 struct library_tiles {
   static constexpr int cols = game_columns;
-  const float width = (g_w - sx(96)) * .75f - sx(16);
-  const float pad = sx(18), gap = sx(16);
-  const float x = g_w - sx(48) - width + pad;
-  const float y = sy(304) + gap + pad;
-  const float bottom = g_h - sy(54);
-  const float w = (width - 2 * pad - (cols - 1) * gap) / cols;
-  const float h = w * (215.f / 460.f);
-  const int rows = std::max(1, int((bottom - y - pad + gap) / (h + gap)));
+  const float width = g_w-sx(96), gap = sx(16), x = sx(48), y = sy(246);
+  const float w = (width-(cols-1)*gap)/cols;
+  const float h = sy(151.44f);
+  const int rows = 3;
+  const float bottom = y+rows*h+(rows-1)*sy(16)+sy(9);
   const int target = std::max(0, g_selected / cols - rows + 1);
   const float offset = motion::enabled(motion::scrolling)
       ? std::clamp(library_scroll.pos, 0.f, float(std::max(0,(int(g_games.size())+cols-1)/cols-rows)))
@@ -1600,7 +1597,7 @@ struct library_tiles {
   int first() const { return int(offset) * cols; }
   int end() const { return std::min(int(g_games.size()), first() + (rows + 1) * cols); }
   dashboard_box tile(int i) const {
-    return {x + (i % cols) * (w + gap), y + (i / cols - offset) * (h + gap), w, h};
+    return {x + (i % cols) * (w + gap), y + (i / cols - offset) * (h + sy(16)), w, h};
   }
   int at(float px, float py) const {
     if (py < y - sc(4) || py >= bottom) return -1;
@@ -1778,375 +1775,8 @@ void draw_home_screen() {
   g_ctx->PopAxisAlignedClip();
 }
 // ============================================================================
-// SCREEN 2: LIBRARY (2-Pane Inspector + 4-Column Cover Art Grid)
-// ============================================================================
-void draw_library_screen() {
-  const float pad_x = sx(48.0f);
-  const float top_y = sy(108.0f);
-  const float full_w = g_w - 2.0f * pad_x;
-  const float full_h = g_h - top_y - sy(54.0f);
-  const float gap = sx(16.0f);
+#include "dashboard_collection.inl"
 
-  const float left_w = full_w * 0.25f;
-  const float right_x = pad_x + left_w + gap;
-  const float right_w = full_w - left_w - gap;
-
-  draw_surface(pad_x, top_y, left_w, full_h, 16);
-  text_out_line(g_f_hero_md, pad_x + sx(24), top_y + sy(20), left_w - sx(48),
-                sy(52), L"Library", g_br_white);
-
-  // Library View Filter Pills (All Installed/USB vs USB Downloads)
-  const wchar_t* filter_labels[] = {L"All games", L"USB drives"};
-  for (int i = 0; i < 2; ++i) {
-    const float fx = pad_x + sx(18.0f);
-    const float fy = top_y + sy(96.0f + i * 46.0f);
-    const float fw = left_w - sx(36.0f);
-    const bool act = (g_lib_filter == i);
-    const bool hov = ptr_in(fx, fy, fw, sy(38.0f));
-    if (act) {
-      draw_primary_control(fx, fy, fw, sy(38.0f));
-    } else if (hov) {
-      fill_rrect(fx, fy, fw, sy(38), sc(8), g_br_glass2);
-    }
-    auto* ink = act ? g_br_ink : g_br_sub;
-    draw_section_icon(i ? 13 : 17, fx + sx(14), fy + sy(8), ink);
-    text_out_line(g_f_nav, fx + sx(50), fy, fw - sx(114), sy(38),
-                  filter_labels[i], ink, DWRITE_TEXT_ALIGNMENT_LEADING,
-                  DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    int value = int(i ? g_usb_items.size() : g_games.size());
-    if (!i && motion::enabled(motion::count_up) && !motion::reduced()) {
-      stat_count.step(float(value), motion::delta, motion::session.current());
-      value = std::clamp(int(std::round(stat_count.pos)), 0, value);
-    }
-    const auto count = std::to_wstring(value);
-    text_out_line(g_f_body, fx + fw - sx(72), fy, sx(56), sy(38), count.c_str(), ink,
-                  DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-  }
-
-  text_out_line(g_f_small, pad_x + sx(30), top_y + sy(190), left_w - sx(52),
-                sy(30), L"Add games", g_br_dim);
-  constexpr const wchar_t* add_actions[] = {
-      L"Scan USB drives", L"Choose a folder", L"Transfer over LAN", L"Open Steam"};
-  constexpr int source_icons[] = {8, 14, 15, 0};
-  for (int i = 0; i < 4; ++i) {
-    const float x = pad_x + sx(18.0f);
-    const float y = top_y + sy(226.0f + i * 44.0f);
-    const float w = left_w - sx(36.0f);
-    const bool hover = ptr_in(x, y, w, sy(36.0f));
-    if (hover) fill_rrect(x,y,w,sy(36),sc(8),g_br_glass2);
-    text_out_line(g_f_body, x + w - sx(32), y, sx(20), sy(36), L"›", g_br_dim,
-                  DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    draw_section_icon(source_icons[i], x + sx(14), y + sy(7), g_br_sub);
-    text_out_line(g_f_body, x + sx(50), y, w - sx(84), sy(36),
-                  add_actions[i], g_br_white, DWRITE_TEXT_ALIGNMENT_LEADING,
-                  DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-  }
-  text_out(g_f_small, pad_x + sx(24.0f), top_y + sy(412.0f), left_w - sx(48.0f),
-           sy(22.0f), L"Connected drives", g_br_dim);
-  if (g_usb_volumes.empty()) {
-    text_out(g_f_small, pad_x + sx(24.0f), top_y + sy(436.0f), left_w - sx(48.0f),
-             sy(72.0f), L"Connect an NTFS or exFAT drive to browse USB games.", g_br_dim);
-  } else {
-    for (int i = 0; i < 4 && i < (int)g_usb_volumes.size(); ++i) {
-      text_out_line(g_f_small, pad_x + sx(24.0f), top_y + sy(438.0f + i * 26.0f),
-                    left_w - sx(48.0f), sy(24.0f), g_usb_volumes[i].c_str(), g_br_sub);
-    }
-  }
-
-  if (g_storage_total_gb > .1) {
-    const float x = pad_x + sx(24), w = left_w - sx(48);
-    const float y = top_y + full_h - sy(78);
-    const float used = std::clamp(float(g_storage_used_gb / g_storage_total_gb), 0.f, 1.f);
-    wchar_t space[64];
-    swprintf(space, 64, L"%.1f GB free", std::max(0., g_storage_total_gb - g_storage_used_gb));
-    text_out_line(g_f_nav, x, y, w * .5f, sy(30), L"Storage", g_br_white);
-    text_out_line(g_f_small, x + w * .44f, y, w * .56f, sy(30), space, g_br_sub,
-                  DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    fill_rrect(x,y + sy(42),w,sy(6),sc(3),g_br_pill_bg);
-    if (used > 0) fill_rrect(x,y + sy(42),w * used,sy(6),sc(3),g_br_accent);
-  }
-  const float insp_h = sy(196.0f);
-  const float grid_y = top_y + insp_h + gap;
-  const float grid_h = full_h - insp_h - gap;
-
-  if (g_lib_filter == 1) {
-    // USB & External Drive Downloads Browser
-    draw_surface(right_x, top_y, right_w, insp_h, 24.0f);
-    text_out_line(g_f_small, right_x + sx(26.0f), top_y + sy(20.0f), right_w - sx(52.0f),
-                  sy(22.0f), L"USB & EXTERNAL STORAGE (NTFS · exFAT · FAT32)",
-                  g_br_accent, DWRITE_TEXT_ALIGNMENT_LEADING,
-                  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
-    const bool has_usb =
-        !g_usb_items.empty() && g_usb_selected >= 0 && g_usb_selected < (int)g_usb_items.size();
-    const std::wstring htitle =
-        has_usb ? g_usb_items[g_usb_selected].name
-                : (g_usb_volumes.empty() ? L"No USB Drive Detected"
-                                         : L"USB Ready — Place Games / .zip / .iso on Drive");
-    text_out_line(g_f_h2, right_x + sx(26.0f), top_y + sy(46.0f), right_w - sx(52.0f),
-                  sy(36.0f), htitle.c_str(), g_br_white,
-                  DWRITE_TEXT_ALIGNMENT_LEADING,
-                  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
-    std::wstring hsub;
-    if (g_usb_installing) {
-      wchar_t pb[128];
-      swprintf(pb, 128, L"Installing %d%% · %s", (int)(g_usb_install_pct * 100.0f),
-               g_usb_install_label.c_str());
-      hsub = pb;
-    } else if (has_usb) {
-      const auto& ui = g_usb_items[g_usb_selected];
-      hsub = ui.drive_badge + L"  ·  " + ui.kind +
-             (ui.size_str.empty() ? L"" : (L"  ·  " + ui.size_str)) +
-             (ui.installed_internal ? L"  ·  Already Installed on Xbox" : L"  ·  Ready to Download to Xbox SSD");
-    } else {
-      hsub = L"Supports unpacked game folders, .zip archives, and .iso images on NTFS / exFAT.";
-    }
-    text_out_line(g_f_mono, right_x + sx(26.0f), top_y + sy(88.0f), right_w - sx(52.0f),
-                  sy(24.0f), hsub.c_str(), g_br_sub,
-                  DWRITE_TEXT_ALIGNMENT_LEADING,
-                  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
-
-    const float by = top_y + insp_h - sy(58.0f);
-    if (has_usb) {
-      draw_primary_control(right_x + sx(26.0f), by, sx(236.0f), sy(40.0f));
-      if (g_controller_active) {
-        draw_xbox_btn(right_x + sx(48.0f), by + sy(20.0f), sc(10.0f), L'A',
-                      g_br_xbox_a, true);
-      }
-      const wchar_t* dlab = g_usb_installing ? L"Installing..."
-                          : (g_usb_items[g_usb_selected].installed_internal
-                                 ? L"Re-Download to Xbox"
-                                 : L"⬇  Download to Xbox");
-      text_out_line(g_f_small, right_x + sx(g_controller_active ? 64.0f : 26.0f), by,
-                    sx(g_controller_active ? 188.0f : 236.0f), sy(40.0f),
-                    dlab, g_br_ink, DWRITE_TEXT_ALIGNMENT_CENTER,
-                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    }
-    fill_rrect(right_x + sx(276.0f), by, sx(176.0f), sy(40.0f), sy(20.0f), g_br_glass2);
-    stroke_rrect(right_x + sx(276.0f), by, sx(176.0f), sy(40.0f), sy(20.0f),
-                 ptr_in(right_x + sx(276.0f), by, sx(176.0f), sy(40.0f)) ? g_br_white : g_br_border_hi, sc(1.0f));
-    text_out_line(g_f_small, right_x + sx(284.0f), by, sx(160.0f), sy(40.0f),
-                  L"↻ Rescan Drives", g_br_white, DWRITE_TEXT_ALIGNMENT_CENTER,
-                  DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-
-    fill_rrect(right_x + sx(466.0f), by, sx(184.0f), sy(40.0f), sy(20.0f), g_br_glass2);
-    stroke_rrect(right_x + sx(466.0f), by, sx(184.0f), sy(40.0f), sy(20.0f),
-                 ptr_in(right_x + sx(466.0f), by, sx(184.0f), sy(40.0f)) ? g_br_white : g_br_border_hi, sc(1.0f));
-    text_out_line(g_f_small, right_x + sx(474.0f), by, sx(168.0f), sy(40.0f),
-                  L"Pick USB Folder", g_br_white, DWRITE_TEXT_ALIGNMENT_CENTER,
-                  DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-
-    if (g_usb_installing) {
-      fill_rrect(right_x + sx(26.0f), top_y + sy(118.0f), right_w - sx(52.0f),
-                 sy(8.0f), sy(4.0f), g_br_pill_bg);
-      fill_rrect(right_x + sx(26.0f), top_y + sy(118.0f),
-                 (right_w - sx(52.0f)) * std::clamp(g_usb_install_pct, 0.02f, 1.0f),
-                 sy(8.0f), sy(4.0f), g_br_accent);
-    }
-
-    draw_surface(right_x, grid_y, right_w, grid_h, 24.0f);
-    if (g_usb_items.empty()) {
-      text_out_line(g_f_body, right_x + sx(24.0f), grid_y + grid_h * 0.42f,
-                    right_w - sx(48.0f), sy(36.0f),
-                    L"No USB game folders, .zip archives, or .iso images found yet.",
-                    g_br_dim, DWRITE_TEXT_ALIGNMENT_CENTER);
-    } else {
-      const float rpad = sx(18.0f);
-      const float row_h = sy(56.0f);
-      const int max_vis = std::max(1, (int)((grid_h - 2.0f * rpad) / row_h));
-      const int start = ((int)g_usb_items.size() > max_vis)
-                            ? std::clamp(g_usb_selected - max_vis / 2, 0,
-                                         (int)g_usb_items.size() - max_vis)
-                            : 0;
-      for (int i = start; i < (int)g_usb_items.size() && (i - start) < max_vis; ++i) {
-        const float rx = right_x + rpad;
-        const float ry = grid_y + rpad + (i - start) * row_h;
-        const float rw = right_w - 2.0f * rpad;
-        const bool sel = (i == g_usb_selected);
-        const bool hov = !sel && ptr_in(rx, ry, rw, row_h - sy(6.0f));
-        fill_rrect(rx, ry, rw, row_h - sy(6.0f), sc(14.0f),
-                   sel ? g_br_glass2 : (hov ? g_br_glass2 : g_br_pill_bg));
-        stroke_rrect(rx, ry, rw, row_h - sy(6.0f), sc(14.0f),
-                     sel ? g_br_white : g_br_border, sel ? sc(1.8f) : sc(1.0f));
-        const auto& ui = g_usb_items[i];
-        text_out_line(g_f_body, rx + sx(16.0f), ry + sy(4.0f), rw * 0.56f, sy(24.0f),
-                      ui.name.c_str(), g_br_white, DWRITE_TEXT_ALIGNMENT_LEADING,
-                      DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        const std::wstring meta = ui.drive_badge + L" · " + ui.kind +
-                                  (ui.size_str.empty() ? L"" : (L" · " + ui.size_str));
-        text_out_line(g_f_small, rx + sx(16.0f), ry + sy(26.0f), rw * 0.56f, sy(20.0f),
-                      meta.c_str(), g_br_dim, DWRITE_TEXT_ALIGNMENT_LEADING,
-                      DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        const std::wstring badge =
-            ui.installed_internal ? L"Installed on Xbox ✓"
-                                  : (sel ? L"Download (A) ⬇" : L"Download to Xbox");
-        text_out_line(g_f_small, rx + rw - sx(210.0f), ry, sx(194.0f), row_h - sy(6.0f),
-                      badge.c_str(),
-                      ui.installed_internal ? g_br_accent : g_br_white,
-                      DWRITE_TEXT_ALIGNMENT_TRAILING,
-                      DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-      }
-    }
-    draw_controller_footer({{L'A', L"Download to Xbox"},
-                            {L'Y', L"Rescan USB"},
-                            {L'B', L"Back to Games"}});
-    return;
-  }
-
-  // The art sits under the navigation. Keep actions in a stable row as the title changes.
-  if (g_selected >= 0 && g_selected < int(g_games.size())) {
-    const int shown = title_index();
-    const auto& gm = g_games[shown];
-    const float tx = right_x + sx(26);
-    if (!draw_game_title(gm.key_utf8, tx, top_y, sx(450), sy(78)))
-      text_out_line(g_f_hero_md, tx, top_y, right_w - sx(56), sy(80), gm.name.c_str(),
-                    g_br_white, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
-    std::wstring detail = gm.is_external
-        ? (gm.source_badge.empty() ? L"USB drive" : gm.source_badge) : L"Internal SSD";
-    if (!gm.engine_type.empty()) detail += L"    /    " + gm.engine_type;
-    if (!gm.exe.empty()) detail += L"    /    " + gm.exe;
-    const float reserved = shown != g_selected || g_verdict_line.empty() ? 0 : verdict_badge_width(sy(32));
-    text_out_line(g_f_small, tx, top_y + sy(88), right_w - sx(72) - reserved,
-                  sy(30), detail.c_str(), g_br_sub, DWRITE_TEXT_ALIGNMENT_LEADING,
-                  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
-
-    const float by = top_y + insp_h - sy(58.0f);
-    if (shown != g_selected) {
-      draw_preview_caption(tx, by, right_w - sx(52), sy(40), gm.name);
-    } else {
-      draw_primary_control(right_x + sx(26.0f), by, sx(152.0f), sy(40.0f));
-      if (g_controller_active) {
-        draw_xbox_btn(right_x + sx(50.0f), by + sy(20.0f), sc(10.0f), L'A',
-                      g_br_xbox_a, true);
-      }
-      const wchar_t* play_lbl =
-          (!gm.win32_readable && gm.is_external) ? L"Install" : L"Play";
-      text_out(g_f_body, right_x + sx(g_controller_active ? 64.0f : 26.0f), by,
-               sx(g_controller_active ? 104.0f : 152.0f), sy(40.0f), play_lbl,
-               g_br_ink, DWRITE_TEXT_ALIGNMENT_CENTER,
-               DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-
-      fill_rrect(right_x + sx(190.0f), by, sx(168.0f), sy(40.0f), sc(8),
-                 g_br_glass2);
-      stroke_rrect(right_x + sx(190.0f), by, sx(168.0f), sy(40.0f), sc(8),
-                   ptr_in(right_x + sx(190.0f), by, sx(168.0f), sy(40.0f))
-                       ? g_br_white : g_br_border_hi, sc(1.0f));
-      if (g_controller_active) {
-        draw_xbox_btn(right_x + sx(212.0f), by + sy(20.0f), sc(10.0f), L'X',
-                      g_br_xbox_x, false);
-      }
-      text_out(g_f_small, right_x + sx(g_controller_active ? 226.0f : 190.0f), by,
-               sx(g_controller_active ? 124.0f : 168.0f), sy(40.0f),
-               L"Switch Exe", g_br_white, DWRITE_TEXT_ALIGNMENT_CENTER,
-               DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-
-      // Per-game Input Mode cycle button (auto / controller / kbm / pad2kbm)
-      const float inp_x = right_x + sx(370.0f);
-      const float inp_w = sx(184.0f);
-      fill_rrect(inp_x, by, inp_w, sy(40.0f), sc(8), g_br_glass2);
-      stroke_rrect(inp_x, by, inp_w, sy(40.0f), sc(8),
-                   ptr_in(inp_x, by, inp_w, sy(40.0f)) ? g_br_white : g_br_border_hi,
-                   sc(1.0f));
-      std::wstring inp_lbl = L"Input: " + (gm.meta.empty() ? std::wstring(L"auto") : gm.meta);
-      text_out_line(g_f_small, inp_x + sx(10.0f), by, inp_w - sx(20.0f), sy(40.0f),
-                    inp_lbl.c_str(), g_br_accent, DWRITE_TEXT_ALIGNMENT_CENTER,
-                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-
-      // Two-step safe Uninstall pill OR Download-to-Xbox pill for USB games
-      const float del_x = right_x + sx(766.0f);
-      const float del_w = sx(184.0f);
-      const bool dhov = ptr_in(del_x, by, del_w, sy(40.0f));
-      if (gm.is_external) {
-        fill_rrect(del_x, by, del_w, sy(40.0f), sc(8), g_br_glass2);
-        stroke_rrect(del_x, by, del_w, sy(40.0f), sc(8),
-                     dhov ? g_br_white : g_br_accent, sc(1.2f));
-        text_out_line(g_f_small, del_x + sx(10.0f), by, del_w - sx(20.0f), sy(40.0f),
-                      g_usb_installing ? L"Installing..." : L"Save to Xbox",
-                      g_br_accent, DWRITE_TEXT_ALIGNMENT_CENTER,
-                      DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-      } else {
-        const bool armed = (g_delete_confirm_idx == g_selected);
-        fill_rrect(del_x, by, del_w, sy(40.0f), sc(8),
-                   armed ? g_br_xbox_b : g_br_glass2);
-        stroke_rrect(del_x, by, del_w, sy(40.0f), sc(8),
-                     (armed || dhov) ? g_br_white : g_br_border_hi, sc(1.2f));
-        text_out_line(g_f_small, del_x + sx(10.0f), by, del_w - sx(20.0f), sy(40.0f),
-                      armed ? L"Confirm Delete?" : L"Uninstall",
-                      armed ? g_br_white : g_br_sub,
-                      DWRITE_TEXT_ALIGNMENT_CENTER,
-                      DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-      }
-
-      // Per-game Mod profile / toggle pill
-      const float mod_x = right_x + sx(566.0f);
-      const float mod_w = sx(188.0f);
-      if (mod_x + mod_w <= right_x + right_w - sx(16.0f)) {
-        fill_rrect(mod_x, by, mod_w, sy(40.0f), sc(8), g_br_glass2);
-        stroke_rrect(mod_x, by, mod_w, sy(40.0f), sc(8),
-                     ptr_in(mod_x, by, mod_w, sy(40.0f)) ? g_br_white : g_br_border_hi,
-                     sc(1.0f));
-        std::wstring mod_lbl = gm.mod_badge.empty() ? L"Mods: default" : gm.mod_badge;
-        text_out_line(g_f_small, mod_x + sx(10.0f), by, mod_w - sx(20.0f), sy(40.0f),
-                      mod_lbl.c_str(), g_br_accent, DWRITE_TEXT_ALIGNMENT_CENTER,
-                      DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-      }
-
-      if (!g_verdict_line.empty()) {
-        const float badge_h = sy(32);
-        const float badge_w = verdict_badge_width(badge_h);
-        draw_verdict_badge(right_x + right_w - sx(24) - badge_w, top_y + sy(86), badge_h);
-      }
-    }
-  } else {
-    text_out_line(g_f_hero_md, right_x + sx(28), top_y + sy(40), right_w - sx(56),
-                  sy(54), L"Add your first game", g_br_white);
-    text_out_line(g_f_body, right_x + sx(28), top_y + sy(108), right_w - sx(56),
-                  sy(34), L"Connect a USB drive, transfer over LAN or open Steam.", g_br_sub);
-  }
-
-  const library_tiles tiles;
-  const int first = tiles.first();
-  g_ctx->PushAxisAlignedClip(
-      {tiles.x - sc(4), tiles.y - sc(4), right_x + right_w - tiles.pad + sc(4), tiles.bottom},
-      D2D1_ANTIALIAS_MODE_ALIASED);
-  for (int i = first; i < tiles.end(); ++i) {
-    const auto [cx,cy,cw,ch] = tiles.tile(i);
-    const bool sel = i == title_index();
-    const bool hov = !sel && ptr_in(cx, cy, cw, ch);
-    const float rad = sc(10.0f);
-
-    const int vis_idx = i - first;
-    anim_scope lc_a(g_tab_t, 0.06f + vis_idx * (motion::enabled(motion::stagger) ? .025f : .009f),
-                    0.22f, 0.0f, sy(28.0f), 0.93f, cx + cw * 0.5f, cy + ch * 0.5f);
-    if (!lc_a.visible) continue;
-    motion_transform artTilt(card_tilt(cx, cy, cw, ch, sel || hov));
-
-    fill_rrect(cx,cy,cw,ch,rad,g_br_glass2);
-    ID2D1Bitmap* cover = get_cover_bitmap(g_games[i].key_utf8);
-    if (cover)
-      draw_clipped_cover(cover, cx, cy, cw, ch, rad, 1.0f, hov, false, true);
-    if (!cover || hov)
-      text_out_line(g_f_small, cx + sx(12.0f), cy + ch - sy(30.0f), cw - sx(24.0f),
-                  sy(24.0f), g_games[i].name.c_str(), g_br_white,
-                  DWRITE_TEXT_ALIGNMENT_LEADING,
-                  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
-    card_light(cx, cy, cw, ch, sel || hov);
-    if (sel || hov)
-      stroke_rrect(cx,cy,cw,ch,rad,sel ? g_br_accent : g_br_white,sc(3));
-    if (sel && confirmed_here(cx,cy,cw,ch))
-      fill_rrect(cx,cy,cw,ch,rad,g_br_pill_bg);
-  }
-
-  g_ctx->PopAxisAlignedClip();
-  if (!launch_failure_card_on_screen()) {
-    draw_controller_footer({{L'A', L"Play"},
-                            {L'X', L"Switch Exe"},
-                            {L'Y', L"Rescan"},
-                            {L'V', L"Mods"},
-                            {L'B', L"Home"}});
-  }
-}
-
-// ============================================================================
 // SCREEN 3: STEAM ("Steam's Room" — Navy Sidebar, 2:3 Portrait Grid, Store, Downloads)
 // ============================================================================
 struct steam_screen_layout {
@@ -3275,271 +2905,17 @@ void draw_tools_screen() {
 
 // Compact sections use inline help. Display keeps a pinned explanation while scrolling.
 constexpr int settings_window = 7;
-float settings_pitch(int count) {
-  return sy(count > settings_window ? 60 : count == 7 ? 70 : count > 5 ? 80 : 94);
-}
-
 void draw_setting_meter(int id, const wchar_t* value, float left, float y, float width) {
-  int low = 0, high = 100;
-  switch (id) {
-    case 1: case 2: low = 1; break;
-    case 14: low = 1024; high = 8192; break;
-    case 15: high = 50; break;
-    case 16: low = 10; high = 50; break;
-    case 18: low = 50; high = 200; break;
-    case 24: low = 50; break;
-    case 44: high = 65; break;
-    case 32: break;
-    case 36: low = 1; high = 50; break;
-    default: return;
-  }
+  const auto range = slider_range(id);
+  const int low = range.low, high = range.high;
+  if (low==high) return;
   const float pct = std::clamp((float(std::wcstol(value, nullptr, 10)) - low) / (high - low),0.f,1.f);
   fill_rrect(left, y - sy(3), width, sy(6), sc(3), g_br_border);
   if (pct > 0) fill_rrect(left, y - sy(3), width * pct, sy(6), sc(3), g_br_accent);
   fill_rrect(left + width * pct - sc(7), y - sc(7), sc(14), sc(14), sc(7), g_br_white);
 }
 
-void draw_settings_screen() {
-  if (motion::session.editing) {
-    draw_motion_panel();
-    return;
-  }
-  const float pad_x = sx(48.0f);
-  const float top_y = sy(108.0f);
-  const float full_w = g_w - 2.0f * pad_x;
-  const float full_h = g_h - top_y - sy(54.0f);
-  const float gap = sx(16.0f);
-
-  const float left_w = full_w * 0.25f;
-  const float right_x = pad_x + left_w + gap;
-  const float right_w = full_w - left_w - gap;
-
-  const int vis_rows = settings_window;
-  g_set_nav.set_visible_rows(vis_rows);
-  const int section = selected_settings_section();
-  const bool sidebar_focused = g_set_nav.in_sidebar();
-  const int sb_idx = g_set_nav.sidebar_index();
-
-  // ---- Left Category Rail (Zone 0) ----
-  draw_surface(pad_x, top_y, left_w, full_h, 16);
-  text_out_line(g_f_hero_md, pad_x + sx(24), top_y + sy(20), left_w - sx(48),
-                sy(52), L"Settings", g_br_white);
-
-  for (int i = 0; i < k_settings_section_count; ++i) {
-    const float x = pad_x + sx(16.0f);
-    const float y = top_y + sy(92.0f + 58.0f * i);
-    const float w = left_w - sx(32.0f);
-    const float h = sy(50.0f);
-    const bool is_active_sec = (i == section);
-    const bool is_focused_sb = sidebar_focused && (i == sb_idx);
-    const bool hov = !is_focused_sb && ptr_in(x, y, w, h);
-
-    if (is_focused_sb) {
-      if (g_br_focus_glow) {
-        stroke_rrect(x - sc(2.0f), y - sc(2.0f), w + sc(4.0f), h + sc(4.0f),
-                     sc(14.0f), g_br_focus_glow, sc(3.5f));
-      }
-      draw_primary_control(x, y, w, h);
-    } else if (is_active_sec) {
-      fill_rrect(x, y, w, h, sc(12.0f), g_br_glass2);
-      stroke_rrect(x, y, w, h, sc(12.0f), g_br_accent, sc(1.3f));
-      fill_rrect(x + sc(4.0f), y + sy(8.0f), sc(4.0f), h - sy(16.0f), sc(2.0f), g_br_accent);
-    } else if (hov) {
-      fill_rrect(x, y, w, h, sc(8), g_br_glass2);
-    }
-    draw_section_icon(i, x + sx(15), y + sy(13), is_focused_sb ? g_br_ink : g_br_sub, 24);
-    text_out_line(g_f_nav, x + sx(54), y, w - sx(68), h,
-                  k_settings_section_defs[i].title,
-                  is_focused_sb ? g_br_ink : (is_active_sec ? g_br_white : g_br_sub),
-                  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-
-  }
-
-  // Focusable Reset Defaults button at bottom of sidebar (index 7)
-  const float rbtn_x = pad_x + sx(16.0f);
-  const float rbtn_y = top_y + full_h - sy(92.0f);
-  const float rbtn_w = left_w - sx(32.0f);
-  const float rbtn_h = sy(40.0f);
-  const bool reset_focused = g_set_nav.on_reset_button();
-  const bool rhov = !reset_focused && ptr_in(rbtn_x, rbtn_y, rbtn_w, rbtn_h);
-  if (reset_focused) {
-    if (g_br_focus_glow) {
-      stroke_rrect(rbtn_x - sc(2.0f), rbtn_y - sc(2.0f), rbtn_w + sc(4.0f),
-                   rbtn_h + sc(4.0f), sc(14.0f), g_br_focus_glow, sc(3.5f));
-    }
-    draw_primary_control(rbtn_x, rbtn_y, rbtn_w, rbtn_h);
-    stroke_rrect(rbtn_x, rbtn_y, rbtn_w, rbtn_h, sc(12.0f), g_br_white, sc(1.8f));
-  } else {
-    fill_rrect(rbtn_x, rbtn_y, rbtn_w, rbtn_h, sc(12.0f), g_br_glass2);
-    stroke_rrect(rbtn_x, rbtn_y, rbtn_w, rbtn_h, sc(12.0f),
-                 rhov ? g_br_white : g_br_border_hi, sc(1.0f));
-  }
-  if (g_controller_active) {
-    draw_xbox_btn(rbtn_x + sx(22.0f), rbtn_y + rbtn_h * 0.5f, sc(9.5f), L'Y',
-                  g_br_xbox_y, true);
-  }
-  text_out_line(g_f_small, rbtn_x + sx(g_controller_active ? 36.0f : 12.0f), rbtn_y,
-                rbtn_w - sx(g_controller_active ? 48.0f : 24.0f), rbtn_h,
-                L"Reset Defaults", reset_focused ? g_br_ink : g_br_white,
-                DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-
-  text_out_line(g_f_small, pad_x + sx(20.0f), top_y + full_h - sy(40.0f),
-                left_w - sx(40.0f), sy(24.0f),
-                L"Changes save automatically", g_br_dim,
-                DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-
-  // ---- Right Settings Rows Panel (Zone 1) ----
-  if (g_set_rows.empty()) {
-    text_out(g_f_body, right_x + sx(26.0f), top_y + sy(26.0f),
-             right_w - sx(52.0f), sy(40.0f), L"Loading settings...", g_br_dim);
-    return;
-  }
-
-  const auto& group = k_settings_section_defs[section];
-  const float cx = right_x + right_w - sx(120), cy = top_y + sy(68);
-  draw_surface(right_x, top_y, right_w, sy(136), 16);
-  g_ctx->PushAxisAlignedClip(D2D1::RectF(right_x,top_y,right_x + right_w - sx(16),top_y + sy(136)),
-                             D2D1_ANTIALIAS_MODE_ALIASED);
-  for (int i = 0; i < 6; ++i) {
-    const float radius = sc(68 + 22 * i);
-    g_ctx->DrawEllipse(D2D1::Ellipse({cx,cy},radius,radius),g_br_pill_bg,sc(1.5f));
-  }
-  // Show the actual installed title and crop as the player changes the preference.
-  const int art_mode = section == 2 ? trt_settings_title_background() : 0;
-  ID2D1Bitmap* sample = nullptr;
-  if (art_mode && g_selected >= 0 && g_selected < int(g_games.size())) {
-    const auto& key = g_games[g_selected].key_utf8;
-    sample = get_hero_bitmap(key);
-    if (!sample) sample = get_cover_bitmap(key);
-  }
-  if (sample) {
-    const float w = sx(176), h = sy(99), x = cx - w * .5f, y = cy - h * .5f;
-    fill_rrect(x,y,w,h,sc(8),g_br_ink);
-    draw_clipped_cover(sample,x,y,w,art_mode == 1 ? h * .68f : h,sc(8),1.f);
-    stroke_rrect(x,y,w,h,sc(8),g_br_border_hi,sc(1.5f));
-  } else {
-    draw_section_icon(section, cx - sc(46), cy - sc(46), g_br_accent, 92);
-  }
-  g_ctx->PopAxisAlignedClip();
-  text_out_line(g_f_hero_md, right_x + sx(30), top_y + sy(23), right_w - sx(350),
-                sy(50), group.title, g_br_white);
-  text_out(g_f_body, right_x + sx(30), top_y + sy(75), right_w - sx(322),
-           sy(54), reset_focused ? L"Press A to restore the recommended Xbox defaults." :
-           group.description, reset_focused ? g_br_accent : g_br_sub);
-  const float list_top = top_y + sy(154);
-  const float help_h = sy(64);
-  const float help_y = top_y + full_h - help_h;
-  const float row_h = settings_pitch(group.row_count);
-  const float list_h = std::min(group.row_count, vis_rows) * row_h;
-  const bool has_scroll = group.row_count > vis_rows;
-  const float sb_reserve = has_scroll ? sx(16.0f) : 0.0f;
-
-  g_ctx->PushAxisAlignedClip(
-      D2D1::RectF(right_x - sc(4), list_top - sy(4),
-                  right_x + right_w + sc(4), list_top + list_h + sy(4)),
-      D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-
-  const int scroll_off = g_set_nav.scroll_offset();
-  const int end_slot = std::min(group.row_count, scroll_off + vis_rows);
-  for (int slot = scroll_off; slot < end_slot; ++slot) {
-    const int i = group.rows[slot];
-    if (i < 0 || i >= static_cast<int>(g_set_rows.size())) continue;
-    const float ry = list_top + (slot - scroll_off) * row_h;
-    const float rx = right_x, rw = right_w - sb_reserve;
-    const float rh = row_h - sy(8);
-    const bool sel = !sidebar_focused && i == g_set_selected;
-    const bool hov = ptr_in(rx, ry, rw, rh);
-    fill_rrect(rx,ry,rw,rh,sc(10),sel || hov ? g_br_glass2 : g_br_glass);
-    if (sel) stroke_rrect(rx,ry,rw,rh,sc(10),g_br_accent,sc(3));
-    if (sel && confirmed_here(rx,ry,rw,rh))
-      fill_rrect(rx,ry,rw,rh,sc(10),g_br_pill_bg);
-    const float label_w = rw - sx(g_set_rows[i].is_int ? 350 : 264);
-    const bool compact = group.row_count == settings_window;
-    text_out_line(g_f_nav,rx + sx(26),has_scroll ? ry : ry + sy(compact ? 5 : 9),label_w,
-                  has_scroll ? rh : sy(27),g_set_rows[i].label,g_br_white,
-                  DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    if (!has_scroll && i < int(std::size(k_setting_help)))
-      text_out(g_f_small,rx + sx(26),ry + sy(compact ? 31 : 36),label_w,rh - sy(compact ? 33 : 38),
-               k_setting_help[i],g_br_dim);
-    if (g_set_rows[i].is_int)
-      draw_setting_meter(i,g_set_rows[i].value,rx + rw - sx(298),ry + rh * .5f,sx(176));
-    const float val_w = sx(g_set_rows[i].is_int ? 98 : 220);
-    const float val_h = sy(32.0f);
-    const float vx = rx + rw - val_w - sx(22.0f);
-    const float vy = ry + (rh - val_h) * 0.5f;
-    std::wstring disp_val = g_set_rows[i].value;
-    if (disp_val == L"Native (0x0)") disp_val = L"Native";
-    if (disp_val == L"auto") disp_val = L"Auto";
-    if (g_set_rows[i].is_bool) {
-      const bool on = (wcscmp(g_set_rows[i].value, L"1") == 0 ||
-                       wcscmp(g_set_rows[i].value, L"ON") == 0);
-      disp_val = on ? L"ON" : L"OFF";
-    }
-    const bool is_on = (disp_val == L"ON");
-    const bool is_action = (!g_set_rows[i].is_bool && !g_set_rows[i].is_choice && !g_set_rows[i].is_int);
-    if (i == 26 || i == k_feedback_setting_row) {
-      disp_val = L"Open  ›";
-    } else if (sel && (g_set_rows[i].is_int || g_set_rows[i].is_choice)) {
-      disp_val = L"‹  " + disp_val + L"  ›";
-    } else if (is_action) {
-      disp_val = disp_val + L"  ›";
-    }
-    if (g_set_rows[i].is_bool) {
-      const float track = sx(52);
-      const float edge = vx + val_w;
-      fill_rrect(edge-track,vy,track,val_h,val_h*.5f,is_on ? g_br_accent : g_br_pill_bg);
-      fill_rrect(edge-(is_on ? sx(28) : sx(48)),vy+sy(4),sc(24),sc(24),sc(12),
-                 is_on ? g_br_ink : g_br_white);
-      text_out_line(g_f_small,vx,vy,val_w-track-sx(12),val_h,is_on ? L"On" : L"Off",
-                    g_br_sub,DWRITE_TEXT_ALIGNMENT_TRAILING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    } else {
-      text_out_line(g_f_body,vx,vy,val_w,val_h,disp_val.c_str(),sel ? g_br_accent : g_br_sub,
-                    DWRITE_TEXT_ALIGNMENT_TRAILING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    }
-  }
-  g_ctx->PopAxisAlignedClip();
-
-  // Slim scrollbar indicator when section scrolls
-  if (has_scroll) {
-    const float sb_x = right_x + right_w - sx(5.0f);
-    const float sb_w = sx(5.0f);
-    fill_rrect(sb_x, list_top, sb_w, list_h, sb_w * 0.5f, g_br_pill_bg);
-    const float frac = static_cast<float>(vis_rows) / static_cast<float>(group.row_count);
-    const float thumb_h = std::max(sy(28.0f), list_h * frac);
-    const float max_off = static_cast<float>(std::max(1, group.row_count - vis_rows));
-    const float thumb_y = list_top + (list_h - thumb_h) * (static_cast<float>(scroll_off) / max_off);
-    fill_rrect(sb_x, thumb_y, sb_w, thumb_h, sb_w * 0.5f, g_br_accent);
-  }
-
-  if (has_scroll) {
-    draw_surface(right_x,help_y,right_w,help_h,10);
-    if (g_set_selected >= 0 && g_set_selected < int(std::size(k_setting_help)))
-      text_out(g_f_small,right_x + sx(22),help_y,right_w - sx(182),help_h,
-               k_setting_help[g_set_selected],g_br_sub,DWRITE_TEXT_ALIGNMENT_LEADING,
-               DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    wchar_t pg[48];
-    swprintf(pg,48,L"%d–%d of %d",scroll_off + 1,end_slot,group.row_count);
-    text_out_line(g_f_small,right_x + right_w - sx(142),help_y,sx(120),help_h,pg,g_br_accent,
-                  DWRITE_TEXT_ALIGNMENT_TRAILING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-  }
-
-  if (sidebar_focused) {
-    draw_controller_footer({{L'A', reset_focused ? L"Reset All" : L"Edit Section"},
-                            {L'<', L"Enter Rows"},
-                            {L'Y', L"Reset Defaults"},
-                            {L'B', L"Home"}});
-  } else {
-    const bool is_adj = (g_set_selected >= 0 &&
-                         g_set_selected < static_cast<int>(g_set_rows.size()) &&
-                         (g_set_rows[g_set_selected].is_choice || g_set_rows[g_set_selected].is_int));
-    draw_controller_footer({{L'A', (g_set_selected == k_feedback_setting_row || g_set_selected == 26)
-                                       ? L"Open"
-                                       : L"Toggle / Step"},
-                            {L'<', is_adj ? L"Adjust Value" : L"Categories"},
-                            {L'T', L"Prev / Next Section"},
-                            {L'B', L"Categories"}});
-  }
-}
+#include "dashboard_preferences.inl"
 
 #include "dashboard_feedback.inl"
 
@@ -5120,6 +4496,8 @@ int ui_console_hit(int x, int y) {
   for (int i=0; i<console_ui.count(); ++i)
     if (console_button(i).contains(float(x),float(y))) return i;
   const dashboard_box back{sx(64),sy(42),sx(120),sy(44)};
+  if (console_ui.drawer())
+    return x<sx(894) || library_drawer_back().contains(float(x),float(y)) ? -1 : -2;
   if (console_ui.page == console_page::guide) return x > sx(488) ? -1 : -2;
   return back.contains(float(x),float(y)) ? -1 : -2;
 }
@@ -5675,11 +5053,11 @@ void update_title_for_frame(float dt) {
       library_scroll = {library_rows.position, 0};
     }
   }
-  const bool immersive = console_ui.open() && console_ui.page != console_page::guide;
+  const bool immersive = console_ui.open() && !console_ui.drawer() && console_ui.page != console_page::guide;
   const int mode = immersive ? 2 : games ? trt_settings_title_background() : 0;
   int hover = -1;
   const bool scrolling = library ? library_rows.progress < 1 : home_rows.progress < 1;
-  if (mode && !console_ui.open() && !scrolling && !g_controller_active && g_delete_confirm_idx < 0 &&
+  if ((mode || library) && !console_ui.open() && !scrolling && !g_controller_active && g_delete_confirm_idx < 0 &&
       !g_launch_card.visible && !g_loader.visible && !g_crash_log.open &&
       !g_update_modal && !g_telemetry_modal && !ui_feedback_visible()) {
     hover = library ? library_tiles{}.at(g_ptr_x, g_ptr_y) :
@@ -5805,7 +5183,8 @@ void ui_set_sysinfo(const std::wstring& info) { g_sysinfo = info; }
 void ui_set_settings(const ui_setting* rows, int count, int selected) {
   g_set_rows.assign(rows, rows + (count > 0 ? count : 0));
   g_set_selected = selected;
-  g_set_nav.sync_to_row_id(selected, false);
+  if (!g_set_nav.on_reset_button() || g_set_nav.selected_row_id()!=selected)
+    g_set_nav.sync_to_row_id(selected, false);
 }
 void ui_set_log_tail(const std::vector<std::wstring>& lines) { g_log_tail = lines; }
 
@@ -5956,77 +5335,30 @@ ui_click ui_hit_test(int x, int y) {
       return tile == g_selected ? ui_click{ui_click_type::game_details, tile}
                                 : ui_click{ui_click_type::select_game, tile};
   } else if (g_screen == UI_LIBRARY) {
-    const float full_h = g_h - top_y - sy(54.0f);
-    const float left_w = full_w * 0.25f;
-    const float right_x = pad_x + left_w + gap;
-    const float right_w = full_w - left_w - gap;
-    for (int i = 0; i < 2; ++i) {
-      if (hits(pad_x + sx(18.0f), top_y + sy(96.0f + i * 46.0f),
-               left_w - sx(36.0f), sy(38.0f))) {
-        g_lib_filter = i;
-        return {ui_click_type::library_filter, i};
-      }
-    }
-    if (hits(pad_x + sx(18.0f), top_y + sy(226.0f), left_w - sx(36.0f), sy(36.0f)))
-      return {ui_click_type::rescan_usb, 0};
-    if (hits(pad_x + sx(18.0f), top_y + sy(270.0f), left_w - sx(36.0f), sy(36.0f)))
-      return {ui_click_type::pick_usb_folder, 0};
-    if (hits(pad_x + sx(18.0f), top_y + sy(314.0f), left_w - sx(36.0f), sy(36.0f)))
-      return {ui_click_type::tab, UI_TOOLS};
-    if (hits(pad_x + sx(18.0f), top_y + sy(358.0f), left_w - sx(36.0f), sy(36.0f)))
-      return {ui_click_type::tab, UI_STEAM};
-
-    const float insp_h = sy(196.0f);
-    const float by = top_y + insp_h - sy(58.0f);
-    const float grid_y = top_y + insp_h + gap;
-    const float grid_h = full_h - insp_h - gap;
-
+    const collection_layout l;
+    const auto inside = [&](dashboard_box b) { return b.contains(float(x),float(y)); };
     if (g_lib_filter == 1) {
-      if (!g_usb_items.empty() && hits(right_x + sx(26.0f), by, sx(236.0f), sy(40.0f))) {
-        return {ui_click_type::install_usb_item, g_usb_selected};
+      if (inside(l.back)) {
+        g_lib_filter = 0;
+        return {ui_click_type::library_filter,0};
       }
-      if (hits(right_x + sx(276.0f), by, sx(176.0f), sy(40.0f))) {
-        return {ui_click_type::rescan_usb, 0};
+      if (inside(l.add)) return {ui_click_type::rescan_usb,0};
+      if (inside(l.manage)) return {ui_click_type::pick_usb_folder,0};
+      if (inside(l.play) && !g_usb_items.empty())
+        return {ui_click_type::install_usb_item,g_usb_selected};
+      for (int i=0;i<int(g_usb_items.size());++i) {
+        const auto b = l.usb_item(i);
+        if (b.y<sy(238) || b.y>sy(690) || !inside(b)) continue;
+        const bool same = g_usb_selected==i;
+        g_usb_selected = i;
+        return {same ? ui_click_type::install_usb_item : ui_click_type::select_usb_item,i};
       }
-      if (hits(right_x + sx(466.0f), by, sx(184.0f), sy(40.0f))) {
-        return {ui_click_type::pick_usb_folder, 0};
-      }
-      const float rpad = sx(18.0f);
-      const float row_h = sy(56.0f);
-      const int max_vis = std::max(1, (int)((grid_h - 2.0f * rpad) / row_h));
-      const int start = ((int)g_usb_items.size() > max_vis)
-                            ? std::clamp(g_usb_selected - max_vis / 2, 0,
-                                         (int)g_usb_items.size() - max_vis)
-                            : 0;
-      for (int i = start; i < (int)g_usb_items.size() && (i - start) < max_vis; ++i) {
-        const float ry = grid_y + rpad + (i - start) * row_h;
-        if (hits(right_x + rpad, ry, right_w - 2.0f * rpad, row_h - sy(6.0f))) {
-          const bool same = (i == g_usb_selected);
-          g_usb_selected = i;
-          return {same ? ui_click_type::install_usb_item : ui_click_type::select_usb_item, i};
-        }
-      }
-      return {ui_click_type::none, 0};
+      return {ui_click_type::none,0};
     }
-
-    if (g_selected < 0 || g_selected >= int(g_games.size())) return {ui_click_type::none, 0};
-    if (hits(right_x + sx(26.0f), by, sx(152.0f), sy(40.0f))) {
-      return {ui_click_type::play, g_selected};
-    }
-    if (hits(right_x + sx(190.0f), by, sx(168.0f), sy(40.0f))) {
-      return {ui_click_type::cycle_exe, g_selected};
-    }
-    if (hits(right_x + sx(370.0f), by, sx(184.0f), sy(40.0f))) {
-      return {ui_click_type::cycle_input, g_selected};
-    }
-    if (hits(right_x + sx(766.0f), by, sx(184.0f), sy(40.0f))) {
-      const bool ext = !g_games.empty() && g_selected >= 0 &&
-                       g_selected < (int)g_games.size() &&
-                       g_games[g_selected].is_external;
-      return {ext ? ui_click_type::install_usb_game : ui_click_type::delete_game, g_selected};
-    }
-    if (hits(right_x + sx(566.0f), by, sx(188.0f), sy(40.0f))) {
-      return {ui_click_type::cycle_mods, g_selected};
+    if (inside(l.add)) return {ui_click_type::library_sources,0};
+    if (g_selected>=0 && g_selected<int(g_games.size()) && title_index()==g_selected) {
+      if (inside(l.manage)) return {ui_click_type::library_manage,g_selected};
+      if (inside(l.play)) return {ui_click_type::play,g_selected};
     }
     const int tile = library_tiles{}.at(float(x), float(y));
     if (tile >= 0)
@@ -6277,37 +5609,33 @@ ui_click ui_hit_test(int x, int y) {
       }
     }
   } else if (g_screen == UI_SETTINGS) {
-    const float full_h = g_h - top_y - sy(54.0f);
-    const float left_w = full_w * 0.25f;
-    const float right_x = pad_x + left_w + gap;
-    const float right_w = full_w - left_w - gap;
-    const int vis_rows = settings_window;
-    g_set_nav.set_visible_rows(vis_rows);
-    if (hits(pad_x + sx(16.0f), top_y + full_h - sy(92.0f),
-             left_w - sx(32.0f), sy(40.0f))) {
-      return {ui_click_type::reset_settings, 0};
-    }
-    for (int i = 0; i < k_settings_section_count; ++i) {
-      if (hits(pad_x + sx(16.0f), top_y + sy(92.0f + 58.0f * i),
-               left_w - sx(32.0f), sy(50.0f))) {
-        g_set_nav.select_section(i, true);
-        return {ui_click_type::select_settings_section, k_settings_section_defs[i].rows[0]};
+    const preference_layout layout;
+    g_set_nav.set_visible_rows(settings_window);
+    if (layout.category(k_settings_reset_sidebar_idx).contains(float(x),float(y)))
+      return {ui_click_type::reset_settings,0};
+    for (int i=0;i<k_settings_section_count;++i) {
+      if (layout.category(i).contains(float(x),float(y))) {
+        g_set_nav.select_section(i,true);
+        return {ui_click_type::select_settings_section,k_settings_section_defs[i].rows[0]};
       }
     }
-    const float list_top = top_y + sy(154);
     const auto& group = k_settings_section_defs[g_set_nav.active_section()];
-    const float row_h = settings_pitch(group.row_count);
-    const int scroll_off = g_set_nav.scroll_offset();
-    const int end_slot = std::min(group.row_count, scroll_off + vis_rows);
-    const float sb_reserve = (group.row_count > vis_rows) ? sx(16.0f) : 0.0f;
-    for (int slot = scroll_off; slot < end_slot; ++slot) {
-      const int i = group.rows[slot];
-      if (i < 0 || i >= static_cast<int>(g_set_rows.size())) continue;
-      const float ry = list_top + (slot - scroll_off) * row_h;
-      if (hits(right_x, ry, right_w - sb_reserve, row_h - sy(8))) {
-        g_set_nav.sync_to_row_id(i, true);
-        return {ui_click_type::select_setting, i};
+    const int first = g_set_nav.scroll_offset();
+    for (int slot=first;slot<std::min(group.row_count,first+settings_window);++slot) {
+      const auto b = layout.row(slot-first);
+      const int id = group.rows[slot];
+      if (!b.contains(float(x),float(y)) || id<0 || id>=int(g_set_rows.size())) continue;
+      g_set_nav.sync_to_row_id(id,true);
+      const auto& row = g_set_rows[id];
+      if ((row.is_choice || row.is_int) && !row.is_bool && id!=26 && id!=k_feedback_setting_row) {
+        const float track = layout.track_start(b);
+        if (row.is_int && x>=track-sc(6) && x<=track+layout.track_width()+sc(6))
+          return {ui_click_type::set_slider,id,slider_range(id).value_at((x-track)/layout.track_width())};
+        if (x>=b.x+b.w-sx(244) && x<(row.is_int ? track : b.x+b.w-sx(193)))
+          return {ui_click_type::setting_less,id};
+        if (x>=b.x+b.w-sx(58)) return {ui_click_type::setting_more,id};
       }
+      return {ui_click_type::select_setting,id};
     }
   }
   return {ui_click_type::none, 0};
@@ -6827,7 +6155,7 @@ void ui_render() {
   style = dashboard_preferences_get();
   const bool interrupted = g_telemetry_modal || g_update_modal || g_loader.visible ||
       g_launch_card.visible || g_crash_log.open || ui_feedback_visible() || g_first_run;
-  const bool stale = console_ui.open() && console_ui.page != console_page::guide &&
+  const bool stale = console_ui.open() && console_ui.page != console_page::sources && console_ui.page != console_page::guide &&
       console_ui.page != console_page::power && (g_selected < 0 || g_selected >= int(g_games.size()) ||
       g_games[g_selected].key_utf8 != console_ui.key);
   if (interrupted || stale) console_ui.close();
@@ -6935,10 +6263,16 @@ void ui_render() {
         } else {
           draw_ambient_background();
           update_title_for_frame(dt);
+          if ((g_screen==UI_LIBRARY && (!console_ui.open() || console_ui.drawer())) ||
+              (g_screen==UI_SETTINGS && !motion::session.editing)) {
+            g_br_ink->SetOpacity(.55f);
+            g_ctx->FillRectangle(D2D1::RectF(0,0,g_w,g_h),g_br_ink);
+            g_br_ink->SetOpacity(1);
+          }
         }
         const float idle = console_ui.fade;
         const bool guide = console_ui.page == console_page::guide;
-        const bool chrome = !console_ui.open() || guide;
+        const bool chrome = !console_ui.open() || guide || console_ui.drawer();
         const bool layer = chrome && idle > 0 && idle < 1;
         if (layer) g_ctx->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(),nullptr,
           D2D1_ANTIALIAS_MODE_ALIASED,D2D1::IdentityMatrix(),1-idle),nullptr);

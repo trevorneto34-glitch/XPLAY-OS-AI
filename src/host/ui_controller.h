@@ -367,6 +367,33 @@ struct title_preview {
 // - Zone 1 (rows): scrollable row list with automatic viewport tracking
 inline constexpr int k_title_background_row = 39;
 inline constexpr int k_settings_total_rows = 47;
+
+// Controller steps and the pointer's slider share limits. The first two
+// speed settings also allow a final partial step to either endpoint.
+struct setting_range {
+  int low, high, step;
+  constexpr int value_at(float fraction) const {
+    if (fraction<=0) return low;
+    if (fraction>=1) return high;
+    const float target = low + fraction*(high-low);
+    return std::clamp(int(target/step+.5f)*step,low,high);
+  }
+};
+constexpr setting_range slider_range(int row) {
+  switch (row) {
+    case 1: return {1,100,2};
+    case 2: return {1,100,5};
+    case 14: return {1024,8192,128};
+    case 15: return {0,50,5};
+    case 16: return {10,50,5};
+    case 18: return {50,200,10};
+    case 24: return {50,100,5};
+    case 32: return {0,100,5};
+    case 36: return {1,50,1};
+    case 44: return {0,65,5};
+    default: return {0,0,1};
+  }
+}
 inline constexpr int k_settings_section_count = 7;
 inline constexpr int k_settings_reset_sidebar_idx = k_settings_section_count;  // 7
 inline constexpr int k_settings_sidebar_item_count = k_settings_section_count + 1;  // 8
@@ -381,19 +408,19 @@ struct settings_section_def {
 inline constexpr std::array<settings_section_def, k_settings_section_count>
     k_settings_section_defs = {{
         {L"Input",
-         L"Default controls, cursor speed and controller response.",
+         L"Set how the sticks move the pointer and when the controller vibrates.",
          6,
          {0, 1, 2, 3, 43, 15}},
         {L"Display",
-         L"Frame pacing, render scale, TFX upscaling, streaming and overlays.",
+         L"Adjust frame rate and image quality. Scroll down for streaming and performance overlays.",
          15,
          {12, 13, 18, 19, 29, 30, 31, 32, 33, 34, 35, 36, 37, 9, 10}},
         {L"Appearance",
-         L"Choose a theme and how your games appear on Home and Library.",
+         L"Choose a theme and see how game artwork will look on Home.",
          12,
          {22, 23, 25, k_title_background_row, 40, 41, 44, 42, 24, 26, 28, 46}},
         {L"Audio",
-         L"Audio buffer latency and FMOD decoding options.",
+         L"Choose menu sounds and adjust the delay between game action and audio.",
          3,
          {45, 16, 20}},
         {L"Console",
@@ -401,7 +428,7 @@ inline constexpr std::array<settings_section_def, k_settings_section_count>
          4,
          {7, 8, 11, 27}},
         {L"Compatibility",
-         L"Guest Windows personality, memory budget and shader cache.",
+         L"Change the Windows version games see, adjust memory limits and reuse compiled shaders.",
          5,
          {4, 5, 6, 14, 17}},
         {L"Help & Feedback",

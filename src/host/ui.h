@@ -294,6 +294,8 @@ enum class ui_click_type {
   quick_menu_item,
   game_details,
   dashboard_guide,
+  library_sources, library_manage,
+  setting_less, setting_more, set_slider,
   library_filter,
   install_usb_game,
   pick_usb_folder,
@@ -313,6 +315,7 @@ enum class ui_click_type {
 struct ui_click {
   ui_click_type type;
   int index;
+  int value = 0;
 };
 ui_click ui_hit_test(int x, int y);
 ui_click ui_steam_activate();

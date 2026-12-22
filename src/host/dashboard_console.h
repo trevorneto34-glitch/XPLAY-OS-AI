@@ -10,7 +10,7 @@
 
 namespace longan {
 // UI thread only. The menu owns input until it returns an action to the host.
-enum class console_page { closed, guide, game, framing, media, power };
+enum class console_page { closed, guide, game, framing, media, power, manage, sources };
 struct title_record {
   int x = 50, y = 50;
   uint64_t seconds = 0;
@@ -85,7 +85,9 @@ struct console_state {
     quiet = std::min(17.f, quiet + dt);
     fade = quiet < 15 ? 0.f : reduced ? 1.f : std::min(1.f,(quiet-15.f)/.85f);
   }
+  bool drawer() const { return page==console_page::manage || page==console_page::sources; }
   int count() const {
+    if (drawer()) return 5;
     if (page == console_page::game) return media ? 4 : 3;
     if (page == console_page::guide) return recent_count + 6;
     if (page == console_page::media) return 3;

@@ -3309,7 +3309,7 @@ void request_settings_reset() {
     return;
   }
   confirm_until = now + 5000;
-  longan::ui_toast(L"Select Reset Defaults again to confirm", 4.0f);
+  longan::ui_toast(L"Select Restore defaults again to confirm", 4.0f);
 }
 
 
@@ -3353,19 +3353,9 @@ bool edit_setting_row(int dir) {
     return true;
   }
   if (r.is_int) {
-    int step = 2, lo = 1, hi = 100;
-    if (g_set_selected == 2) { step = 5; }
-    else if (g_set_selected == 14) { step = 128; lo = 1024; hi = 8192; }
-    else if (g_set_selected == 15) { step = 5; lo = 0; hi = 50; }
-    else if (g_set_selected == 16) { step = 5; lo = 10; hi = 50; }
-    else if (g_set_selected == 18) { step = 10; lo = 50; hi = 200; }
-    else if (g_set_selected == 44) { step = 5; lo = 0; hi = 65; }
-    else if (g_set_selected == 24) { step = 5; lo = 50; hi = 100; }
-    else if (g_set_selected == 32) { step = 5; lo = 0; hi = 100; }
-    else if (g_set_selected == 36) { step = 1; lo = 1; hi = 50; }
-    int v = _wtoi(r.value) + dir * step;
-    if (v < lo) v = lo;
-    if (v > hi) v = hi;
+    const auto range = longan::slider_range(g_set_selected);
+    if (range.low==range.high) return false;
+    const int v = std::clamp(_wtoi(r.value)+dir*range.step,range.low,range.high);
     swprintf(r.value, 64, L"%d", v);
     return true;
   }
@@ -3382,7 +3372,7 @@ static void TRT_GUEST_ABI host_builtin_log_u32(unsigned tag, unsigned value) {
   longan::log_line(line);
 }
 static unsigned TRT_GUEST_ABI host_builtin_query_build(void) {
-  return 0x00020000u;  // runtime ABI 0.2 (package manifest 0.2.63.0)
+  return 0x00020000u;  // runtime ABI 0.2 (package manifest 0.2.64.0)
 }
 
 #ifdef _WIN32
@@ -4609,6 +4599,10 @@ struct tiramisu_host
       case longan::ui_click_type::game_details:
         open_game_card();
         break;
+      case longan::ui_click_type::library_sources:
+      case longan::ui_click_type::library_manage:
+        open_library_drawer(hit.type == longan::ui_click_type::library_manage);
+        break;
       case longan::ui_click_type::dashboard_guide:
         if (!g_setup_active) open_guide();
         break;
@@ -4707,6 +4701,23 @@ struct tiramisu_host
         break;
       case longan::ui_click_type::delete_game:
         handle_delete_game(hit.index);
+        break;
+      case longan::ui_click_type::set_slider:
+        if (hit.index>=0 && hit.index<g_set_count && g_set_rows[hit.index].is_int) {
+          g_set_selected = hit.index;
+          swprintf(g_set_rows[hit.index].value,64,L"%d",hit.value);
+          apply_settings_rows();
+          longan::ui_set_settings(g_set_rows,g_set_count,g_set_selected);
+        }
+        break;
+      case longan::ui_click_type::setting_less:
+      case longan::ui_click_type::setting_more:
+        if (hit.index >= 0 && hit.index < g_set_count) {
+          g_set_selected = hit.index;
+          if (edit_setting_row(hit.type == longan::ui_click_type::setting_less ? -1 : 1))
+            apply_settings_rows();
+          longan::ui_set_settings(g_set_rows,g_set_count,g_set_selected);
+        }
         break;
       case longan::ui_click_type::select_setting:
         if (hit.index >= 0 && hit.index < g_set_count) {
@@ -5658,6 +5669,9 @@ struct tiramisu_host
               else longan::ui_steam_nav_down();
             } else if (g_screen == longan::UI_TOOLS) {
               longan::ui_log_scroll(dir < 0 ? 4 : -4);
+            } else if (g_screen == longan::UI_LIBRARY && longan::ui_library_filter()) {
+              if (dir < 0) longan::ui_usb_nav_up();
+              else longan::ui_usb_nav_down();
             } else if (!longan::ui_launch_failure_visible() &&
                        (g_screen == longan::UI_SHELF ||
                         (g_screen == longan::UI_LIBRARY && !longan::ui_library_filter())) &&
@@ -6043,6 +6057,12 @@ struct tiramisu_host
         const bool woke = !g_guest_running.load() && activity_input && deck.wake();
         const int before_selection = g_selected;
         const int before_focus = deck.focus;
+        if (g_del_confirm_idx>=0 && (g_del_confirm_idx!=g_selected ||
+            now_input_ms-g_del_confirm_ms>=5500ull || g_screen!=longan::UI_LIBRARY ||
+            deck.page!=longan::console_page::manage || deck.focus!=4)) {
+          g_del_confirm_idx = -1;
+          longan::ui_set_delete_confirm(-1);
+        }
         if (!woke && want_go && !a_btn && !g_guest_running.load() && !longan::ui_feedback_visible())
           longan::ui_motion_confirm(-1, -1);
         if (longan::boot_anim_is_active()) {
@@ -6260,13 +6280,6 @@ struct tiramisu_host
             longan::ui_launch_failure_dismiss();
           b_btn = want_back;
         } else if (!g_guest_running.load() && g_screen == longan::UI_LIBRARY) {
-          // Clear expired 2-step delete confirmation automatically
-          if (g_del_confirm_idx >= 0 &&
-              (g_del_confirm_idx != g_selected ||
-               (now_input_ms - g_del_confirm_ms) >= 5500ull)) {
-            g_del_confirm_idx = -1;
-            longan::ui_set_delete_confirm(-1);
-          }
           if (longan::ui_library_filter() == 1) {
             if (step_up) longan::ui_usb_nav_up();
             if (step_dn) longan::ui_usb_nav_down();
@@ -6295,6 +6308,7 @@ struct tiramisu_host
               longan::ui_sfx_back();
               longan::ui_library_set_filter(0);
             } else if (!want_back) b_btn = false;
+            if (want_x && !x_btn) longan::usb_storage::begin_folder_picker();
             x_btn = want_x;
           } else {
             g_selected = longan::game_neighbor(g_selected, int(g_games.size()),
@@ -6303,7 +6317,11 @@ struct tiramisu_host
             const bool want_del = !km_lock && launcher_key(0x2E /*VK_DELETE*/);
             if (want_del && !del_k_was) {
               del_k_was = true;
-              handle_delete_game(g_selected);
+              if (!g_games.empty()) {
+                open_library_drawer(true);
+                deck.focus = 4;
+                handle_delete_game(g_selected);
+              }
             } else if (!want_del) {
               del_k_was = false;
             }
@@ -6320,19 +6338,16 @@ struct tiramisu_host
             }
             if (want_go && !a_btn) {
               a_btn = true;
-              play_from_shelf(g_selected);
+              if (g_games.empty()) open_library_drawer(false);
+              else play_from_shelf(g_selected);
             } else if (!want_go) a_btn = false;
             if (want_x && !x_btn) {
               x_btn = true;
-              longan::ui_sfx_confirm();
-              cycle_selected_exe(g_selected, 1);
+              open_library_drawer(true);
             } else if (!want_x) x_btn = false;
             if (want_st && !y_btn) {
               y_btn = true;
-              longan::usb_storage::poll(true);
-              rescan_games("manual");
-              longan::ui_sfx_confirm();
-              longan::ui_toast(L"Library rescanned: " + std::to_wstring(g_games.size()) + L" games", 2.5f);
+              open_library_drawer(false);
             } else if (!want_st) y_btn = false;
             if (want_back && !b_btn) {
               b_btn = true;
