@@ -11,6 +11,7 @@
 #include "dashboard_dissolve.h"
 #include "dashboard_art_budget.h"
 #include "dashboard_motion_editor.h"
+#include "dashboard_winter_motion.h"
 #include "dashboard_text.h"
 #include "console_detect.h"
 #include "host_log.h"
@@ -4927,8 +4928,7 @@ int32_t ui_init(unsigned width, unsigned height, void* d2d_factory_v,
 void ui_set_winter_path(const std::string& path) { winter::path=path; }
 
 void ui_shutdown() {
-  winter::wallpaper=nullptr;
-  winter::attempted=false;
+  winter::release();
   for (auto& mask : cover_masks) mask = {};
   next_cover_mask = 0;
   art_time = {};
@@ -6223,13 +6223,13 @@ void ui_render() {
           draw_steam_background();
         } else {
           if (!motion::session.editing) winter::draw();
+          if (!motion::session.editing && !console_ui.open()) winter::animate(dt);
           draw_ambient_background();
           update_title_for_frame(dt);
-          if (!motion::session.editing && !console_ui.open()) winter::snow();
           if ((g_screen==UI_LIBRARY && (!console_ui.open() || console_ui.drawer())) ||
               (g_screen==UI_SETTINGS && !motion::session.editing)) {
             const bool tiles=g_screen==UI_SETTINGS && g_set_nav.in_sidebar();
-            const float dim=g_screen==UI_LIBRARY ? .55f : tiles ? (winter::wallpaper ? .12f : .33f) : .59f;
+            const float dim=g_screen==UI_LIBRARY ? .55f : winter::wallpaper ? .04f : tiles ? .33f : .59f;
             g_br_ink->SetOpacity(dim);
             g_ctx->FillRectangle(D2D1::RectF(0,0,g_w,g_h),g_br_ink);
             g_br_ink->SetOpacity(1);

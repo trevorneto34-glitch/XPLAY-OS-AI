@@ -7,7 +7,14 @@ struct image {
 std::string path;
 std::future<image> pending;
 winrt::com_ptr<ID2D1Bitmap> wallpaper;
+winrt::com_ptr<ID2D1RadialGradientBrush> halo;
 bool attempted=false;
+
+void release() {
+  halo=nullptr;
+  wallpaper=nullptr;
+  attempted=false;
+}
 
 image decode(const std::string& name) {
   std::ifstream file(name,std::ios::binary | std::ios::ate);
@@ -30,10 +37,7 @@ image decode(const std::string& name) {
 
 void update(bool enabled) {
   if (!enabled && !attempted && !pending.valid()) return;
-  if (!enabled) {
-    wallpaper=nullptr;
-    attempted=false;
-  }
+  if (!enabled) release();
   try {
     if (enabled && !attempted && !pending.valid() && !path.empty()) {
       attempted=true;
@@ -49,7 +53,20 @@ void update(bool enabled) {
       g_ctx->CreateBitmap(D2D1::SizeU(pixels.width,pixels.height),pixels.bgra.data(),
                           pixels.width*4,props,wallpaper.put());
     }
-    if (!wallpaper) log_line("dashboard: Christmas wallpaper unavailable");
+    if (!wallpaper) {
+      log_line("dashboard: Christmas wallpaper unavailable");
+      return;
+    }
+    // A single reusable falloff for the star and all nineteen bulbs.
+    const D2D1_GRADIENT_STOP stops[]={
+      {0,D2D1::ColorF(1.f,.91f,.56f,.88f)},
+      {.26f,D2D1::ColorF(1.f,.77f,.30f,.47f)},
+      {.62f,D2D1::ColorF(1.f,.67f,.16f,.12f)},
+      {1,D2D1::ColorF(1.f,.57f,.11f,0.f)}};
+    winrt::com_ptr<ID2D1GradientStopCollection> colors;
+    if (SUCCEEDED(g_ctx->CreateGradientStopCollection(stops,4,colors.put())))
+      g_ctx->CreateRadialGradientBrush(
+          D2D1::RadialGradientBrushProperties({0,0},{0,0},1,1),colors.get(),halo.put());
   } catch (...) {
     attempted=true;
     log_line("dashboard: winter image decode failed");
@@ -62,21 +79,63 @@ void draw() {
   g_ctx->DrawBitmap(wallpaper.get(),&bounds,style.brightness*.01f,D2D1_INTERPOLATION_MODE_LINEAR,nullptr);
 }
 
-void snow() {
+void glow(float x,float y,float radius,float alpha) {
+  if (!halo) return;
+  const float r=sc(radius);
+  halo->SetCenter({x,y});
+  halo->SetRadiusX(r);
+  halo->SetRadiusY(r);
+  halo->SetOpacity(alpha);
+  g_ctx->FillEllipse(D2D1_ELLIPSE{{x,y},r,r},halo.get());
+}
+
+void animate(float dt) {
   if (!wallpaper || !style.animate || motion::reduced() || !motion::focused) return;
-  // Two depths, deterministic spacing. No emitter allocations or per-flake textures.
-  const float opacity=g_br_white->GetOpacity();
-  const int count=g_last_gen_ui?20:40;
-  for (int layer=0;layer<2;++layer) {
-    g_br_white->SetOpacity(layer?.72f:.37f);
-    for (int i=0;i<count;++i) {
-      const float t=g_anim_time*(layer?33.f:19.f);
-      const float y=std::fmod(i*193.f+layer*52.f+t,840.f)-15.f;
-      const float x=std::fmod(i*317.f+layer*113.f+24.f+18.f*std::sin(.005f*y+i),1440.f);
-      const float r=sc(layer?1.85f:1.05f);
-      g_ctx->FillEllipse(D2D1_ELLIPSE{{sx(x),sy(y)},r,r},g_br_white);
+  namespace fx=winter_motion;
+  static float time=0;
+  time=std::fmod(time+std::clamp(dt,0.f,.1f),fx::period);
+  const float a=fx::angle(time);
+  const float bright=style.brightness*.01f;
+  auto* brush=g_br_white;
+  const auto saved=brush->GetColor();
+  const auto old_opacity=brush->GetOpacity();
+  auto dot=[&](float x,float y,float radius,float alpha) {
+    brush->SetOpacity(alpha*bright);
+    g_ctx->FillEllipse(D2D1_ELLIPSE{{x,y},sc(radius),sc(radius)},brush);
+  };
+  // Lights sit behind the game art, never on top of a cover or title.
+  brush->SetColor(D2D1::ColorF(1.f,.96f,.70f));
+  for (int i=0;i<int(std::size(fx::bulbs));++i) {
+    const auto pos=fx::bulbs[i];
+    const float x=g_w*pos.x/1672.f,y=g_h*pos.y/941.f,k=fx::light(a,i);
+    glow(x,y,16+k*10,k*bright);
+    dot(x,y,4.3f,.92f*k);
+  }
+  const float x=g_w*fx::star.x/1672.f,y=g_h*fx::star.y/941.f;
+  const float pulse=.5f+.5f*std::cos(3*a);
+  glow(x,y,38+23*pulse,(.32f+.47f*pulse)*bright);
+  brush->SetColor(D2D1::ColorF(1.f,.97f,.80f));
+  brush->SetOpacity((.36f+.56f*pulse)*bright);
+  const float ray=sc(9+15*pulse);
+  g_ctx->DrawLine({x-ray,y},{x+ray,y},brush,sc(1.8f));
+  g_ctx->DrawLine({x,y-ray},{x,y+ray},brush,sc(1.8f));
+  dot(x,y,3.f+pulse*2,.86f);
+  // A short, tapering streak above the tiles once per cycle.
+  const float u=(time-2.f)/1.35f;
+  if (u>0 && u<1) {
+    for (int i=0;i<10;++i) {
+      const float v=u-.021f*i;
+      brush->SetOpacity((1-.1f*i)*std::sin(u*fx::tau*.5f)*bright);
+      g_ctx->DrawLine({sx(840-340*v),sy(84+36*v)},
+                      {sx(847.14f-340*v),sy(83.244f+36*v)},brush,sc(2.1f-.15f*i));
     }
   }
-  g_br_white->SetOpacity(opacity);
+  brush->SetColor(D2D1::ColorF(.93f,.96f,1.f));
+  for (int i=0;i<(g_last_gen_ui?60:125);++i) {
+    const auto f=fx::snow(a,i);
+    dot(sx(f.x),sy(f.y),f.radius,f.opacity);
+  }
+  brush->SetColor(saved);
+  brush->SetOpacity(old_opacity);
 }
 } // namespace winter

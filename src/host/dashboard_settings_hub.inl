@@ -19,23 +19,29 @@ void draw_settings_hub(const preference_layout& layout) {
   for (int i=0;i<k_settings_sidebar_item_count;++i)
     if (layout.category(i).hover()) focus=i;
   text_out_line(g_f_hero,sx(64),sy(117),sx(910),sy(86),L"Settings",g_br_white);
+  // Animate the focused tile only. Direction changes never queue up or move
+  // the buttons' hit regions, even on rapid controller repeat.
+  static int previous=-1;
+  static float age=0;
+  if (previous!=focus) { previous=focus; age=0; }
+  age=std::min(.13f,age+motion::delta);
+  const float strength=motion::reduced()?1.f:ease_out_quart(age/.13f);
   for (int i=0;i<k_settings_sidebar_item_count;++i) {
     const bool selected=i==focus;
     const auto b=layout.category(i);
-    const float cx=b.x+b.w*.5f;
-    const float lift=selected?sc(3):0;
+    const float lift=selected?sc(3)*strength:0;
     auto* ink=selected?g_br_ink:g_br_white;
     fill_rrect(b.x-lift,b.y-lift,b.w+2*lift,b.h+2*lift,sc(7),
                selected?g_br_accent:g_br_glass);
     if (selected) {
       stroke_rrect(b.x-sc(8),b.y-sc(8),b.w+sc(16),b.h+sc(16),sc(12),g_br_accent,sc(3));
     } else stroke_rrect(b.x,b.y,b.w,b.h,sc(7),g_br_border,sc(1));
-    const float size=selected?68.f:60.f;
-    draw_section_icon(i==k_settings_reset_sidebar_idx?8:i,cx-sc(size*.5f),
-                      b.y+sy(74)-sc(size*.5f),ink,size);
-    text_out_line(g_f_h2,b.x+sx(4),b.y+sy(120),b.w-sx(8),sy(50),labels[i],ink,
-                  DWRITE_TEXT_ALIGNMENT_CENTER,DWRITE_PARAGRAPH_ALIGNMENT_CENTER,true);
+    const float size=selected?56.f+5.f*strength:56.f;
+    draw_section_icon(i==k_settings_reset_sidebar_idx?8:i,b.x+sx(24)-lift,
+                      b.y+sy(25)-lift,ink,size);
+    text_out_line(g_f_h2,b.x+sx(24),b.y+sy(106),b.w-sx(32),sy(50),labels[i],ink,
+                  DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER,true);
   }
-  text_out_line(g_f_body,sx(66),sy(654),sx(970),sy(54),hints[focus],g_br_white);
+  text_out_line(g_f_body,sx(66),sy(616),sx(995),sy(54),hints[focus],g_br_white);
   draw_controller_footer({{L'A',focus==k_settings_reset_sidebar_idx?L"Restore":L"Open"},{L'B',L"Home"}});
 }

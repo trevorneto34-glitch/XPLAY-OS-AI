@@ -12,19 +12,20 @@ struct preference_layout {
         std::min(k_settings_section_defs[g_set_nav.active_section()].row_count,first_slot()+settings_window);
   }
   dashboard_box category(int i) const {
-    return {sx(66+242*(i%4)),sy(232+206*(i/4)),sx(222),sy(186)};
+    const int pitch=winter_settings()?260:332;
+    return {sx(66+pitch*(i%4)),sy(227+192*(i/4)),sx(pitch-20),sy(172)};
   }
   dashboard_box back() const {
     return {sx(60),sy(113),sx(164),sy(58)};
   }
   dashboard_box row(int slot) const {
     if (appearance) return art.row(slot);
-    return {sx(66),sy(198 + slot*76),sx(752),sy(68)};
+    return {sx(66),sy(198 + slot*76),setting_list_width(),sy(68)};
   }
   float track_start(dashboard_box b) const { return b.x+b.w-sx(207); }
   float track_width() const { return sx(97); }
-  float edge() const { return sx(894); }
-  float width() const { return sx(476); }
+  float edge() const { return setting_preview_x(); }
+  float width() const { return setting_preview_width(); }
 };
 
 #include "dashboard_settings_hub.inl"
@@ -44,7 +45,7 @@ void draw_preference_preview(int section, int id) {
       const float t = i / 40.f;
       const float amp = mute ? 0 : std::sin(t*3.14159f)*(.32f+.68f*std::abs(std::sin(i*2.44f)));
       const float length = sy(4+amp*126);
-      fill_rrect(x+sx(36+i*10),cy-length*.5f,sx(4),length,sc(2),i<27 ? g_br_accent:g_br_dim);
+      fill_rrect(x+w*(.075f+i*.021f),cy-length*.5f,sx(4),length,sc(2),i<27 ? g_br_accent:g_br_dim);
     }
   } else {
     draw_section_icon(section,cx-sc(51),cy-sc(51),g_br_accent,102);
