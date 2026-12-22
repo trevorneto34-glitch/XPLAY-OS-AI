@@ -119,7 +119,7 @@ jobs:
           p.write_text(s[:start] + replacement + s[end:])
           PY
           xvfb-run -a --server-args="-screen 0 1280x1024x24" "$UWP_CROSSBUILD/scripts/fetch-sdk.sh" 2>&1 | tee fetch-sdk.log
-          find "$UWP_SDK_ROOT" -maxdepth 6 -type f | sort | head -200 > sdk-inventory.txt
+          find "$UWP_SDK_ROOT" -maxdepth 6 -type f | sort > sdk-inventory.txt
           test -f "$UWP_SDK_ROOT/Windows Kits/10/bin/$UWP_SDK_VERSION/x64/midlrt.exe" -o -f "$UWP_SDK_ROOT/Windows Kits/10/bin/$UWP_SDK_VERSION/x86/midlrt.exe"
           test -f "$UWP_SDK_ROOT/cppwinrt/bin/cppwinrt.exe"
 
