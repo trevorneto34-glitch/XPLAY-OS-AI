@@ -1651,7 +1651,7 @@ void draw_home_screen() {
           text_out_line(font, x, sy(180), sx(760), sy(104), title, g_br_white,
                         DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
         }
-        if (shown == g_selected && !g_verdict_line.empty() && g_verdict_state != launch_verdict_state::unknown)
+        if (shown == g_selected && !g_verdict_line.empty() && g_verdict_label != launch_verdict_label::unknown)
           draw_verdict_badge(x, sy(304), sy(36));
         else {
           std::wstring info = game->source_badge;
