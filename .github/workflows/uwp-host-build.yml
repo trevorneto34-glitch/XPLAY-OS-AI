@@ -36,7 +36,7 @@ jobs:
           set -euo pipefail
           sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y build-essential clang-19 llvm-19 lld-19 python3 python3-pil pkg-config libssl-dev libvulkan-dev mesa-vulkan-drivers zlib1g-dev wget curl git p7zip-full software-properties-common lsb-release wine wine32:i386 winetricks xvfb cabextract msitools
+          sudo apt-get install -y build-essential clang-19 llvm-19 lld-19 python3 python3-pil pkg-config libssl-dev libvulkan-dev mesa-vulkan-drivers zlib1g-dev wget curl git p7zip-full software-properties-common lsb-release wine wine32:i386 winetricks xvfb cabextract msitools gdb
 
       - name: Configure LLVM 19 and initialize Wine
         shell: bash
@@ -128,7 +128,18 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$HOME/.local/bin:/usr/lib/llvm-19/bin:$PATH"
-          bash tools/build-test.sh
+          if ! bash tools/build-test.sh; then
+            echo "::warning::Offline test gate failed; collecting a diagnostic backtrace for test_d3d if it was built."
+            if [[ -x tests/out/test_d3d && -f tests/out/guest_d3d.exe ]]; then
+              gdb --batch --quiet \
+                -ex "set pagination off" \
+                -ex "set follow-fork-mode child" \
+                -ex "run" \
+                -ex "thread apply all bt full" \
+                --args tests/out/test_d3d tests/out/guest_d3d.exe || true
+            fi
+            exit 1
+          fi
 
       - name: Build UWP host executable
         shell: bash
