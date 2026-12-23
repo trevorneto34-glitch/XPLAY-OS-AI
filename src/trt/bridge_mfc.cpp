@@ -111,10 +111,12 @@
 #include <unordered_map>
 #include <errno.h>
 #include <fcntl.h>
+#if !defined(_WIN32)
 #include <sys/file.h>
 #include <sys/stat.h>
-#include <time.h>
 #include <unistd.h>
+#endif
+#include <time.h>
 
 #if defined(_WIN32)
 typedef va_list ms_va_list;
@@ -3585,6 +3587,16 @@ int file_open_impl(void* o, const std::string& guest_path, bool wide_name,
     return 0;
   }
   if ((flags & 0xF0) == 0x10) {  // shareExclusive
+#if defined(_WIN32)
+    // The UWP AppContainer target has no POSIX flock(). Do not silently
+    // claim an exclusive lock: report this sharing mode as unsupported.
+    int e = EACCES;
+    close(fd);
+    if (error_obj)
+      fileexc_fill(error_obj, 11, e, guest_path, wide_name);
+    file_layout_sync(o, st);
+    return 0;
+#else
     if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
       int e = errno;
       close(fd);
@@ -3593,6 +3605,7 @@ int file_open_impl(void* o, const std::string& guest_path, bool wide_name,
       file_layout_sync(o, st);
       return 0;
     }
+#endif
   }
   const char* mode = access == 0 ? "rb" : access == 1 ? "wb" : "r+b";
   FILE* f = fdopen(fd, mode);
