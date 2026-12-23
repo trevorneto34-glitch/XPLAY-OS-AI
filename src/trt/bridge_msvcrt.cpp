@@ -1812,7 +1812,7 @@ i32 TRT_GUEST_ABI crt_remove(const char* path) {
     // unlink/remove really make the file disappear.
     char host[1024];
     resolve_guest_path(path, nullptr, false, host, sizeof(host));
-    if (::_access(host, 0) == 0) ::remove(host);
+    ::remove(host);
     return 0;
   }
   set_errno_from_host(werr == 5 ? EACCES : ENOENT);
