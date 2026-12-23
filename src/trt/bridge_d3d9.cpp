@@ -37,6 +37,7 @@
 
 #include <stdio.h>
 #include <time.h>
+#include <chrono>
 #include <stdlib.h>
 #include <cstdint>
 #include <string.h>
@@ -443,9 +444,10 @@ void d9_forget_object(d9_obj* o) {
 }
 
 u64 d9_now_ns() {
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (u64)ts.tv_sec * 1000000000ull + (u64)ts.tv_nsec;
+  // steady_clock is monotonic on both POSIX and Windows/UWP targets.
+  // Avoid clock_gettime(CLOCK_MONOTONIC), which is not part of the UWP SDK.
+  const auto now = std::chrono::steady_clock::now().time_since_epoch();
+  return (u64)std::chrono::duration_cast<std::chrono::nanoseconds>(now).count();
 }
 
 u64 g_samples_passed = 0;  // running count of rasterized samples (estimate)
