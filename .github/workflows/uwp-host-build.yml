@@ -36,7 +36,7 @@ jobs:
           set -euo pipefail
           sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y build-essential clang-19 llvm-19 lld-19 python3 python3-pil pkg-config libssl-dev libvulkan-dev mesa-vulkan-drivers zlib1g-dev wget curl git p7zip-full software-properties-common lsb-release mono-devel mono-utils wine wine32:i386 winetricks xvfb cabextract msitools gdb
+          sudo apt-get install -y build-essential clang-19 llvm-19 lld-19 python3 python3-pil pkg-config libssl-dev libvulkan-dev mesa-vulkan-drivers zlib1g-dev wget curl git p7zip-full software-properties-common lsb-release mono-devel mono-utils libsdl2-dev wine wine32:i386 winetricks xvfb cabextract msitools gdb
 
       - name: Configure LLVM 19 and initialize Wine
         shell: bash
