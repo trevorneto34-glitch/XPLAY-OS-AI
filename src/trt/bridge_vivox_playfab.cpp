@@ -40,6 +40,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#if defined(_WIN32)
+#include <malloc.h>
+#endif
 #include <string>
 #include <thread>
 #include <utility>
@@ -645,13 +648,24 @@ int TRT_GUEST_ABI vx_unallocate(void* p) {
 }
 void* TRT_GUEST_ABI vx_allocate_aligned(size_t alignment, size_t size) {
   if (alignment < sizeof(void*)) alignment = sizeof(void*);
+  const size_t bytes = size ? size : alignment;
+#if defined(_WIN32)
+  // UCRT's aligned allocator is available to the UWP host. Its matching
+  // release routine must be used; plain free() is not a valid pair.
+  return _aligned_malloc(bytes, alignment);
+#else
   void* p = nullptr;
-  if (posix_memalign(&p, alignment, size ? size : alignment) != 0)
+  if (posix_memalign(&p, alignment, bytes) != 0)
     return nullptr;
   return p;
+#endif
 }
 int TRT_GUEST_ABI vx_unallocate_aligned(void* p) {
+#if defined(_WIN32)
+  _aligned_free(p);
+#else
   free(p);
+#endif
   return kVxSuccess;
 }
 void TRT_GUEST_ABI vx_set_force_pooled_allocator(int enable) { (void)enable; }
