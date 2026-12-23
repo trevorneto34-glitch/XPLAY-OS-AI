@@ -78,7 +78,7 @@ export function useXboxGamepad(callbacks?: UseXboxGamepadCallbacks): GamepadTele
 
         prevPressedRef.current = currentPressed;
 
-        setTelemetry({
+        const nextTelemetry: GamepadTelemetry = {
           connected: true,
           id: activePad.id || 'Xbox Wireless Controller',
           leftStickX: Number((activePad.axes[0] || 0).toFixed(2)),
@@ -88,7 +88,43 @@ export function useXboxGamepad(callbacks?: UseXboxGamepadCallbacks): GamepadTele
           leftTrigger: Number((activePad.buttons[6]?.value || 0).toFixed(2)),
           rightTrigger: Number((activePad.buttons[7]?.value || 0).toFixed(2)),
           pressedButtons: pressedLabels,
+        };
+
+        // Avoid forcing a React render on every animation frame when the
+        // controller state has not changed.
+        setTelemetry((previous) => {
+          const buttonsUnchanged =
+            previous.pressedButtons.length === pressedLabels.length &&
+            previous.pressedButtons.every((button, index) => button === pressedLabels[index]);
+          const unchanged =
+            previous.connected === nextTelemetry.connected &&
+            previous.id === nextTelemetry.id &&
+            previous.leftStickX === nextTelemetry.leftStickX &&
+            previous.leftStickY === nextTelemetry.leftStickY &&
+            previous.rightStickX === nextTelemetry.rightStickX &&
+            previous.rightStickY === nextTelemetry.rightStickY &&
+            previous.leftTrigger === nextTelemetry.leftTrigger &&
+            previous.rightTrigger === nextTelemetry.rightTrigger &&
+            buttonsUnchanged;
+          return unchanged ? previous : nextTelemetry;
         });
+      } else {
+        prevPressedRef.current.clear();
+        setTelemetry((previous) =>
+          previous.connected
+            ? {
+                connected: false,
+                id: 'Xbox Wireless Controller (Standard XInput)',
+                leftStickX: 0,
+                leftStickY: 0,
+                rightStickX: 0,
+                rightStickY: 0,
+                leftTrigger: 0,
+                rightTrigger: 0,
+                pressedButtons: [],
+              }
+            : previous
+        );
       }
 
       rafId = requestAnimationFrame(pollGamepad);
