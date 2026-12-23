@@ -896,36 +896,59 @@ u32 TRT_STDCALL trt_GetRawInputDeviceList(void* list, u32* numDevices, u32 cbSiz
     trt_SetLastError(87);  // ERROR_INVALID_PARAMETER
     return (u32)-1;
   }
-  // Report the synthetic devices backed by Tiramisu's keyboard and pointer path.
+  // Report the synthetic devices backed by Tiramisu's keyboard, pointer
+  // and gamepad paths. SDL2/FNA-class engines find controllers ONLY
+  // through this list (RawInput HID) -- omitting the pad here is why
+  // games with controller support saw no controller at all.
+  u32 total = 2;
+  for (u32 i = 0; i < 4; ++i) if (trt_pad_connected(i)) ++total;
   if (!list) {
-    *numDevices = 2;
+    *numDevices = total;
     return 0;
   }
-  if (*numDevices < 2) {
-    *numDevices = 2;
+  if (*numDevices < total) {
+    *numDevices = total;
     trt_SetLastError(122);  // ERROR_INSUFFICIENT_BUFFER
     return (u32)-1;
   }
   rid_list* out = (rid_list*)list;
   out[0] = {0x00060001ULL, 0 /*RIM_TYPEMOUSE*/, 0};
   out[1] = {0x00060002ULL, 1 /*RIM_TYPEKEYBOARD*/, 0};
-  return 2;
+  u32 n = 2;
+  for (u32 i = 0; i < 4; ++i)
+    if (trt_pad_connected(i))
+      out[n++] = {0x00060003ULL + i, 2 /*RIM_TYPEHID*/, 0};
+  *numDevices = n;
+  return n;
 }
 
 u32 trt_raw_device_info(void* device, u32 command, void* data,
                         u32* size, bool wide) {
   const auto handle = reinterpret_cast<uintptr_t>(device);
   const bool keyboard = handle == 0x00060002u;
+  const bool pad = handle >= 0x00060003u && handle <= 0x00060006u;
   if (!size || (command != 0x20000007u && command != 0x2000000bu)) {
     trt_SetLastError(87);
     return (u32)-1;
   }
-  if (!keyboard && handle != 0x00060001u) {
+  if (!keyboard && !pad && handle != 0x00060001u) {
     trt_SetLastError(6);
     return (u32)-1;
   }
+  if (pad && !trt_pad_connected((u32)(handle - 0x00060003u))) {
+    trt_SetLastError(1167);  // ERROR_DEVICE_NOT_CONNECTED
+    return (u32)-1;
+  }
   if (command == 0x20000007u /*RIDI_DEVICENAME*/) {
-    const char* name = keyboard ? "Tiramisu Keyboard" : "Tiramisu Mouse";
+    // IG_00 marks an XInput device to SDL2; VID/PID match the XInput
+    // bridge identity (Xbox One pad, mapping in every SDL2 database).
+    char pad_name[128];
+    snprintf(pad_name, sizeof(pad_name),
+             "\\\\?\\HID#VID_045E&PID_02FF&IG_00#6&%u&0&0000#"
+             "{4D1E55B2-F16F-11CF-88CB-001111000030}",
+             (unsigned)(handle - 0x00060003u));
+    const char* name = pad ? pad_name
+                           : keyboard ? "Tiramisu Keyboard" : "Tiramisu Mouse";
     const u32 chars = static_cast<u32>(strlen(name) + 1);
     const u32 capacity = data ? *size : 0;
     *size = chars;
@@ -943,8 +966,13 @@ u32 trt_raw_device_info(void* device, u32 command, void* data,
     return chars;
   }
   // RID_DEVICE_INFO has a two-DWORD header and a six-DWORD union.
-  u32 info[8] = {sizeof(info), keyboard ? 1u : 0u};
-  if (keyboard) {
+  u32 info[8] = {sizeof(info), pad ? 2u : keyboard ? 1u : 0u};
+  if (pad) {
+    info[2] = 0x045Eu;  // dwVendorId (Microsoft)
+    info[3] = 0x02FFu;  // dwProductId (Xbox One Controller)
+    info[4] = 0x0100u;  // dwVersionNumber
+    info[5] = 0x0001u | (0x0005u << 16);  // usUsagePage=1, usUsage=5 (gamepad)
+  } else if (keyboard) {
     info[2] = 4;     // enhanced keyboard
     info[5] = 12;    // function keys
     info[6] = 3;     // indicators
