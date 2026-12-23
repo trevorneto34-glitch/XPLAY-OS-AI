@@ -1528,6 +1528,20 @@ clang++ -std=c++20 -O2 -Wall -Wextra -Werror -no-pie \
   -o "$out/test_sspi"
 "$out/test_sspi"
 
+# --- 50c. Wine-coverage inverse ratchet (R2, Wave K 2026-12-22): section
+#         50 proves claimed symbols answer the ABI question; this proves
+#         the unclaimed Wine surface does not grow silently.  Wine export
+#         universe (tests/wine-exports.snapshot + gen_abi_arity.inc)
+#         minus the builtin registry, compared with
+#         tests/wine-coverage-gaps.baseline; fails only on NEW gaps.
+#         Offline, deterministic, no build.  LIMIT: the spec class is a
+#         true Wine-export inverse only for the snapshot modules (7 of
+#         107 own-spec mapped at port); the tool prints LIMIT lines
+#         naming every uncovered module on each run, so a pass never
+#         silently covers them.  See the tool header. ---
+python3 tools/wine_coverage_ratchet.py --check
+python3 tests/py_tools/test_wine_coverage_ratchet.py
+
 # --- 51. waveOut is a REAL device: enumerable, readable caps, PCM-only open,
 #         and write/prepare/position honour the WAVEHDR contract ---
 clang++ -std=c++20 -O2 -Wall -no-pie \
