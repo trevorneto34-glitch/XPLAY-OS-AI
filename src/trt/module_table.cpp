@@ -950,6 +950,47 @@ const impl_override k_impl_classes[] = {
     {"qedit.dll", nullptr, TRT_IMPL_NAMED_SILENT},
     {"amstream.dll", nullptr, TRT_IMPL_NAMED_SILENT},
     {"msdmo.dll", nullptr, TRT_IMPL_NAMED_SILENT},
+    // DirectMusic family (bridge_dmusic, R6): named-silent default
+    // so an unregistered symbol in these modules is not counted
+    // REAL; the real class factories and DirectMusicCreate are
+    // REAL. (Wave J2 honestsurf-remainder: the paused draft's
+    // module defaults for this family were not carried into R6;
+    // per-function table classes already classified the registered
+    // exports, this covers the unregistered ones.)
+    {"dmusic.dll", nullptr, TRT_IMPL_NAMED_SILENT},
+    {"dmusic.dll", "DllGetClassObject", TRT_IMPL_REAL},
+    {"dmusic.dll", "DirectMusicCreate", TRT_IMPL_REAL},
+    {"dmime.dll", nullptr, TRT_IMPL_NAMED_SILENT},
+    {"dmime.dll", "DllGetClassObject", TRT_IMPL_REAL},
+    {"dmband.dll", nullptr, TRT_IMPL_NAMED_SILENT},
+    {"dmband.dll", "DllGetClassObject", TRT_IMPL_REAL},
+    {"dmloader.dll", nullptr, TRT_IMPL_NAMED_SILENT},
+    {"dmloader.dll", "DllGetClassObject", TRT_IMPL_REAL},
+    {"dmstyle.dll", nullptr, TRT_IMPL_NAMED_SILENT},
+    {"dmstyle.dll", "DllGetClassObject", TRT_IMPL_REAL},
+    {"dmscript.dll", nullptr, TRT_IMPL_NAMED_SILENT},
+    {"dmscript.dll", "DllGetClassObject", TRT_IMPL_REAL},
+    {"dmsynth.dll", nullptr, TRT_IMPL_NAMED_SILENT},
+    {"dmsynth.dll", "DllGetClassObject", TRT_IMPL_REAL},
+    {"dmcompos.dll", nullptr, TRT_IMPL_NAMED_SILENT},
+    {"dmcompos.dll", "DllGetClassObject", TRT_IMPL_REAL},
+    {"dmusic32.dll", nullptr, TRT_IMPL_NAMED_SILENT},
+    {"dmusic32.dll", "DllGetClassObject", TRT_IMPL_REAL},
+    // rasapi32 / websocket (bridge_net_services, R11): same
+    // remainder. rasapi32 enumeration is truthful-empty REAL and
+    // RasGetErrorString really formats; websocket is E_NOTIMPL
+    // throughout. httpapi is absent on purpose (real HTTP server
+    // in bridge_httpapi) and sensapi is absent (real probe).
+    {"rasapi32.dll", nullptr, TRT_IMPL_NAMED_SILENT},
+    {"rasapi32.dll", "RasEnumConnectionsA", TRT_IMPL_REAL},
+    {"rasapi32.dll", "RasEnumConnectionsW", TRT_IMPL_REAL},
+    {"rasapi32.dll", "RasEnumEntriesA", TRT_IMPL_REAL},
+    {"rasapi32.dll", "RasEnumEntriesW", TRT_IMPL_REAL},
+    {"rasapi32.dll", "RasEnumDevicesA", TRT_IMPL_REAL},
+    {"rasapi32.dll", "RasEnumDevicesW", TRT_IMPL_REAL},
+    {"rasapi32.dll", "RasGetErrorStringA", TRT_IMPL_REAL},
+    {"rasapi32.dll", "RasGetErrorStringW", TRT_IMPL_REAL},
+    {"websocket.dll", nullptr, TRT_IMPL_NAMED_SILENT},
 };
 
 bool g_impl_applied = false;
