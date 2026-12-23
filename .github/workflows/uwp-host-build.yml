@@ -123,6 +123,18 @@ jobs:
           test -f "$UWP_SDK_ROOT/Windows Kits/10/bin/$UWP_SDK_VERSION/x64/midlrt.exe" -o -f "$UWP_SDK_ROOT/Windows Kits/10/bin/$UWP_SDK_VERSION/x86/midlrt.exe"
           test -f "$UWP_SDK_ROOT/cppwinrt/bin/cppwinrt.exe"
 
+      - name: Add pinned Microsoft GameInput v0 header
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$UWP_XWIN_ROOT/sdk/include/um"
+          curl --fail --location --retry 3 \\
+            https://raw.githubusercontent.com/microsoftconnect/GameInput/v3.3.195.0/include/v0/GameInput.h \\
+            -o "$UWP_XWIN_ROOT/sdk/include/um/GameInput.h"
+          test -s "$UWP_XWIN_ROOT/sdk/include/um/GameInput.h"
+          grep -q "GameInputCreate" "$UWP_XWIN_ROOT/sdk/include/um/GameInput.h"
+          echo "Pinned Microsoft GameInput v0 header installed."
+
       - name: Run offline test gate (diagnostic; does not block compile)
         continue-on-error: true
         shell: bash
