@@ -645,13 +645,21 @@ int TRT_GUEST_ABI vx_unallocate(void* p) {
 }
 void* TRT_GUEST_ABI vx_allocate_aligned(size_t alignment, size_t size) {
   if (alignment < sizeof(void*)) alignment = sizeof(void*);
+#ifdef _WIN32
+  return _aligned_malloc(size ? size : alignment, alignment);
+#else
   void* p = nullptr;
   if (posix_memalign(&p, alignment, size ? size : alignment) != 0)
     return nullptr;
   return p;
+#endif
 }
 int TRT_GUEST_ABI vx_unallocate_aligned(void* p) {
+#ifdef _WIN32
+  _aligned_free(p);
+#else
   free(p);
+#endif
   return kVxSuccess;
 }
 void TRT_GUEST_ABI vx_set_force_pooled_allocator(int enable) { (void)enable; }

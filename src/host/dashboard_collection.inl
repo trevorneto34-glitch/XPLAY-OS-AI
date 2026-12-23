@@ -79,7 +79,7 @@ void draw_library_screen() {
     const float dx=sx(68)+tw;
     text_out_line(g_f_body,dx,sy(164),sx(655)-dx,sy(48),device.c_str(),g_br_sub,
                   DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    if (!preview && g_verdict_state==launch_verdict_state::may_not_boot)
+    if (!preview && g_verdict_label==launch_verdict_label::not_supported)
       draw_verdict_badge(sx(660),sy(170),sy(32));
   }
   if (!ready) {

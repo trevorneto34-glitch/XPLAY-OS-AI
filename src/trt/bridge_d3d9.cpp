@@ -443,9 +443,13 @@ void d9_forget_object(d9_obj* o) {
 }
 
 u64 d9_now_ns() {
+#ifdef _WIN32
+  return (u64)GetTickCount64() * 1000000ull;
+#else
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return (u64)ts.tv_sec * 1000000000ull + (u64)ts.tv_nsec;
+#endif
 }
 
 u64 g_samples_passed = 0;  // running count of rasterized samples (estimate)

@@ -1660,7 +1660,7 @@ void draw_home_screen() {
     if (reveal.visible) {
       if (game) {
         const bool warning = shown == g_selected && !g_verdict_line.empty() &&
-                             g_verdict_state == launch_verdict_state::may_not_boot;
+                             g_verdict_label == launch_verdict_label::not_supported;
         const float bottom = l.play.y - sy(34 - 14 * l.depth);
         const float height = std::min(sy(196), bottom - sy(92));
         const float lift=motion::reduced() ? 0.f : sy(8)*(1-ease_out_quart(g_hero_xfade_t));
@@ -6174,10 +6174,10 @@ void ui_render() {
         const float energy=ease_out_quart(std::clamp(t/.64f,0.f,1.f));
         const float center=g_w*.5f;
         const float radius=sc(50+57*energy);
-        const float opacity=g_br_accent->GetOpacity();
+        const float accent_opacity=g_br_accent->GetOpacity();
         g_br_accent->SetOpacity(.56f*(1-energy));
         g_ctx->DrawEllipse(D2D1_ELLIPSE{{center,sy(360)},radius,radius},g_br_accent,sc(2));
-        g_br_accent->SetOpacity(opacity);
+        g_br_accent->SetOpacity(accent_opacity);
         {
           anim_scope logo(t,0,.55f,0,sy(16),.86f,center,sy(360));
           if (logo.visible && g_logo_bmp) {

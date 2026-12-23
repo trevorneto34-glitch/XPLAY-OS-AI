@@ -608,7 +608,7 @@ unsigned poll_winrt_gamepads(XINPUT_STATE states[4], bool available[4]) {
     for (unsigned i = 0; i < pads.Size() && found < 4; ++i) {
       const auto r = pads.GetAt(i).GetCurrentReading();
       XINPUT_GAMEPAD pad{};
-      const auto b = r.Buttons();
+      const auto b = r.Buttons;
       auto has = [&](wgi::GamepadButtons bit) {
         return (static_cast<unsigned>(b) & static_cast<unsigned>(bit)) != 0;
       };
@@ -631,17 +631,17 @@ unsigned poll_winrt_gamepads(XINPUT_STATE states[4], bool available[4]) {
         if (v < -1.0) v = -1.0;
         return static_cast<SHORT>(v * 32767.0);
       };
-      pad.sThumbLX = axis(r.LeftThumbstickX());
-      pad.sThumbLY = axis(r.LeftThumbstickY());
-      pad.sThumbRX = axis(r.RightThumbstickX());
-      pad.sThumbRY = axis(r.RightThumbstickY());
+      pad.sThumbLX = axis(r.LeftThumbstickX);
+      pad.sThumbLY = axis(r.LeftThumbstickY);
+      pad.sThumbRX = axis(r.RightThumbstickX);
+      pad.sThumbRY = axis(r.RightThumbstickY);
       auto trig = [](double v) {
         if (v > 1.0) v = 1.0;
         if (v < 0.0) v = 0.0;
         return static_cast<BYTE>(v * 255.0);
       };
-      pad.bLeftTrigger = trig(r.LeftTrigger());
-      pad.bRightTrigger = trig(r.RightTrigger());
+      pad.bLeftTrigger = trig(r.LeftTrigger);
+      pad.bRightTrigger = trig(r.RightTrigger);
       states[found].Gamepad = pad;
       available[found] = true;
       ++found;

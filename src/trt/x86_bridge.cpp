@@ -46,6 +46,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <io.h>
 #endif
 
 // MSVC has no POSIX strcasecmp/strncasecmp; map to the _stricmp family.

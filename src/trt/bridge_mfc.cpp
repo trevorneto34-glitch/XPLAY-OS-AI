@@ -111,10 +111,16 @@
 #include <unordered_map>
 #include <errno.h>
 #include <fcntl.h>
-#include <sys/file.h>
 #include <sys/stat.h>
 #include <time.h>
+#ifdef _WIN32
+#include <io.h>
+#include <share.h>
+#include <sys/locking.h>
+#else
+#include <sys/file.h>
 #include <unistd.h>
+#endif
 
 #if defined(_WIN32)
 typedef va_list ms_va_list;
@@ -2032,9 +2038,13 @@ struct TmLayout {
 };
 bool tm_breakdown(int64_t t, bool gmt, struct tm* out) {
   time_t tt = (time_t)t;
+#ifdef _WIN32
+  return (gmt ? gmtime_s(out, &tt) : localtime_s(out, &tt)) == 0;
+#else
   if (gmt)
     return gmtime_r(&tt, out) != nullptr;
   return localtime_r(&tt, out) != nullptr;
+#endif
 }
 int tm_field(const TmLayout* o, int which) {
   struct tm tmv;
@@ -3575,7 +3585,11 @@ int file_open_impl(void* o, const std::string& guest_path, bool wide_name,
     oflags |= O_CREAT;
     if (!(flags & 0x2000) && access != 0) oflags |= O_TRUNC;
   }
+  #ifdef _WIN32
+  int fd = _open(host.c_str(), oflags | _O_BINARY, 0644);
+#else
   int fd = open(host.c_str(), oflags, 0644);
+#endif
   if (fd < 0) {
     int e = errno;
     if (error_obj)
@@ -3585,9 +3599,17 @@ int file_open_impl(void* o, const std::string& guest_path, bool wide_name,
     return 0;
   }
   if ((flags & 0xF0) == 0x10) {  // shareExclusive
+#ifdef _WIN32
+    if (_locking(fd, _LK_NBLCK, 0x7fffffffL) != 0) {
+#else
     if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+#endif
       int e = errno;
+#ifdef _WIN32
+      _close(fd);
+#else
       close(fd);
+#endif
       if (error_obj)
         fileexc_fill(error_obj, 11, e, guest_path, wide_name);
       file_layout_sync(o, st);
@@ -3595,10 +3617,18 @@ int file_open_impl(void* o, const std::string& guest_path, bool wide_name,
     }
   }
   const char* mode = access == 0 ? "rb" : access == 1 ? "wb" : "r+b";
+#ifdef _WIN32
+  FILE* f = _fdopen(fd, mode);
+#else
   FILE* f = fdopen(fd, mode);
+#endif
   if (!f) {
     int e = errno;
+#ifdef _WIN32
+    _close(fd);
+#else
     close(fd);
+#endif
     if (error_obj)
       fileexc_fill(error_obj, file_cause_from_errno(e), e, guest_path,
                    wide_name);
@@ -3717,7 +3747,11 @@ void file_close_impl(void* o, bool flush) {
     if (flush) {
       fclose(st->f);
     } else {
+      #ifdef _WIN32
+      _close(_fileno(st->f));
+#else
       close(fileno(st->f));
+#endif
       fclose(st->f);  // frees struct; flush to closed fd fails harmlessly
     }
   } else if (flush) {
@@ -3769,17 +3803,29 @@ uint64_t TRT_GUEST_ABI file_seek(void* o, int64_t offset,
   FileState* st = file_state(o, false);
   if (!st || !st->f) return (uint64_t)-1;
   int whence = from == 0 ? SEEK_SET : from == 1 ? SEEK_CUR : SEEK_END;
+  #ifdef _WIN32
+  if (_fseeki64(st->f, (long long)offset, whence) != 0) {
+#else
   if (fseeko(st->f, (off_t)offset, whence) != 0) {
+#endif
     named_log("CFile::Seek failed",
               "MFC file seek failed (returning -1)");
     return (uint64_t)-1;
   }
+  #ifdef _WIN32
+  return (uint64_t)_ftelli64(st->f);
+#else
   return (uint64_t)ftello(st->f);
+#endif
 }
 uint64_t TRT_GUEST_ABI file_get_position(const void* o) {
   FileState* st = file_state(const_cast<void*>(o), false);
   if (!st || !st->f) return 0;
+  #ifdef _WIN32
+  long long p = _ftelli64(st->f);
+#else
   off_t p = ftello(st->f);
+#endif
   return p < 0 ? 0 : (uint64_t)p;
 }
 uint64_t TRT_GUEST_ABI file_get_length(const void* o) {
@@ -3789,15 +3835,24 @@ uint64_t TRT_GUEST_ABI file_get_length(const void* o) {
     fflush(st->f);
     st->dirty = false;
   }
+  #ifdef _WIN32
+  struct _stat64 sb;
+  if (_fstat64(_fileno(st->f), &sb) != 0) return 0;
+#else
   struct stat sb;
   if (fstat(fileno(st->f), &sb) != 0) return 0;
+#endif
   return (uint64_t)sb.st_size;
 }
 void TRT_GUEST_ABI file_set_length(void* o, uint64_t new_len) {
   FileState* st = file_state(o, false);
   if (!st || !st->f) return;
   fflush(st->f);
+#ifdef _WIN32
+  if (_chsize_s(_fileno(st->f), (long long)new_len) != 0)
+#else
   if (ftruncate(fileno(st->f), (off_t)new_len) != 0)
+#endif
     named_log("CFile::SetLength failed",
               "MFC file truncate failed (named)");
 }
@@ -3811,12 +3866,23 @@ void TRT_GUEST_ABI file_flush(void* o) {
 void file_lock_impl(void* o, uint64_t pos, uint64_t count, bool lock_it) {
   FileState* st = file_state(o, false);
   if (!st || !st->f) return;
+#ifdef _WIN32
+  // _locking locks from the current position; seek, lock, seek back.
+  const long long cur = _telli64(_fileno(st->f));
+  _lseeki64(_fileno(st->f), (long long)pos, SEEK_SET);
+  const int lock_rc = _locking(_fileno(st->f),
+                               lock_it ? _LK_NBLCK : _LK_UNLCK,
+                               (long)(count > 0x7fffffffULL ? 0x7fffffffULL : count));
+  if (cur >= 0) _lseeki64(_fileno(st->f), cur, SEEK_SET);
+  if (lock_rc != 0)
+#else
   struct flock fl {};
   fl.l_type = lock_it ? F_WRLCK : F_UNLCK;
   fl.l_whence = SEEK_SET;
   fl.l_start = (off_t)pos;
   fl.l_len = (off_t)count;
   if (fcntl(fileno(st->f), F_SETLK, &fl) != 0)
+#endif
     named_log(lock_it ? "CFile::LockRange failed"
                       : "CFile::UnlockRange failed",
               "MFC file lock failed (real MFC throws; throw parked)");
@@ -3901,14 +3967,23 @@ int file_get_status_impl(const std::string& guest_path, void* status,
                          bool wide) {
   std::string host;
   if (!status || !vfs_resolve_narrow(guest_path, false, &host)) return 0;
+#ifdef _WIN32
+  struct _stat64 sb;
+  if (_stat64(host.c_str(), &sb) != 0) return 0;
+#else
   struct stat sb;
   if (stat(host.c_str(), &sb) != 0) return 0;
+#endif
   char* base = static_cast<char*>(status);
   *reinterpret_cast<int64_t*>(base + 0) = (int64_t)sb.st_ctime;
   *reinterpret_cast<int64_t*>(base + 8) = (int64_t)sb.st_mtime;
   *reinterpret_cast<int64_t*>(base + 16) = (int64_t)sb.st_atime;
   *reinterpret_cast<uint64_t*>(base + 24) = (uint64_t)sb.st_size;
+  #ifdef _WIN32
+  base[32] = (sb.st_mode & _S_IFDIR) ? 0x10 : 0x20;
+#else
   base[32] = S_ISDIR(sb.st_mode) ? 0x10 : 0x20;
+#endif
   if (wide) {
     u16* name = reinterpret_cast<u16*>(base + 34);
     size_t n = guest_path.size() < 259 ? guest_path.size() : 259;

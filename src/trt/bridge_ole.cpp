@@ -26,6 +26,63 @@
 #include <unistd.h>
 #endif
 
+#ifdef _WIN32
+// clang-cl/MSVC ABI has no compiler-rt builtins on this link line, but the
+// __int128 exact-integer paths below emit __divti3/__modti3/__floattidf/
+// __fixdfti. Provide them with 64-bit limb arithmetic only (no __int128
+// division or float conversion inside, so no recursive calls).
+namespace {
+using u128 = unsigned __int128;
+void udivmod128(u128 n, u128 d, u128* q, u128* r) {
+  u128 quot = 0, rem = 0;
+  for (int i = 127; i >= 0; --i) {
+    rem = (rem << 1) | ((n >> i) & 1);
+    if (rem >= d) { rem -= d; quot |= (u128)1 << i; }
+  }
+  if (q) *q = quot;
+  if (r) *r = rem;
+}
+}  // namespace
+extern "C" __int128 __divti3(__int128 a, __int128 b) {
+  const bool neg = (a < 0) != (b < 0);
+  const u128 ua = a < 0 ? (u128)(-a) : (u128)a;
+  const u128 ub = b < 0 ? (u128)(-b) : (u128)b;
+  u128 q = 0;
+  udivmod128(ua, ub, &q, nullptr);
+  return neg ? -(__int128)q : (__int128)q;
+}
+extern "C" __int128 __modti3(__int128 a, __int128 b) {
+  const u128 ua = a < 0 ? (u128)(-a) : (u128)a;
+  const u128 ub = b < 0 ? (u128)(-b) : (u128)b;
+  u128 r = 0;
+  udivmod128(ua, ub, nullptr, &r);
+  return a < 0 ? -(__int128)r : (__int128)r;
+}
+extern "C" double __floattidf(__int128 a) {
+  const bool neg = a < 0;
+  const u128 ua = neg ? (u128)(-a) : (u128)a;
+  const unsigned long long lo = (unsigned long long)ua;
+  const unsigned long long hi = (unsigned long long)(ua >> 64);
+  const double v = (double)hi * 18446744073709551616.0 + (double)lo;
+  return neg ? -v : v;
+}
+extern "C" __int128 __fixdfti(double d) {
+  if (d != d) return 0;
+  const bool neg = d < 0;
+  double ad = neg ? -d : d;
+  if (ad >= 340282366920938463463374607431768211456.0)
+    return neg ? (__int128)((u128)1 << 127)
+               : (__int128)(((u128)1 << 127) - 1);
+  const double hi_d = ad / 18446744073709551616.0;
+  const unsigned long long hi = (unsigned long long)hi_d;
+  const double lo_d = ad - (double)hi * 18446744073709551616.0;
+  const unsigned long long lo =
+      lo_d <= 0 ? 0 : (unsigned long long)lo_d;
+  const u128 v = ((u128)hi << 64) | (u128)lo;
+  return neg ? -(__int128)v : (__int128)v;
+}
+#endif
+
 // unique name, file scope, OUTSIDE extern "C" (the log_line collision rule)
 namespace olelog {
 static void line(const char* s) { trt_core_log(s); }

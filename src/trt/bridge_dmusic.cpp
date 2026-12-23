@@ -64,7 +64,11 @@
 #include <thread>
 #include <vector>
 
+#ifndef _WIN32
 #include <dirent.h>
+#else
+#include <windows.h>
+#endif
 #include <stdio.h>
 #include <string.h>
 
@@ -3292,15 +3296,31 @@ int TRT_GUEST_ABI loader_scan_directory(DmObj* self, const void* clsid,
   std::string host_dir = dir;
   if (trt_vfs_resolve_utf16_rw(wide.data(), 0, host, sizeof(host)) == 0)
     host_dir = host;
+  int found = 0;
+#ifdef _WIN32
+  std::string pattern = host_dir;
+  if (!pattern.empty() && pattern.back() != '\\' && pattern.back() != '/')
+    pattern += '\\';
+  pattern += '*';
+  WIN32_FIND_DATAA fd{};
+  HANDLE h = FindFirstFileA(pattern.c_str(), &fd);
+  if (h == INVALID_HANDLE_VALUE) {
+    log_line("trt: DirectMusic ScanDirectory cannot open " + dir +
+             " -> E_FAIL");
+    return E_FAIL_;
+  }
+  do {
+    std::string name = fd.cFileName;
+#else
   DIR* d = opendir(host_dir.c_str());
   if (!d) {
     log_line("trt: DirectMusic ScanDirectory cannot open " + dir +
              " -> E_FAIL");
     return E_FAIL_;
   }
-  int found = 0;
   while (dirent* ent = readdir(d)) {
     std::string name = ent->d_name;
+#endif
     if (name == "." || name == "..") continue;
     if (!ext.empty()) {
       std::string low = lower_str(name);
@@ -3311,8 +3331,13 @@ int TRT_GUEST_ABI loader_scan_directory(DmObj* self, const void* clsid,
     loader_cache_store(self, name, join_guest_path(dir, name), clsid,
                        nullptr, nullptr);
     ++found;
+#ifdef _WIN32
+  } while (FindNextFileA(h, &fd));
+  FindClose(h);
+#else
   }
   closedir(d);
+#endif
   (void)scan_file;  // scan-file persistence not implemented; cache is live
   return found ? S_OK_ : S_FALSE_;
 }

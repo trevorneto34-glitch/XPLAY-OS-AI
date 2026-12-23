@@ -35,8 +35,10 @@
 #    define NOMINMAX
 #  endif
 #  include <windows.h>
+#  include <io.h>
 #else
 #  include <sys/stat.h>
+#  include <unistd.h>
 #endif
 
 namespace {
@@ -1218,7 +1220,11 @@ extern "C" int trt_mono_run(const trt_mono_config* cfg,
     // NULL segfaults (found by the FNA probe, which ships no .config;
     // Celeste.exe.config exists, so the Celeste path never hit it).
     // Mono ignores a missing file.
+    #ifdef _WIN32
+    const bool has_config = (::_access(config_path, 0) == 0);
+#else
     const bool has_config = (::access(config_path, F_OK) == 0);
+#endif
     api.p_mono_domain_set_config(domain, game_dir, config_path);
     // Publish the game dir for the dllmap bridges: the Steam door reads
     // steam_appid.txt from $TIRAMISU_GAME_DIR at Init (the way the real
