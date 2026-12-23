@@ -128,9 +128,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$UWP_XWIN_ROOT/sdk/include/um"
-          curl --fail --location --retry 3 \\
-            https://raw.githubusercontent.com/microsoftconnect/GameInput/v3.3.195.0/include/v0/GameInput.h \\
-            -o "$UWP_XWIN_ROOT/sdk/include/um/GameInput.h"
+          curl --fail --location --retry 3 --output "$UWP_XWIN_ROOT/sdk/include/um/GameInput.h" "https://raw.githubusercontent.com/microsoftconnect/GameInput/v3.3.195.0/include/v0/GameInput.h"
           test -s "$UWP_XWIN_ROOT/sdk/include/um/GameInput.h"
           grep -q "GameInputCreate" "$UWP_XWIN_ROOT/sdk/include/um/GameInput.h"
           echo "Pinned Microsoft GameInput v0 header installed."
