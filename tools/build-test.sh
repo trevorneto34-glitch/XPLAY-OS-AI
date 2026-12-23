@@ -8,6 +8,12 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$here"
 out=tests/out
 mkdir -p "$out"
+# GATE_PARALLEL=1: parallel section runner (tools/GATE-PARALLEL.md).
+# Default (unset) is the serial gate below, unchanged -- serial is the
+# definition of green.
+if [[ "${GATE_PARALLEL:-}" == 1 && -z "${GATE_SERIAL:-}" ]]; then
+  exec python3 tools/gate_parallel.py "$@"
+fi
 
 # --- pick the LLVM 19 toolchain (STL/loader parity with the console build) ---
 LLVM_BIN="/usr/lib/llvm-19/bin"
