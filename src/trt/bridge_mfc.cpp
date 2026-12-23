@@ -111,12 +111,25 @@
 #include <unordered_map>
 #include <errno.h>
 #include <fcntl.h>
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#include <io.h>
+#include <sys/stat.h>
+#else
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
 #include <time.h>
+
+#if defined(_WIN32)
+// Map the POSIX-style file calls used below to the UCRT equivalents.
+#define open _open
+#define close _close
+#define fdopen _fdopen
+#define fileno _fileno
+#define fseeko _fseeki64
+#define ftello _ftelli64
+#endif
 
 #if defined(_WIN32)
 typedef va_list ms_va_list;
@@ -2034,9 +2047,15 @@ struct TmLayout {
 };
 bool tm_breakdown(int64_t t, bool gmt, struct tm* out) {
   time_t tt = (time_t)t;
+#if defined(_WIN32)
+  if (gmt)
+    return _gmtime64_s(out, &tt) == 0;
+  return _localtime64_s(out, &tt) == 0;
+#else
   if (gmt)
     return gmtime_r(&tt, out) != nullptr;
   return localtime_r(&tt, out) != nullptr;
+#endif
 }
 int tm_field(const TmLayout* o, int which) {
   struct tm tmv;
@@ -3802,15 +3821,24 @@ uint64_t TRT_GUEST_ABI file_get_length(const void* o) {
     fflush(st->f);
     st->dirty = false;
   }
+#if defined(_WIN32)
+  struct _stat64 sb;
+  if (_fstat64(fileno(st->f), &sb) != 0) return 0;
+#else
   struct stat sb;
   if (fstat(fileno(st->f), &sb) != 0) return 0;
+#endif
   return (uint64_t)sb.st_size;
 }
 void TRT_GUEST_ABI file_set_length(void* o, uint64_t new_len) {
   FileState* st = file_state(o, false);
   if (!st || !st->f) return;
   fflush(st->f);
+#if defined(_WIN32)
+  if (_chsize_s(fileno(st->f), new_len) != 0)
+#else
   if (ftruncate(fileno(st->f), (off_t)new_len) != 0)
+#endif
     named_log("CFile::SetLength failed",
               "MFC file truncate failed (named)");
 }
@@ -3824,6 +3852,13 @@ void TRT_GUEST_ABI file_flush(void* o) {
 void file_lock_impl(void* o, uint64_t pos, uint64_t count, bool lock_it) {
   FileState* st = file_state(o, false);
   if (!st || !st->f) return;
+#if defined(_WIN32)
+  (void)pos;
+  (void)count;
+  (void)lock_it;
+  named_log("CFile range lock unsupported on UWP",
+            "MFC file range locking is not available in this UWP host");
+#else
   struct flock fl {};
   fl.l_type = lock_it ? F_WRLCK : F_UNLCK;
   fl.l_whence = SEEK_SET;
@@ -3833,6 +3868,7 @@ void file_lock_impl(void* o, uint64_t pos, uint64_t count, bool lock_it) {
     named_log(lock_it ? "CFile::LockRange failed"
                       : "CFile::UnlockRange failed",
               "MFC file lock failed (real MFC throws; throw parked)");
+#endif
 }
 void TRT_GUEST_ABI file_lock_range(void* o, uint64_t pos, uint64_t count) {
   file_lock_impl(o, pos, count, true);
@@ -3903,7 +3939,7 @@ void TRT_GUEST_ABI file_rename_w(const u16* old_name, const u16* new_name) {
 void TRT_GUEST_ABI file_remove_a(const char* name) {
   std::string host;
   if (!name || !vfs_resolve_narrow(name, true, &host) ||
-      unlink(host.c_str()) != 0)
+      remove(host.c_str()) != 0)
     named_log("CFile::Remove failed",
               "MFC file remove failed (real MFC throws; throw parked)");
 }
@@ -3914,14 +3950,23 @@ int file_get_status_impl(const std::string& guest_path, void* status,
                          bool wide) {
   std::string host;
   if (!status || !vfs_resolve_narrow(guest_path, false, &host)) return 0;
+#if defined(_WIN32)
+  struct _stat64 sb;
+  if (_stat64(host.c_str(), &sb) != 0) return 0;
+#else
   struct stat sb;
   if (stat(host.c_str(), &sb) != 0) return 0;
+#endif
   char* base = static_cast<char*>(status);
   *reinterpret_cast<int64_t*>(base + 0) = (int64_t)sb.st_ctime;
   *reinterpret_cast<int64_t*>(base + 8) = (int64_t)sb.st_mtime;
   *reinterpret_cast<int64_t*>(base + 16) = (int64_t)sb.st_atime;
   *reinterpret_cast<uint64_t*>(base + 24) = (uint64_t)sb.st_size;
+#if defined(_WIN32)
+  base[32] = (sb.st_mode & _S_IFDIR) ? 0x10 : 0x20;
+#else
   base[32] = S_ISDIR(sb.st_mode) ? 0x10 : 0x20;
+#endif
   if (wide) {
     u16* name = reinterpret_cast<u16*>(base + 34);
     size_t n = guest_path.size() < 259 ? guest_path.size() : 259;
