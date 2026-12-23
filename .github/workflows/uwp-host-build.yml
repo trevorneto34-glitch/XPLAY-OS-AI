@@ -152,6 +152,16 @@ jobs:
             exit 1
           fi
 
+      - name: Build FNA managed assemblies for UWP layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v mcs
+          bash third_party/build-fna-stack.sh
+          test -s third_party/fna/out/Microsoft.Xna.Framework.dll
+          test -s third_party/fna/out/Microsoft.Xna.Framework.Graphics.dll
+          test -s third_party/fna/out/Microsoft.Xna.Framework.Game.dll
+
       - name: Build UWP host executable
         env:
           SKIP_GATE: "1"
