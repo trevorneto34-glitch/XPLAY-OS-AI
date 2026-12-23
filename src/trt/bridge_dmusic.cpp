@@ -64,7 +64,9 @@
 #include <thread>
 #include <vector>
 
+#if !defined(_WIN32)
 #include <dirent.h>
+#endif
 #include <stdio.h>
 #include <string.h>
 
@@ -3280,11 +3282,24 @@ int TRT_GUEST_ABI loader_set_search_directory(DmObj* self, const void*,
 int TRT_GUEST_ABI loader_scan_directory(DmObj* self, const void* clsid,
                                         const u16* extension,
                                         const u16* scan_file) {
+#if defined(_WIN32)
+  // The UWP AppContainer toolchain does not provide POSIX dirent.h.
+  // Keep explicit filename loading and the in-memory loader cache available;
+  // directory enumeration is reported as unsupported rather than preventing
+  // the entire UWP host from compiling.
+  (void)self;
+  (void)clsid;
+  (void)extension;
+  (void)scan_file;
+  return score_unsupported(
+      "IDirectMusicLoader8::ScanDirectory (directory enumeration unavailable "
+      "in the UWP host; load a known filename with GetObject)");
+#else
   std::string ext = extension ? lower_str(wide_to_ascii(extension, 64)) : "";
   if (!ext.empty() && ext[0] == '*') ext = ext.substr(1);
   if (!ext.empty() && ext[0] != '.') ext = "." + ext;
   // Resolve the search directory to a host directory through the VFS.
-  std::string dir = self->search_dir.empty() ? "C:\\" : self->search_dir;
+  std::string dir = self->search_dir.empty() ? "C:\\\\" : self->search_dir;
   std::vector<u16> wide(dir.size() + 2);
   for (size_t i = 0; i < dir.size(); ++i) wide[i] = (u16)(u8)dir[i];
   wide[dir.size()] = 0;
@@ -3315,6 +3330,7 @@ int TRT_GUEST_ABI loader_scan_directory(DmObj* self, const void* clsid,
   closedir(d);
   (void)scan_file;  // scan-file persistence not implemented; cache is live
   return found ? S_OK_ : S_FALSE_;
+#endif
 }
 int TRT_GUEST_ABI loader_cache_object(DmObj* self, void* object) {
   DmObj* obj = validate_any(object);
