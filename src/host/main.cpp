@@ -593,6 +593,128 @@ struct dashboard_pad_selection {
 
 int g_tick_pad = -1;
 ULONGLONG g_tick_until = 0;
+
+// Third-party Xbox-licensed pads (e.g. GameSir T7 wired) can be invisible
+// to XInputUAP in Dev Mode while Windows.Gaming.Input still enumerates
+// them. XInput stays primary (slot-accurate); when it sees nothing, fill
+// the slots from Gamepad, then RawGameController, so any pad the console
+// recognises reaches the guest through every bridge (XInput/RawInput/
+// HID/DInput/Steam all read the same fed slots).
+unsigned poll_winrt_gamepads(XINPUT_STATE states[4], bool available[4]) {
+  namespace wgi = winrt::Windows::Gaming::Input;
+  unsigned found = 0;
+  try {
+    const auto pads = wgi::Gamepad::Gamepads();
+    for (unsigned i = 0; i < pads.Size() && found < 4; ++i) {
+      const auto r = pads.GetAt(i).GetCurrentReading();
+      XINPUT_GAMEPAD pad{};
+      const auto b = r.Buttons();
+      auto has = [&](wgi::GamepadButtons bit) {
+        return (static_cast<unsigned>(b) & static_cast<unsigned>(bit)) != 0;
+      };
+      if (has(wgi::GamepadButtons::DPadUp)) pad.wButtons |= XINPUT_GAMEPAD_DPAD_UP;
+      if (has(wgi::GamepadButtons::DPadDown)) pad.wButtons |= XINPUT_GAMEPAD_DPAD_DOWN;
+      if (has(wgi::GamepadButtons::DPadLeft)) pad.wButtons |= XINPUT_GAMEPAD_DPAD_LEFT;
+      if (has(wgi::GamepadButtons::DPadRight)) pad.wButtons |= XINPUT_GAMEPAD_DPAD_RIGHT;
+      if (has(wgi::GamepadButtons::Menu)) pad.wButtons |= XINPUT_GAMEPAD_START;
+      if (has(wgi::GamepadButtons::View)) pad.wButtons |= XINPUT_GAMEPAD_BACK;
+      if (has(wgi::GamepadButtons::LeftThumbstick)) pad.wButtons |= XINPUT_GAMEPAD_LEFT_THUMB;
+      if (has(wgi::GamepadButtons::RightThumbstick)) pad.wButtons |= XINPUT_GAMEPAD_RIGHT_THUMB;
+      if (has(wgi::GamepadButtons::LeftShoulder)) pad.wButtons |= XINPUT_GAMEPAD_LEFT_SHOULDER;
+      if (has(wgi::GamepadButtons::RightShoulder)) pad.wButtons |= XINPUT_GAMEPAD_RIGHT_SHOULDER;
+      if (has(wgi::GamepadButtons::A)) pad.wButtons |= XINPUT_GAMEPAD_A;
+      if (has(wgi::GamepadButtons::B)) pad.wButtons |= XINPUT_GAMEPAD_B;
+      if (has(wgi::GamepadButtons::X)) pad.wButtons |= XINPUT_GAMEPAD_X;
+      if (has(wgi::GamepadButtons::Y)) pad.wButtons |= XINPUT_GAMEPAD_Y;
+      auto axis = [](double v) {
+        if (v > 1.0) v = 1.0;
+        if (v < -1.0) v = -1.0;
+        return static_cast<SHORT>(v * 32767.0);
+      };
+      pad.sThumbLX = axis(r.LeftThumbstickX());
+      pad.sThumbLY = axis(r.LeftThumbstickY());
+      pad.sThumbRX = axis(r.RightThumbstickX());
+      pad.sThumbRY = axis(r.RightThumbstickY());
+      auto trig = [](double v) {
+        if (v > 1.0) v = 1.0;
+        if (v < 0.0) v = 0.0;
+        return static_cast<BYTE>(v * 255.0);
+      };
+      pad.bLeftTrigger = trig(r.LeftTrigger());
+      pad.bRightTrigger = trig(r.RightTrigger());
+      states[found].Gamepad = pad;
+      available[found] = true;
+      ++found;
+    }
+    if (found) return found;
+  } catch (...) {
+  }
+  try {
+    const auto pads = wgi::RawGameController::RawGameControllers();
+    for (unsigned i = 0; i < pads.Size() && found < 4; ++i) {
+      const auto pad_dev = pads.GetAt(i);
+      const unsigned nb = pad_dev.ButtonCount();
+      const unsigned ns = pad_dev.SwitchCount();
+      const unsigned na = pad_dev.AxisCount();
+      std::vector<uint8_t> buttons(nb);
+      std::vector<wgi::GameControllerSwitchPosition> switches(ns);
+      std::vector<double> axes(na);
+      // C++/WinRT array_view<bool> over a byte buffer: bool is 1 byte.
+      pad_dev.GetCurrentReading(
+          winrt::array_view<bool>(reinterpret_cast<bool*>(buttons.data()),
+                                  reinterpret_cast<bool*>(buttons.data()) + nb),
+          switches, axes);
+      XINPUT_GAMEPAD pad{};
+      static const WORD k_map[] = {
+          XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_X,
+          XINPUT_GAMEPAD_Y, XINPUT_GAMEPAD_LEFT_SHOULDER,
+          XINPUT_GAMEPAD_RIGHT_SHOULDER, XINPUT_GAMEPAD_BACK,
+          XINPUT_GAMEPAD_START, XINPUT_GAMEPAD_LEFT_THUMB,
+          XINPUT_GAMEPAD_RIGHT_THUMB};
+      for (unsigned k = 0; k < nb && k < 10; ++k)
+        if (buttons[k]) pad.wButtons |= k_map[k];
+      if (ns > 0) {
+        using pos = wgi::GameControllerSwitchPosition;
+        const auto p = switches[0];
+        if (p == pos::Up || p == pos::UpLeft || p == pos::UpRight)
+          pad.wButtons |= XINPUT_GAMEPAD_DPAD_UP;
+        if (p == pos::Down || p == pos::DownLeft || p == pos::DownRight)
+          pad.wButtons |= XINPUT_GAMEPAD_DPAD_DOWN;
+        if (p == pos::Left || p == pos::UpLeft || p == pos::DownLeft)
+          pad.wButtons |= XINPUT_GAMEPAD_DPAD_LEFT;
+        if (p == pos::Right || p == pos::UpRight || p == pos::DownRight)
+          pad.wButtons |= XINPUT_GAMEPAD_DPAD_RIGHT;
+      }
+      auto axis = [&](unsigned k, bool invert) -> SHORT {
+        if (k >= na) return 0;
+        double v = axes[k] * 2.0 - 1.0;  // RawGameController axes are 0..1
+        if (invert) v = -v;
+        if (v > 1.0) v = 1.0;
+        if (v < -1.0) v = -1.0;
+        return static_cast<SHORT>(v * 32767.0);
+      };
+      pad.sThumbLX = axis(0, false);
+      pad.sThumbLY = axis(1, true);
+      pad.sThumbRX = axis(2, false);
+      pad.sThumbRY = axis(3, true);
+      auto trig = [&](unsigned k) -> BYTE {
+        if (k >= na) return 0;
+        double v = axes[k];
+        if (v > 1.0) v = 1.0;
+        if (v < 0.0) v = 0.0;
+        return static_cast<BYTE>(v * 255.0);
+      };
+      pad.bLeftTrigger = trig(4);
+      pad.bRightTrigger = trig(5);
+      states[found].Gamepad = pad;
+      available[found] = true;
+      ++found;
+    }
+  } catch (...) {
+  }
+  return found;
+}
+
 void poll_host_gamepads(XINPUT_STATE* pad0_out, bool* pad0_ok_out,
                         bool starting_guest = false, bool* activity_out = nullptr,
                         dashboard_pad_selection* selection = nullptr) {
@@ -605,6 +727,10 @@ void poll_host_gamepads(XINPUT_STATE* pad0_out, bool* pad0_ok_out,
     if (!available[idx]) continue;
     ++count;
     if (first < 0) first = static_cast<int>(idx);
+  }
+  if (count == 0) {
+    count = poll_winrt_gamepads(states, available);
+    if (count) first = 0;
   }
   if (selection) *selection = {first, count};
   if (pad0_out) *pad0_out = first >= 0 ? states[first] : XINPUT_STATE{};
