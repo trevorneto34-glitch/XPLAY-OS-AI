@@ -241,7 +241,7 @@ export default function App() {
       gameName: targetGame.title,
       name: newModName.trim(),
       fileName: cleanFile,
-      installPath: `D:\\Tiramisu\\Mods\\${targetGame.id}\\${cleanFile}`,
+      installPath: `D:\\XPLAY OS\\Mods\\${targetGame.id}\\${cleanFile}`,
       author: 'LocalDevKit',
       version: '1.0.0',
       category: newModCategory,
@@ -607,7 +607,7 @@ export default function App() {
         <TiramisuWindow
           title="Xbox Dev Mode Storage & Partition Manager"
           subtitle={`${storageMetrics.usedGb} GB Used · ${storageMetrics.freeGb} GB Free of ${storageMetrics.totalTb} TB Total`}
-          systemPath="E:\DevelopmentFiles & D:\Tiramisu"
+          systemPath="E:\DevelopmentFiles & D:\XPLAY OS"
           onClose={() => setShowStorageWindow(false)}
           maxWidthClass="max-w-4xl"
         >
@@ -817,7 +817,7 @@ export default function App() {
        * ========================================================================== */}
       {showDevAccountWindow && (
         <TiramisuWindow
-          title="Tiramisu Xbox Dev Mode Sandbox & Package Manager"
+          title="XPLAY OS Xbox Dev Mode Workspace"
           subtitle={`Active Sandbox: ${devSettings.sandboxId} · Hardware: ${devSettings.consoleModel}`}
           systemPath="ms-appx:///Tiramisu.UWP/"
           onClose={() => setShowDevAccountWindow(false)}
@@ -827,14 +827,14 @@ export default function App() {
             <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/10 flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3.5">
                 <img
-                  src="/assets/tiramisu/avatar_bear.png"
-                  alt="Tiramisu Developer Profile"
+                  src="/assets/xplay-os-mark.svg"
+                  alt="XPLAY OS Dev Mode Profile"
                   referrerPolicy="no-referrer"
                   className="w-12 h-12 rounded-full border border-white/20"
                 />
                 <div>
                   <div className="font-bold text-white text-base">
-                    Tiramisu DevKit Operator
+                    XPLAY OS Dev Mode Operator
                   </div>
                   <div className="text-xs font-mono text-[#cbbab5]">
                     Partner Center Dev Mode Activated · Exclusive Game Resources (13.5 GB)
