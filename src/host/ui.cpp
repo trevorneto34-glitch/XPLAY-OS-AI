@@ -772,13 +772,11 @@ void draw_top_specular_rim(float x, float y, float w, float rad, float alpha = 0
 
 void draw_surface(float x, float y, float w, float h, float rad = 12.0f,
                   bool focused = false) {
-  const float r = sc(std::min(rad, 16.0f));
+  // Flat, restrained SteamOS-style panels: square geometry, subtle contrast,
+  // no glossy mobile-card sheen. The caller's hitboxes and content stay intact.
+  const float r = sc(std::min(rad, 5.0f));
   fill_rrect(x, y, w, h, r, focused ? g_br_glass2 : g_br_glass);
-  if (motion::enabled(motion::glass)) {
-    const float sweep = .5f + .5f * std::sin(g_anim_time * .33f);
-    draw_top_specular_rim(x, y, w, r, .10f + sweep * .25f);
-  }
-  if (focused) stroke_rrect(x, y, w, h, r, g_br_accent, sc(3));
+  if (focused) stroke_rrect(x, y, w, h, r, g_br_accent, sc(2));
 }
 
 void draw_primary_control(float x, float y, float w, float h) {
@@ -1787,7 +1785,7 @@ void draw_library_screen() {
     if (act) {
       draw_primary_control(fx, fy, fw, sy(38.0f));
     } else if (hov) {
-      fill_rrect(fx, fy, fw, sy(38), sc(8), g_br_glass2);
+      fill_rrect(fx, fy, fw, sy(38), sc(4), g_br_glass2);
     }
     auto* ink = act ? g_br_ink : g_br_sub;
     draw_section_icon(i ? 13 : 17, fx + sx(14), fy + sy(8), ink);
@@ -1939,9 +1937,9 @@ void draw_library_screen() {
         const float rw = right_w - 2.0f * rpad;
         const bool sel = (i == g_usb_selected);
         const bool hov = !sel && ptr_in(rx, ry, rw, row_h - sy(6.0f));
-        fill_rrect(rx, ry, rw, row_h - sy(6.0f), sc(14.0f),
+        fill_rrect(rx, ry, rw, row_h - sy(6.0f), sc(4.0f),
                    sel ? g_br_glass2 : (hov ? g_br_glass2 : g_br_pill_bg));
-        stroke_rrect(rx, ry, rw, row_h - sy(6.0f), sc(14.0f),
+        stroke_rrect(rx, ry, rw, row_h - sy(6.0f), sc(4.0f),
                      sel ? g_br_white : g_br_border, sel ? sc(1.8f) : sc(1.0f));
         const auto& ui = g_usb_items[i];
         text_out_line(g_f_body, rx + sx(16.0f), ry + sy(4.0f), rw * 0.56f, sy(24.0f),
@@ -2018,7 +2016,7 @@ void draw_library_screen() {
       // Per-game Input Mode cycle button (auto / controller / kbm / pad2kbm)
       const float inp_x = right_x + sx(370.0f);
       const float inp_w = sx(184.0f);
-      fill_rrect(inp_x, by, inp_w, sy(40.0f), sc(8), g_br_glass2);
+      fill_rrect(inp_x, by, inp_w, sy(40.0f), sc(4), g_br_glass2);
       stroke_rrect(inp_x, by, inp_w, sy(40.0f), sc(8),
                    ptr_in(inp_x, by, inp_w, sy(40.0f)) ? g_br_white : g_br_border_hi,
                    sc(1.0f));
@@ -2032,7 +2030,7 @@ void draw_library_screen() {
       const float del_w = sx(184.0f);
       const bool dhov = ptr_in(del_x, by, del_w, sy(40.0f));
       if (gm.is_external) {
-        fill_rrect(del_x, by, del_w, sy(40.0f), sc(8), g_br_glass2);
+        fill_rrect(del_x, by, del_w, sy(40.0f), sc(4), g_br_glass2);
         stroke_rrect(del_x, by, del_w, sy(40.0f), sc(8),
                      dhov ? g_br_white : g_br_accent, sc(1.2f));
         text_out_line(g_f_small, del_x + sx(10.0f), by, del_w - sx(20.0f), sy(40.0f),
@@ -2056,7 +2054,7 @@ void draw_library_screen() {
       const float mod_x = right_x + sx(566.0f);
       const float mod_w = sx(188.0f);
       if (mod_x + mod_w <= right_x + right_w - sx(16.0f)) {
-        fill_rrect(mod_x, by, mod_w, sy(40.0f), sc(8), g_br_glass2);
+        fill_rrect(mod_x, by, mod_w, sy(40.0f), sc(4), g_br_glass2);
         stroke_rrect(mod_x, by, mod_w, sy(40.0f), sc(8),
                      ptr_in(mod_x, by, mod_w, sy(40.0f)) ? g_br_white : g_br_border_hi,
                      sc(1.0f));
@@ -3073,9 +3071,9 @@ void draw_tool_grid(float x, float w) {
     anim_scope enter(g_tab_t, motion::enabled(motion::stagger) ? .02f * i : 0.f,
                      .20f, 0, sy(14), .98f, b.x + b.w * .5f, b.y + b.h * .5f);
     if (!enter.visible) continue;
-    fill_rrect(b.x,b.y,b.w,b.h,sc(12),lit ? g_br_accent : g_br_glass);
+    fill_rrect(b.x,b.y,b.w,b.h,sc(4),lit ? g_br_accent : g_br_glass);
     if (focused && confirmed_here(b.x,b.y,b.w,b.h))
-      fill_rrect(b.x,b.y,b.w,b.h,sc(12),g_br_pill_bg);
+      fill_rrect(b.x,b.y,b.w,b.h,sc(4),g_br_pill_bg);
     auto* fg = lit ? g_br_ink : g_br_white;
     draw_section_icon(tool_icons[i], b.x + sx(20), b.y + sy(24), lit ? fg : g_br_accent, 42);
     const float tx = b.x + sx(82);
@@ -3188,8 +3186,8 @@ void draw_tools_screen() {
       const float rw = right_w - sx(36.0f);
       const bool sel = (i == g_tool_selected);
       if (sel || ptr_in(rx,ry,rw,trow_h-sy(5)))
-        fill_rrect(rx,ry,rw,trow_h-sy(5),sc(8),g_br_glass2);
-      if (sel) stroke_rrect(rx,ry,rw,trow_h-sy(5),sc(8),g_br_accent,sc(3));
+        fill_rrect(rx,ry,rw,trow_h-sy(5),sc(4),g_br_glass2);
+      if (sel) stroke_rrect(rx,ry,rw,trow_h-sy(5),sc(4),g_br_accent,sc(3));
       if (sel && confirmed_here(rx,ry,rw,trow_h-sy(5)))
         fill_rrect(rx,ry,rw,trow_h-sy(5),sc(8),g_br_pill_bg);
       text_out_line(g_f_body, rx + sx(14.0f), ry, rw * 0.35f, trow_h - sy(5.0f),
@@ -3312,15 +3310,15 @@ void draw_settings_screen() {
     if (is_focused_sb) {
       if (g_br_focus_glow) {
         stroke_rrect(x - sc(2.0f), y - sc(2.0f), w + sc(4.0f), h + sc(4.0f),
-                     sc(14.0f), g_br_focus_glow, sc(3.5f));
+                     sc(4.0f), g_br_focus_glow, sc(3.5f));
       }
       draw_primary_control(x, y, w, h);
     } else if (is_active_sec) {
-      fill_rrect(x, y, w, h, sc(12.0f), g_br_glass2);
-      stroke_rrect(x, y, w, h, sc(12.0f), g_br_accent, sc(1.3f));
+      fill_rrect(x, y, w, h, sc(4.0f), g_br_glass2);
+      stroke_rrect(x, y, w, h, sc(4.0f), g_br_accent, sc(1.3f));
       fill_rrect(x + sc(4.0f), y + sy(8.0f), sc(4.0f), h - sy(16.0f), sc(2.0f), g_br_accent);
     } else if (hov) {
-      fill_rrect(x, y, w, h, sc(8), g_br_glass2);
+      fill_rrect(x, y, w, h, sc(4), g_br_glass2);
     }
     draw_section_icon(i, x + sx(15), y + sy(13), is_focused_sb ? g_br_ink : g_br_sub, 24);
     text_out_line(g_f_nav, x + sx(54), y, w - sx(68), h,
@@ -3340,13 +3338,13 @@ void draw_settings_screen() {
   if (reset_focused) {
     if (g_br_focus_glow) {
       stroke_rrect(rbtn_x - sc(2.0f), rbtn_y - sc(2.0f), rbtn_w + sc(4.0f),
-                   rbtn_h + sc(4.0f), sc(14.0f), g_br_focus_glow, sc(3.5f));
+                   rbtn_h + sc(4.0f), sc(4.0f), g_br_focus_glow, sc(3.5f));
     }
     draw_primary_control(rbtn_x, rbtn_y, rbtn_w, rbtn_h);
-    stroke_rrect(rbtn_x, rbtn_y, rbtn_w, rbtn_h, sc(12.0f), g_br_white, sc(1.8f));
+    stroke_rrect(rbtn_x, rbtn_y, rbtn_w, rbtn_h, sc(4.0f), g_br_white, sc(1.8f));
   } else {
-    fill_rrect(rbtn_x, rbtn_y, rbtn_w, rbtn_h, sc(12.0f), g_br_glass2);
-    stroke_rrect(rbtn_x, rbtn_y, rbtn_w, rbtn_h, sc(12.0f),
+    fill_rrect(rbtn_x, rbtn_y, rbtn_w, rbtn_h, sc(4.0f), g_br_glass2);
+    stroke_rrect(rbtn_x, rbtn_y, rbtn_w, rbtn_h, sc(4.0f),
                  rhov ? g_br_white : g_br_border_hi, sc(1.0f));
   }
   if (g_controller_active) {
@@ -3389,9 +3387,9 @@ void draw_settings_screen() {
   }
   if (sample) {
     const float w = sx(176), h = sy(99), x = cx - w * .5f, y = cy - h * .5f;
-    fill_rrect(x,y,w,h,sc(8),g_br_ink);
-    draw_clipped_cover(sample,x,y,w,art_mode == 1 ? h * .68f : h,sc(8),1.f);
-    stroke_rrect(x,y,w,h,sc(8),g_br_border_hi,sc(1.5f));
+    fill_rrect(x,y,w,h,sc(4),g_br_ink);
+    draw_clipped_cover(sample,x,y,w,art_mode == 1 ? h * .68f : h,sc(4),1.f);
+    stroke_rrect(x,y,w,h,sc(4),g_br_border_hi,sc(1.5f));
   } else {
     draw_section_icon(section, cx - sc(46), cy - sc(46), g_br_accent, 92);
   }
@@ -3424,10 +3422,10 @@ void draw_settings_screen() {
     const float rh = row_h - sy(8);
     const bool sel = !sidebar_focused && i == g_set_selected;
     const bool hov = ptr_in(rx, ry, rw, rh);
-    fill_rrect(rx,ry,rw,rh,sc(10),sel || hov ? g_br_glass2 : g_br_glass);
-    if (sel) stroke_rrect(rx,ry,rw,rh,sc(10),g_br_accent,sc(3));
+    fill_rrect(rx,ry,rw,rh,sc(4),sel || hov ? g_br_glass2 : g_br_glass);
+    if (sel) stroke_rrect(rx,ry,rw,rh,sc(4),g_br_accent,sc(3));
     if (sel && confirmed_here(rx,ry,rw,rh))
-      fill_rrect(rx,ry,rw,rh,sc(10),g_br_pill_bg);
+      fill_rrect(rx,ry,rw,rh,sc(4),g_br_pill_bg);
     const float label_w = rw - sx(g_set_rows[i].is_int ? 350 : 264);
     const bool compact = group.row_count == settings_window;
     text_out_line(g_f_nav,rx + sx(26),has_scroll ? ry : ry + sy(compact ? 5 : 9),label_w,
