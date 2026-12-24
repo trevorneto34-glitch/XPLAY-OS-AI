@@ -81,7 +81,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
     'devportal' | 'scanner' | 'controller' | 'shadercache'
   >('devportal');
   const [scanLog, setScanLog] = useState<string[]>([
-    '[UWP.IO] Mounted D:\\Tiramisu\\Games (NTFS USB 3.2 Gen 1)',
+    '[UWP.IO] Mounted D:\\XPLAY OS\\Games (NTFS USB 3.2 Gen 1)',
     '[UWP.IO] Mounted E:\\DevelopmentFiles\\WindowsApps (Internal NVMe)',
     '[AppX] Verified 12 registered game manifests (0 corrupted)',
   ]);
@@ -402,7 +402,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                 Virtual FS Mod Loader
               </h1>
               <p className="text-xs text-[#9e9699] mt-0.5">
-                Select an installed title to manage D:\Tiramisu\Mods injection order
+                Select an installed title to manage D:\XPLAY OS\Mods injection order
               </p>
             </div>
 
