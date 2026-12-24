@@ -381,6 +381,36 @@ def headers_for(mod: str) -> list[str]:
 # is auditable instead of guessed.  (module-independent: these names belong to
 # one API each.)
 PINNED: dict[str, tuple[str, int, int, str]] = {
+    # run385: TLOU/Wallpaper named surface (Win32 headers, WINAPI stdcall;
+    # mask = pointer-arg bits for the x86 trap dispatcher).
+    "LocalLock": ("stdcall", 1, 0, "winbase.h LocalLock(HLOCAL)"),
+    "LocalUnlock": ("stdcall", 1, 0, "winbase.h LocalUnlock(HLOCAL)"),
+    "LocalFlags": ("stdcall", 1, 0, "winbase.h LocalFlags(HLOCAL)"),
+    "LocalHandle": ("stdcall", 1, 0, "winbase.h LocalHandle(LPCVOID)"),
+    "GetProfileIntW": ("stdcall", 3, 0x3, "winbase.h GetProfileIntW(LPCWSTR,LPCWSTR,INT)"),
+    "GetThreadUILanguage": ("stdcall", 0, 0, "winnls.h GetThreadUILanguage(void)"),
+    "SetThreadUILanguage": ("stdcall", 1, 0, "winnls.h SetThreadUILanguage(LANGID)"),
+    "DiscardVirtualMemory": ("stdcall", 3, 0x1, "memoryapi.h DiscardVirtualMemory(PVOID,SIZE_T,ULONG)"),
+    "IsTextUnicode": ("stdcall", 3, 0x5, "winbase.h IsTextUnicode(CONST VOID*,int,LPINT)"),
+    "SetMapperFlags": ("stdcall", 2, 0, "wingdi.h SetMapperFlags(HDC,DWORD)"),
+    "SetTextJustification": ("stdcall", 3, 0, "wingdi.h SetTextJustification(HDC,int,int)"),
+    "SetColorAdjustment": ("stdcall", 2, 0x2, "wingdi.h SetColorAdjustment(HDC,CONST COLORADJUSTMENT*)"),
+    "GetColorAdjustment": ("stdcall", 2, 0x2, "wingdi.h GetColorAdjustment(HDC,LPCOLORADJUSTMENT)"),
+    "DrawFrameControl": ("stdcall", 4, 0x2, "winuser.h DrawFrameControl(HDC,LPRECT,UINT,UINT)"),
+    "DrawStateA": ("stdcall", 10, 0x8, "winuser.h DrawStateA(HDC,HBRUSH,DRAWSTATEPROC,LPARAM,WPARAM,int,int,int,int,UINT)"),
+    "DrawStateW": ("stdcall", 10, 0x8, "winuser.h DrawStateW(HDC,HBRUSH,DRAWSTATEPROC,LPARAM,WPARAM,int,int,int,int,UINT)"),
+    "GrayStringA": ("stdcall", 9, 0x8, "winuser.h GrayStringA(HDC,HBRUSH,GRAYSTRINGPROC,LPARAM,int,int,int,int,int)"),
+    "GrayStringW": ("stdcall", 9, 0x8, "winuser.h GrayStringW(HDC,HBRUSH,GRAYSTRINGPROC,LPARAM,int,int,int,int,int)"),
+    "DuplicateIcon": ("stdcall", 2, 0, "winuser.h DuplicateIcon(HINSTANCE,HICON)"),
+    "CryptVerifyMessageSignature": ("stdcall", 7, 0x75, "wincrypt.h CryptVerifyMessageSignature(PCRYPT_VERIFY_MESSAGE_PARA,DWORD,const BYTE*,DWORD,BYTE*,DWORD*,PCCERT_CONTEXT*)"),
+    "CryptMsgGetParam": ("stdcall", 5, 0x18, "wincrypt.h CryptMsgGetParam(HCRYPTMSG,DWORD,DWORD,void*,DWORD*)"),
+    "CryptGetMessageCertificates": ("stdcall", 5, 0x8, "wincrypt.h CryptGetMessageCertificates(DWORD,HCRYPTPROV,DWORD,const BYTE*,DWORD)"),
+    "CM_Get_Device_ID_List_SizeA": ("stdcall", 3, 0x3, "cfgmgr32.h CM_Get_Device_ID_List_SizeA(PULONG,PCSTR,ULONG)"),
+    "CM_Get_Device_ID_List_SizeW": ("stdcall", 3, 0x3, "cfgmgr32.h CM_Get_Device_ID_List_SizeW(PULONG,PCWSTR,ULONG)"),
+    "CM_Get_Device_ID_ListA": ("stdcall", 4, 0x3, "cfgmgr32.h CM_Get_Device_ID_ListA(PCSTR,PZZSTR,ULONG,ULONG)"),
+    "CM_Get_Device_ID_ListW": ("stdcall", 4, 0x3, "cfgmgr32.h CM_Get_Device_ID_ListW(PCWSTR,PZZWSTR,ULONG,ULONG)"),
+    "SetupGetInfDriverStoreLocationA": ("stdcall", 6, 0x2F, "setupapi.h SetupGetInfDriverStoreLocationA(PCSTR,PSP_ALTPLATFORM_INFO,PCSTR,PSTR,DWORD,PDWORD)"),
+    "SetupGetInfDriverStoreLocationW": ("stdcall", 6, 0x2F, "setupapi.h SetupGetInfDriverStoreLocationW(PCWSTR,PSP_ALTPLATFORM_INFO,PCWSTR,PWSTR,DWORD,PDWORD)"),
     # run82: ICU ustring (unicode/ustring.h, U_EXPORT2 = __cdecl on Windows)
     # + IMM32 context verbs (Windows SDK imm.h, WINAPI = __stdcall).
     "u_strlen": ("cdecl", 1, 0, "ICU unicode/ustring.h u_strlen(const UChar*)"),

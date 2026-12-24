@@ -5568,6 +5568,40 @@ u32 TRT_GUEST_ABI trt_SystemFunction041(void* mem, u32 len, u32 flags) {
   return 0;
 }
 
+
+// IsTextUnicode (run 385, TLOU pattern named it os-fallback in 56 records):
+// the documented heuristic tests, no invented certainty. lpiResult carries
+// the IS_TEXT_UNICODE_* tests to run in and the ones that passed out;
+// nullptr means run all. Statistics/signature tests only -- the same tests
+// Wine's IsTextUnicode performs.
+int TRT_STDCALL trt_IsTextUnicode(const void* buf, int size, int* result) {
+  if (!buf || size <= 0) { trt_SetLastError(87); return 0; }
+  const u8* b = (const u8*)buf;
+  int tests = result ? *result : 0xFFFF;
+  if (!tests) tests = 0xFFFF;
+  int passed = 0;
+  // Signature: BOM / reversed BOM.
+  if (size >= 2 && b[0] == 0xFF && b[1] == 0xFE) passed |= 0x0001;
+  if (size >= 2 && b[0] == 0xFE && b[1] == 0xFF) passed |= 0x0002;
+  // Statistics over u16 units.
+  const int units = size / 2;
+  int hi_zero = 0, lo_zero = 0, controls = 0, printable = 0;
+  for (int i = 0; i < units; ++i) {
+    const u16 u = (u16)(b[2 * i] | (b[2 * i + 1] << 8));
+    if ((u >> 8) == 0 && (u & 0xFF)) ++hi_zero;
+    if ((u & 0xFF) == 0 && (u >> 8)) ++lo_zero;
+    if (u < 0x20 && u != 9 && u != 10 && u != 13) ++controls;
+    if (u >= 0x20 && u < 0x7F) ++printable;
+  }
+  if (units && hi_zero * 2 > units) passed |= 0x0004;   // ASCII16
+  if (units && lo_zero * 2 > units) passed |= 0x0008;   // REVERSE_ASCII16
+  if (units && controls == 0 && printable * 2 > units)
+    passed |= 0x0010;  // STATISTICS: mostly printable u16 units
+  passed &= tests;
+  if (result) *result = passed;
+  return passed ? 1 : 0;
+}
+
 int trt_bridge_register_registry(void) {
   static const trt_named_fn k_advapi32_fns[] = {
       {"RegOpenKeyExW", (void*)&trt_RegOpenKeyExW},
@@ -5821,6 +5855,7 @@ int trt_bridge_register_registry(void) {
       {"CryptContextAddRef", (void*)&trt_CryptContextAddRef},
       {"SystemFunction040", (void*)&trt_SystemFunction040},
       {"SystemFunction041", (void*)&trt_SystemFunction041},
+      {"IsTextUnicode", (void*)&trt_IsTextUnicode},
   };
   const int n_adv = (int)(sizeof(k_advapi32_fns) / sizeof(k_advapi32_fns[0]));
   trt_module_register("advapi32.dll", TRT_ROUTE_BUILTIN, k_advapi32_fns, n_adv);

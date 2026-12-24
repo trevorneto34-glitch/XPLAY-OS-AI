@@ -4563,6 +4563,126 @@ int TRT_STDCALL trt_DrawTextA(void* hdc, const char* text, int count,
 int TRT_STDCALL trt_DrawFocusRect(void* dc, const i32* r) {
   return r && trt_user32_dc_is_valid(dc) && trt_raster::focus_frame(dc, r[0], r[1], r[2], r[3]);
 }
+
+// Run 385 (TLOU pattern named DrawFrameControl/DrawStateW os-fallback in
+// 56 records; GrayStringA named by rFactor/UploadedGame; DuplicateIcon by
+// Wallpaper Engine): frame controls draw the real bevel + interior on the
+// DC raster via DrawEdge; DrawState/GrayString draw text through DrawText
+// (disabled state in gray), icons through the icon pool size.
+int TRT_STDCALL trt_DrawEdge(void* dc, i32* rect, u32 edge, u32 flags);
+int TRT_STDCALL trt_DrawFrameControl(void* dc, i32* rect, u32 type, u32 state) {
+  if (!rect || !trt_user32_dc_is_valid(dc)) return 0;
+  if (type > 5) { trt_SetLastError(87); return 0; }  // DFC_CAPTION..DFC_POPUPMENU
+  i32 rc[4] = {rect[0], rect[1], rect[2], rect[3]};
+  if (rc[0] >= rc[2] || rc[1] >= rc[3]) return 0;
+  const bool pushed = (state & 0x0200u) != 0;   // DFCS_PUSHED
+  const bool flat = (state & 0x4000u) != 0;     // DFCS_FLAT
+  const bool mono = (state & 0x8000u) != 0;     // DFCS_MONO
+  // Interior: button face (checked radio/check fills darker).
+  u32 face = 0xC8D0D4u;
+  if (state & 0x0400u) face = 0xFFFFFFu;        // DFCS_CHECKED interior
+  if (mono) face = 0xFFFFFFu;
+  trt_raster::fill(dc, rc[0], rc[1], rc[2], rc[3], face);
+  if (flat) {
+    trt_raster::frame(dc, rc[0], rc[1], rc[2], rc[3], 0x808080u, 1);
+    return 1;
+  }
+  // BDR_RAISED (5) normally, BDR_SUNKEN (10) when pushed; BF_RECT|BF_SOFT.
+  return trt_DrawEdge(dc, rc, pushed ? 10u : 5u, 0x000Fu);  // BF_RECT
+}
+extern "C" u32 TRT_GUEST_ABI trt_SetTextColor(void* hdc, u32 color);
+extern "C" u32 TRT_GUEST_ABI trt_GetTextColor(void* hdc);
+static int draw_state_text(void* dc, const void* text, int count, int x,
+                           int y, int cx, int cy, u32 flags, bool wide) {
+  i32 rc[4] = {x, y, x + (cx > 0 ? cx : 4096), y + (cy > 0 ? cy : 64)};
+  const bool disabled = (flags & 0x0020u) != 0;  // DSS_DISABLED
+  u32 prev = 0;
+  if (disabled) prev = trt_SetTextColor(dc, 0x00808080u);
+  const u32 fmt = ((flags & 0x000Fu) == 1u) ? 0x00000800u /*DT_NOPREFIX*/ : 0;
+  int r;
+  if (wide) {
+    r = trt_DrawTextW(dc, (u16*)text, count, rc, fmt);
+  } else {
+    r = trt_DrawTextA(dc, (const char*)text, count, rc, fmt);
+  }
+  if (disabled) trt_SetTextColor(dc, prev);
+  return r ? 1 : 0;
+}
+int TRT_STDCALL trt_DrawStateW(void* dc, void* brush, void* proc, u64 data,
+                               u64 wdata, int x, int y, int cx, int cy,
+                               u32 flags) {
+  (void)brush; (void)proc;
+  if (!dc || !trt_user32_dc_is_valid(dc)) return 0;
+  const u32 kind = flags & 0x000Fu;
+  if (kind == 1 || kind == 2) {  // DST_TEXT / DST_PREFIXTEXT
+    if (!data) return 0;
+    return draw_state_text(dc, (const void*)(uintptr_t)data,
+                           wdata ? (int)wdata : -1, x, y, cx, cy, flags, true);
+  }
+  if (kind == 3) {  // DST_ICON
+    int w = 32, h = 32;
+    if (data && (uintptr_t)data != 0x00030001ull)
+      trt_user32_icon_size((void*)(uintptr_t)data, &w, &h);
+    trt_raster::frame(dc, x, y, x + (cx > 0 ? cx : w), y + (cy > 0 ? cy : h),
+                      (flags & 0x20u) ? 0x808080u : 0x404040u, 1);
+    return 1;
+  }
+  trt_SetLastError(50);  // DST_BITMAP/DST_COMPLEX not drawn here, named
+  LOG("user32: DrawState kind not text/icon -> FALSE (named, not faked)");
+  return 0;
+}
+int TRT_STDCALL trt_DrawStateA(void* dc, void* brush, void* proc, u64 data,
+                               u64 wdata, int x, int y, int cx, int cy,
+                               u32 flags) {
+  (void)brush; (void)proc;
+  if (!dc || !trt_user32_dc_is_valid(dc)) return 0;
+  const u32 kind = flags & 0x000Fu;
+  if (kind == 1 || kind == 2) {
+    if (!data) return 0;
+    return draw_state_text(dc, (const void*)(uintptr_t)data,
+                           wdata ? (int)wdata : -1, x, y, cx, cy, flags, false);
+  }
+  return trt_DrawStateW(dc, brush, proc, data, wdata, x, y, cx, cy, flags);
+}
+int TRT_STDCALL trt_GrayStringW(void* dc, void* brush, void* proc, u64 data,
+                                int count, int x, int y, int cx, int cy) {
+  (void)brush;
+  if (!dc || !trt_user32_dc_is_valid(dc)) return 0;
+  if (proc) {  // callback form: guest draws itself; not invoked from host
+    trt_SetLastError(50);
+    LOG("user32: GrayString callback form -> FALSE (named, not faked)");
+    return 0;
+  }
+  if (!data) return 0;
+  return draw_state_text(dc, (const void*)(uintptr_t)data, count, x, y, cx,
+                         cy, 0x0020u | 1u, true);
+}
+int TRT_STDCALL trt_GrayStringA(void* dc, void* brush, void* proc, u64 data,
+                                int count, int x, int y, int cx, int cy) {
+  (void)brush;
+  if (!dc || !trt_user32_dc_is_valid(dc)) return 0;
+  if (proc) {
+    trt_SetLastError(50);
+    LOG("user32: GrayString callback form -> FALSE (named, not faked)");
+    return 0;
+  }
+  if (!data) return 0;
+  return draw_state_text(dc, (const void*)(uintptr_t)data, count, x, y, cx,
+                         cy, 0x0020u | 1u, false);
+}
+void* TRT_STDCALL trt_DuplicateIcon(void* inst, void* icon) {
+  (void)inst;
+  if (!icon) { trt_SetLastError(87); return nullptr; }
+  int w = 32, h = 32;
+  if ((uintptr_t)icon != 0x00030001ull &&
+      !trt_user32_icon_size(icon, &w, &h)) {
+    trt_SetLastError(1402);  // ERROR_INVALID_CURSOR_HANDLE
+    return nullptr;
+  }
+  void* copy = trt_user32_icon_alloc(w, h);
+  if (!copy) trt_SetLastError(8);
+  return copy;
+}
 int TRT_STDCALL trt_DrawEdge(void* dc, i32* rect, u32 edge, u32 flags) {
   if (!rect || !trt_user32_dc_is_valid(dc)) return 0;
   // Rectangular BDR_OUTER / BDR_INNER bevels. Diagonal and soft styles
@@ -7739,6 +7859,12 @@ static const trt_named_fn k_u32_gap_fns[] = {
   {"DrawTextExW", (void*)&trt_DrawTextExW},
   {"DrawTextExA", (void*)&trt_DrawTextExA},
   {"DrawFocusRect", (void*)&trt_DrawFocusRect},
+  {"DrawFrameControl", (void*)&trt_DrawFrameControl},
+  {"DrawStateW", (void*)&trt_DrawStateW},
+  {"DrawStateA", (void*)&trt_DrawStateA},
+  {"GrayStringW", (void*)&trt_GrayStringW},
+  {"GrayStringA", (void*)&trt_GrayStringA},
+  {"DuplicateIcon", (void*)&trt_DuplicateIcon},
   {"GetWindowInfo", (void*)&trt_GetWindowInfo},
   {"GetScrollInfo", (void*)&trt_GetScrollInfo},
   {"SetScrollInfo", (void*)&trt_SetScrollInfo},

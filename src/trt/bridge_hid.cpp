@@ -2783,6 +2783,123 @@ int trt_hid_try_open(const u16* path, void** handle_out) {
   return 1;
 }
 
+// Run 385 (TLOU pattern named CM_Get_Device_ID_List{,_Size}W and
+// SetupGetInfDriverStoreLocationW os-fallback in 80 records):
+// CM_Get_Device_ID_List over the same present-device universe as the rest
+// of this bridge (HTREE root + present HID devices). FILTER_NONE lists
+// all, FILTER_ENUMERATOR matches the enumerator prefix, FILTER_SERVICE
+// and the relation filters have no members here (empty list, success --
+// nothing invented). There is no driver store, so
+// SetupGetInfDriverStoreLocation answers ERROR_FILE_NOT_FOUND.
+int hid_id_list_match(const char* id, const char* filter, u32 flags) {
+  if (flags == 0) return 1;                       // FILTER_NONE
+  if (flags == 1) {                               // FILTER_ENUMERATOR
+    if (!filter || !filter[0]) return 0;
+    u32 i = 0;
+    for (; filter[i]; ++i) {
+      char a = id[i], b = filter[i];
+      if (a >= 'a' && a <= 'z') a -= 32;
+      if (b >= 'a' && b <= 'z') b -= 32;
+      if (a != b) return 0;
+    }
+    return id[i] == '\\' || id[i] == 0;
+  }
+  return 0;  // SERVICE / EJECT / REMOVAL / POWER / BUS relations: none here
+}
+int hid_id_list_collect(const char* filter, u32 flags, char (*ids)[96],
+                        int max_ids) {
+  int n = 0;
+  const char* root = "HTREE\\ROOT\\0";
+  if (n < max_ids && hid_id_list_match(root, filter, flags)) {
+    snprintf(ids[n], 96, "%s", root); ++n;
+  }
+  for (int i = 0; i < kHidDeviceCount && n < max_ids; ++i) {
+    if (!hid_device_present(i)) continue;
+    u16 wid[96];
+    hid_device_id(i, wid, 96);
+    char id[96];
+    int j = 0;
+    for (; wid[j] && j < 95; ++j) id[j] = (char)(u8)wid[j];
+    id[j] = 0;
+    if (hid_id_list_match(id, filter, flags)) {
+      snprintf(ids[n], 96, "%s", id); ++n;
+    }
+  }
+  return n;
+}
+i32 TRT_GUEST_ABI hid_CM_Get_Device_ID_List_SizeA(u32* out_len,
+                                                  const char* filter,
+                                                  u32 flags) {
+  if (!out_len) return (i32)kCrInvalidPointer;
+  if (flags & ~0x3Fu) return 0x04;  // CR_INVALID_FLAG
+  char ids[16][96];
+  const int n = hid_id_list_collect(filter, flags, ids, 16);
+  u32 total = 1;
+  for (int i = 0; i < n; ++i) total += (u32)strlen(ids[i]) + 1;
+  *out_len = total;
+  return (i32)kCrSuccess;
+}
+i32 TRT_GUEST_ABI hid_CM_Get_Device_ID_List_SizeW(u32* out_len,
+                                                  const u16* filter,
+                                                  u32 flags) {
+  char f[128];
+  hid_wide_to_ascii(filter, f, sizeof(f));
+  return hid_CM_Get_Device_ID_List_SizeA(out_len, filter ? f : nullptr,
+                                         flags);
+}
+i32 TRT_GUEST_ABI hid_CM_Get_Device_ID_ListA(const char* filter, char* buf,
+                                             u32 buf_len, u32 flags) {
+  if (flags & ~0x3Fu) return 0x04;
+  char ids[16][96];
+  const int n = hid_id_list_collect(filter, flags, ids, 16);
+  u32 need = 1;
+  for (int i = 0; i < n; ++i) need += (u32)strlen(ids[i]) + 1;
+  if (!buf || buf_len < need) return (i32)kCrBufferSmall;
+  u32 pos = 0;
+  for (int i = 0; i < n; ++i) {
+    const u32 len = (u32)strlen(ids[i]) + 1;
+    memcpy(buf + pos, ids[i], len);
+    pos += len;
+  }
+  buf[pos] = 0;
+  return (i32)kCrSuccess;
+}
+i32 TRT_GUEST_ABI hid_CM_Get_Device_ID_ListW(const u16* filter, u16* buf,
+                                             u32 buf_len, u32 flags) {
+  if (flags & ~0x3Fu) return 0x04;
+  char f[128];
+  hid_wide_to_ascii(filter, f, sizeof(f));
+  char ids[16][96];
+  const int n = hid_id_list_collect(filter ? f : nullptr, flags, ids, 16);
+  u32 need = 1;
+  for (int i = 0; i < n; ++i) need += (u32)strlen(ids[i]) + 1;
+  if (!buf || buf_len < need) return (i32)kCrBufferSmall;
+  u32 pos = 0;
+  for (int i = 0; i < n; ++i) {
+    for (u32 j = 0; ids[i][j]; ++j) buf[pos++] = (u16)(u8)ids[i][j];
+    buf[pos++] = 0;
+  }
+  buf[pos] = 0;
+  return (i32)kCrSuccess;
+}
+int TRT_GUEST_ABI trt_SetupGetInfDriverStoreLocationW(
+    const u16* file, void* alt_platform, const u16* locale, u16* buf,
+    u32 buf_size, u32* required) {
+  (void)file; (void)alt_platform; (void)locale; (void)buf; (void)buf_size;
+  if (required) *required = 0;
+  hid_set_error(2);  // ERROR_FILE_NOT_FOUND: no driver store on console
+  return 0;
+}
+int TRT_GUEST_ABI trt_SetupGetInfDriverStoreLocationA(
+    const char* file, void* alt_platform, const char* locale, char* buf,
+    u32 buf_size, u32* required) {
+  (void)file; (void)alt_platform; (void)locale; (void)buf; (void)buf_size;
+  if (required) *required = 0;
+  hid_set_error(2);
+  return 0;
+}
+
+
 int trt_bridge_register_hid(void) {
   static const trt_named_fn k_hid_fns[] = {
       {"HidD_GetHidGuid", (void*)&trt_HidD_GetHidGuid},
@@ -2862,6 +2979,10 @@ int trt_bridge_register_hid(void) {
       {"SetupGetIntField", (void*)&trt_SetupGetIntField},
       {"SetupGetLineTextW", (void*)&trt_SetupGetLineTextW},
       {"SetupGetLineTextA", (void*)&trt_SetupGetLineTextA},
+      {"SetupGetInfDriverStoreLocationW",
+       (void*)&trt_SetupGetInfDriverStoreLocationW},
+      {"SetupGetInfDriverStoreLocationA",
+       (void*)&trt_SetupGetInfDriverStoreLocationA},
       {"CM_Locate_DevNodeA", (void*)&hid_CM_Locate_DevNodeA},
       {"CM_Locate_DevNodeW", (void*)&hid_CM_Locate_DevNodeW},
       {"CM_Get_Parent", (void*)&hid_CM_Get_Parent},
@@ -2876,6 +2997,10 @@ int trt_bridge_register_hid(void) {
       {"CM_Get_Child", (void*)&hid_CM_Get_Child},
       {"CM_Get_Sibling", (void*)&hid_CM_Get_Sibling},
       {"CM_Get_Device_ID_Size", (void*)&hid_CM_Get_Device_ID_Size},
+      {"CM_Get_Device_ID_List_SizeW", (void*)&hid_CM_Get_Device_ID_List_SizeW},
+      {"CM_Get_Device_ID_ListW", (void*)&hid_CM_Get_Device_ID_ListW},
+      {"CM_Get_Device_ID_List_SizeA", (void*)&hid_CM_Get_Device_ID_List_SizeA},
+      {"CM_Get_Device_ID_ListA", (void*)&hid_CM_Get_Device_ID_ListA},
   };
   static const trt_named_fn k_cfgmgr32_fns[] = {
       {"CM_Locate_DevNodeA", (void*)&hid_CM_Locate_DevNodeA},
@@ -2893,6 +3018,10 @@ int trt_bridge_register_hid(void) {
       {"CM_Get_Child", (void*)&hid_CM_Get_Child},
       {"CM_Get_Sibling", (void*)&hid_CM_Get_Sibling},
       {"CM_Get_Device_ID_Size", (void*)&hid_CM_Get_Device_ID_Size},
+      {"CM_Get_Device_ID_List_SizeW", (void*)&hid_CM_Get_Device_ID_List_SizeW},
+      {"CM_Get_Device_ID_ListW", (void*)&hid_CM_Get_Device_ID_ListW},
+      {"CM_Get_Device_ID_List_SizeA", (void*)&hid_CM_Get_Device_ID_List_SizeA},
+      {"CM_Get_Device_ID_ListA", (void*)&hid_CM_Get_Device_ID_ListA},
   };
   trt_module_register("hid.dll", TRT_ROUTE_BUILTIN, k_hid_fns,
                       (int)(sizeof(k_hid_fns) / sizeof(k_hid_fns[0])));

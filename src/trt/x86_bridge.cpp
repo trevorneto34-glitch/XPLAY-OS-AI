@@ -8520,6 +8520,14 @@ static uint32_t lookup_ptr_mask(x86_context* ctx, const char* module,
             sym_eq(symbol, "WritePrivateProfileStringW")) P(0xF);
         if (sym_eq(symbol, "GetPrivateProfileIntA") ||
             sym_eq(symbol, "GetPrivateProfileIntW")) P(0xB);
+        if (sym_eq(symbol, "GetPrivateProfileIntA") ||
+            sym_eq(symbol, "GetPrivateProfileIntW")) P(0xB);
+        // Run 385 kernel32 surface.
+        if (sym_eq(symbol, "GetProfileIntW")) P(0x3);
+        if (sym_eq(symbol, "DiscardVirtualMemory")) P(0x1);
+        if (sym_eq(symbol, "LocalLock") || sym_eq(symbol, "LocalUnlock") ||
+            sym_eq(symbol, "LocalFlags") || sym_eq(symbol, "LocalHandle"))
+            P(0);
         if (sym_eq(symbol, "WaitForMultipleObjects")) P(0x1);
     }
     if (mod_eq(module, "user32")) {
@@ -8547,6 +8555,13 @@ static uint32_t lookup_ptr_mask(x86_context* ctx, const char* module,
         if (sym_eq(symbol, "LoadAcceleratorsA") ||
             sym_eq(symbol, "LoadAcceleratorsW")) P(0x2);
         if (sym_eq(symbol, "CreateIcon")) P(0x60);
+        if (sym_eq(symbol, "CreateIcon")) P(0x60);
+        // Run 385: rect/text/data pointer args (handles unmasked).
+        if (sym_eq(symbol, "DrawFrameControl")) P(0x2);
+        if (sym_eq(symbol, "DrawStateA") || sym_eq(symbol, "DrawStateW") ||
+            sym_eq(symbol, "GrayStringA") || sym_eq(symbol, "GrayStringW"))
+            P(0x8);
+        if (sym_eq(symbol, "DuplicateIcon")) P(0);
         if (sym_eq(symbol, "TranslateAcceleratorA") ||
             sym_eq(symbol, "TranslateAcceleratorW")) P(0x4);
         if (sym_eq(symbol, "wsprintfA") || sym_eq(symbol, "wsprintfW")) P(0x3);

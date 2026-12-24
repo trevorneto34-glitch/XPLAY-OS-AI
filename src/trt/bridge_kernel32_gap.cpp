@@ -7042,6 +7042,59 @@ u64 TRT_STDCALL trt_LocalSize(void* p) {
   return trt_HeapSize(nullptr, 0, p);
 }
 
+// Run 385 (TLOU code1 pattern, 62 bad launches, named LocalLock/LocalUnlock
+// os-fallback in 56 records; Wallpaper Engine named GetThreadUILanguage +
+// DiscardVirtualMemory): LocalAlloc here is LMEM_FIXED-shaped (handle ==
+// pointer, see trt_LocalAlloc), so LocalLock returns the handle itself and
+// LocalUnlock is the fixed-memory FALSE + ERROR_NOT_LOCKED real Windows
+// gives. LocalFlags reports LMEM_FIXED with lock count 0; LocalHandle is
+// the identity on a fixed handle.
+void* TRT_STDCALL trt_LocalLock(void* h) {
+  if (!h) { trt_SetLastError(87u); return nullptr; }
+  return h;
+}
+int TRT_STDCALL trt_LocalUnlock(void* h) {
+  if (!h) { trt_SetLastError(87u); return 0; }
+  trt_SetLastError(158u);  // ERROR_NOT_LOCKED (fixed memory)
+  return 0;
+}
+u32 TRT_STDCALL trt_LocalFlags(void* h) {
+  if (!h) return 0x8000u;  // LMEM_INVALID_HANDLE
+  return 0;                // LMEM_FIXED, lock count 0
+}
+void* TRT_STDCALL trt_LocalHandle(void* p) { return p; }
+
+// GetProfileIntW: the wide twin of GetProfileIntA over win.ini.
+u32 TRT_STDCALL trt_GetProfileIntW(const u16* app, const u16* key, int def) {
+  static const u16 k_win_ini[] = {'w','i','n','.','i','n','i',0};
+  return trt_GetPrivateProfileIntW(app, key, def, k_win_ini);
+}
+
+// Thread UI language: the guest runs en-US (GetUserDefaultUILanguage
+// already answers 0x0409); SetThreadUILanguage records the caller's choice
+// and returns it, GetThreadUILanguage answers the recorded value.
+static u16 g_thread_ui_lang = 0x0409u;
+u16 TRT_STDCALL trt_GetThreadUILanguage(void) { return g_thread_ui_lang; }
+u16 TRT_STDCALL trt_SetThreadUILanguage(u16 lang) {
+  if (lang) g_thread_ui_lang = lang;
+  return g_thread_ui_lang;
+}
+
+// DiscardVirtualMemory: contents of the range become undefined, pages stay
+// committed. Preserving the bytes is inside "undefined"; touching a guest
+// range of arbitrary size from the host is not. Validate like Windows
+// (flags must be 0, range non-empty) and log the discard.
+int TRT_STDCALL trt_DiscardVirtualMemory(void* base, u64 size, u32 flags) {
+  if (!base || !size || flags) { trt_SetLastError(87u); return 0; }
+  char line[112];
+  snprintf(line, sizeof(line),
+           "kernel32: DiscardVirtualMemory base=%p size=%llu (contents "
+           "undefined, pages stay committed)",
+           base, (unsigned long long)size);
+  LOG(line);
+  return 1;
+}
+
 static const trt_named_fn k_gap_fns[] = {
   {"IsWow64Process", (void*)&trt_IsWow64Process},
   {"IsWow64Process2", (void*)&trt_IsWow64Process2},
@@ -7080,6 +7133,11 @@ static const trt_named_fn k_gap_fns[] = {
   {"LocalReAlloc", (void*)&trt_LocalReAlloc},
   {"LocalFree", (void*)&trt_LocalFree},
   {"LocalSize", (void*)&trt_LocalSize},
+  {"LocalLock", (void*)&trt_LocalLock},
+  {"LocalUnlock", (void*)&trt_LocalUnlock},
+  {"LocalFlags", (void*)&trt_LocalFlags},
+  {"LocalHandle", (void*)&trt_LocalHandle},
+  {"DiscardVirtualMemory", (void*)&trt_DiscardVirtualMemory},
   {"AddAtomA", (void*)&trt_AddAtomA},
   {"AddAtomW", (void*)&trt_AddAtomW},
   {"FindAtomA", (void*)&trt_FindAtomA},
@@ -7118,6 +7176,8 @@ static const trt_named_fn k_gap_fns[] = {
   {"GetTimeFormatW", (void*)&trt_GetTimeFormatW},
   {"GetTimeFormatA", (void*)&trt_GetTimeFormatA},
   {"GetUserDefaultUILanguage", (void*)&trt_GetUserDefaultUILanguage},
+  {"GetThreadUILanguage", (void*)&trt_GetThreadUILanguage},
+  {"SetThreadUILanguage", (void*)&trt_SetThreadUILanguage},
   {"GetSystemDefaultUILanguage", (void*)&trt_GetSystemDefaultUILanguage},
   {"GetThreadLocale", (void*)&trt_GetThreadLocale},
   {"SetThreadLocale", (void*)&trt_SetThreadLocale},
@@ -7149,6 +7209,7 @@ static const trt_named_fn k_gap_fns[] = {
   {"GetVolumeInformationA", (void*)&trt_GetVolumeInformationA},
   {"GetProfileStringA", (void*)&trt_GetProfileStringA},
   {"GetProfileIntA", (void*)&trt_GetProfileIntA},
+  {"GetProfileIntW", (void*)&trt_GetProfileIntW},
   {"WriteProfileStringA", (void*)&trt_WriteProfileStringA},
   {"GlobalAddAtomA", (void*)&trt_GlobalAddAtomA},
   {"GlobalAddAtomW", (void*)&trt_GlobalAddAtomW},

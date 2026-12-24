@@ -595,6 +595,10 @@ struct dc_selection {
   u32 layout;          // SetLayout flags
   u32 brush_color;     // SetDCBrushColor, for the DC_BRUSH stock object
   u32 pen_color;       // SetDCPenColor
+  u32 mapper_flags;    // SetMapperFlags (0 = default, 1 = match aspect)
+  i32 just_extra;      // SetTextJustification extra space
+  i32 just_breaks;     // SetTextJustification break count
+  u8 color_adj[24];    // COLORADJUSTMENT (caSize=24); zero = defaults
   bool used;
 };
 constexpr int GDI_MAX_DC_STATE = 32;
@@ -3287,6 +3291,65 @@ u32 TRT_GUEST_ABI trt_GetTextAlign(void* hdc) {
   trt_dc_text_state st;
   if (!dc_text_state(hdc, &st)) return (u32)-1;  // GDI_ERROR
   return st.text_align;
+}
+
+// Run 385 (TLOU pattern named SetMapperFlags/SetColorAdjustment/
+// SetTextJustification os-fallback in 56 records): per-DC state setters
+// stored in dc_selection, previous value returned, invalid DC answers
+// GDI_ERROR/FALSE the way real GDI does. Text justification is recorded
+// state (the raster text path does not spread break chars yet -- named
+// here, not faked as applied).
+u32 TRT_GUEST_ABI trt_SetMapperFlags(void* hdc, u32 flags) {
+  if (!trt_user32_dc_is_valid(hdc)) return (u32)-1;  // GDI_ERROR
+  std::lock_guard<std::mutex> lk(g_sel_mu);
+  dc_selection* s = dc_sel(hdc, true);
+  if (!s) return (u32)-1;
+  const u32 prev = s->mapper_flags;
+  s->mapper_flags = flags & 1u;
+  return prev;
+}
+int TRT_GUEST_ABI trt_SetTextJustification(void* hdc, i32 extra, i32 breaks) {
+  if (!trt_user32_dc_is_valid(hdc)) return 0;
+  std::lock_guard<std::mutex> lk(g_sel_mu);
+  dc_selection* s = dc_sel(hdc, true);
+  if (!s) return 0;
+  s->just_extra = extra;
+  s->just_breaks = breaks;
+  return 1;
+}
+int TRT_GUEST_ABI trt_SetColorAdjustment(void* hdc, const void* adj) {
+  if (!trt_user32_dc_is_valid(hdc) || !adj) return 0;
+  u16 ca_size = 0;
+  memcpy(&ca_size, adj, 2);
+  if (ca_size != 24) return 0;  // caSize must be sizeof(COLORADJUSTMENT)
+  std::lock_guard<std::mutex> lk(g_sel_mu);
+  dc_selection* s = dc_sel(hdc, true);
+  if (!s) return 0;
+  memcpy(s->color_adj, adj, 24);
+  return 1;
+}
+int TRT_GUEST_ABI trt_GetColorAdjustment(void* hdc, void* adj) {
+  if (!trt_user32_dc_is_valid(hdc) || !adj) return 0;
+  std::lock_guard<std::mutex> lk(g_sel_mu);
+  dc_selection* s = dc_sel(hdc, true);
+  if (!s) return 0;
+  if (s->color_adj[0] || s->color_adj[1]) {
+    memcpy(adj, s->color_adj, 24);
+  } else {
+    // Documented defaults: caSize=24, CA_NEGATIVE off, illuminant D65
+    // (10000), RGB gamma 25000, contrast/brightness/colorfulness 0,
+    // red/green/blue 0 (COLORADJUSTMENT defaults).
+    u8 def[24] = {};
+    def[0] = 24;
+    const u16 illum = 10000;
+    memcpy(def + 4, &illum, 2);
+    const u16 gamma = 25000;
+    memcpy(def + 6, &gamma, 2);   // caRedGamma
+    memcpy(def + 8, &gamma, 2);   // caGreenGamma
+    memcpy(def + 10, &gamma, 2);  // caBlueGamma
+    memcpy(adj, def, 24);
+  }
+  return 1;
 }
 
 // OBJ_* selectors GetCurrentObject accepts, answered from the real per-type
@@ -9576,6 +9639,10 @@ int trt_bridge_register_gdi(void) {
       {"SetBkColor", (void*)&trt_SetBkColor},
       {"SetTextAlign", (void*)&trt_SetTextAlign},
       {"GetTextAlign", (void*)&trt_GetTextAlign},
+      {"SetMapperFlags", (void*)&trt_SetMapperFlags},
+      {"SetTextJustification", (void*)&trt_SetTextJustification},
+      {"SetColorAdjustment", (void*)&trt_SetColorAdjustment},
+      {"GetColorAdjustment", (void*)&trt_GetColorAdjustment},
       {"GetCurrentObject", (void*)&trt_GetCurrentObject},
       {"GetTextExtentPointA", (void*)&trt_GetTextExtentPointA},
       {"GetTextExtentPointW", (void*)&trt_GetTextExtentPointW},

@@ -3594,6 +3594,155 @@ static void test_wineport_crt() {
           "run384 LoadAccelerators missing resource returns nullptr");
   }
 
+  // run385: TLOU (62 bad) + Wallpaper Engine (23 bad) named missing surface.
+  {
+    auto local_alloc = resolve_fn<void*(TRT_GUEST_ABI*)(u32, u64)>(
+        "kernel32.dll", "LocalAlloc");
+    auto local_lock = resolve_fn<void*(TRT_GUEST_ABI*)(void*)>(
+        "kernel32.dll", "LocalLock");
+    auto local_unlock = resolve_fn<int(TRT_GUEST_ABI*)(void*)>(
+        "kernel32.dll", "LocalUnlock");
+    auto local_flags = resolve_fn<u32(TRT_GUEST_ABI*)(void*)>(
+        "kernel32.dll", "LocalFlags");
+    auto local_free = resolve_fn<void*(TRT_GUEST_ABI*)(void*)>(
+        "kernel32.dll", "LocalFree");
+    void* mem = local_alloc ? local_alloc(0x40, 64) : nullptr;
+    check(mem && local_lock && local_lock(mem) == mem &&
+          local_flags && local_flags(mem) == 0 &&
+          local_unlock && local_unlock(mem) == 0,
+          "run385 LocalLock/Flags/Unlock fixed-memory semantics");
+    check(local_flags && local_flags(nullptr) == 0x8000u,
+          "run385 LocalFlags NULL is LMEM_INVALID_HANDLE");
+    if (mem && local_free) local_free(mem);
+    auto get_profile_w = resolve_fn<u32(TRT_GUEST_ABI*)(const u16*,
+        const u16*, int)>("kernel32.dll", "GetProfileIntW");
+    static const u16 k_app[] = {'r','u','n','3','8','5',0};
+    static const u16 k_key[] = {'n','o','p','e',0};
+    check(get_profile_w && get_profile_w(k_app, k_key, 4242) == 4242,
+          "run385 GetProfileIntW missing key returns default");
+    auto get_ui_lang = resolve_fn<u16(TRT_GUEST_ABI*)()>(
+        "kernel32.dll", "GetThreadUILanguage");
+    check(get_ui_lang && get_ui_lang() == 0x0409,
+          "run385 GetThreadUILanguage en-US");
+    auto discard = resolve_fn<int(TRT_GUEST_ABI*)(void*, u64, u32)>(
+        "kernel32.dll", "DiscardVirtualMemory");
+    static u8 page[4096];
+    check(discard && discard(page, sizeof(page), 0) == 1 &&
+          discard(page, sizeof(page), 1) == 0 && discard(nullptr, 1, 0) == 0,
+          "run385 DiscardVirtualMemory validation");
+    auto is_text_unicode = resolve_fn<int(TRT_GUEST_ABI*)(const void*, int,
+        int*)>("advapi32.dll", "IsTextUnicode");
+    static const u16 k_wide[] = {'H','e','l','l','o',0};
+    int itu = 0xFFFF;
+    check(is_text_unicode &&
+          is_text_unicode(k_wide, (int)sizeof(k_wide), &itu) == 1 &&
+          (itu & 0x0004),
+          "run385 IsTextUnicode detects ASCII16");
+    static const char k_ansi[] = "Hello world, plain ansi text here";
+    itu = 0xFFFF;
+    check(is_text_unicode &&
+          is_text_unicode(k_ansi, (int)sizeof(k_ansi), &itu) == 0,
+          "run385 IsTextUnicode rejects plain ANSI");
+    auto cm_size = resolve_fn<int(TRT_GUEST_ABI*)(u32*, const u16*, u32)>(
+        "cfgmgr32.dll", "CM_Get_Device_ID_List_SizeW");
+    auto cm_list = resolve_fn<int(TRT_GUEST_ABI*)(const u16*, u16*, u32, u32)>(
+        "cfgmgr32.dll", "CM_Get_Device_ID_ListW");
+    u32 cm_len = 0;
+    static u16 cm_buf[4096];
+    check(cm_size && cm_list && cm_size(&cm_len, nullptr, 0) == 0 &&
+          cm_len > 1 && cm_len <= 4096 &&
+          cm_list(nullptr, cm_buf, cm_len, 0) == 0 && cm_buf[0] == 'H',
+          "run385 CM_Get_Device_ID_ListW lists present devices");
+    u32 cm_small = 0;
+    check(cm_size && cm_size(&cm_small, nullptr, 0x8000) == 0x04,
+          "run385 CM_Get_Device_ID_List_SizeW bad flag CR_INVALID_FLAG");
+    auto setup_loc = resolve_fn<int(TRT_GUEST_ABI*)(const u16*, void*,
+        const u16*, u16*, u32, u32*)>(
+        "setupapi.dll", "SetupGetInfDriverStoreLocationW");
+    u32 req = 99;
+    check(setup_loc && setup_loc(k_app, nullptr, nullptr, cm_buf, 64,
+                                 &req) == 0 && req == 0,
+          "run385 SetupGetInfDriverStoreLocationW no driver store");
+    auto crypt_verify = resolve_fn<int(TRT_GUEST_ABI*)(const void*, u32,
+        const u8*, u32, u8*, u32*, void**)>(
+        "crypt32.dll", "CryptVerifyMessageSignature");
+    u32 pcb = 7; void* cert = (void*)(uintptr_t)1;
+    check(crypt_verify && crypt_verify(nullptr, 0, (const u8*)"x", 1,
+                                       nullptr, &pcb, &cert) == 0 &&
+          pcb == 0 && cert == nullptr,
+          "run385 CryptVerifyMessageSignature honest NO_SIGNER failure");
+    auto dup_icon = resolve_fn<void*(TRT_GUEST_ABI*)(void*, void*)>(
+        "user32.dll", "DuplicateIcon");
+    auto create_icon2 = resolve_fn<void*(TRT_GUEST_ABI*)(void*, int, int,
+        u8, u8, const u8*, const u8*)>("user32.dll", "CreateIcon");
+    auto destroy_icon2 = resolve_fn<int(TRT_GUEST_ABI*)(void*)>(
+        "user32.dll", "DestroyIcon");
+    static const u8 k_bits2[64] = {};
+    void* icon = create_icon2 ? create_icon2(nullptr, 16, 16, 1, 32,
+                                             k_bits2, k_bits2) : nullptr;
+    void* copy = (icon && dup_icon) ? dup_icon(nullptr, icon) : nullptr;
+    check(icon && copy && copy != icon,
+          "run385 DuplicateIcon allocates a distinct pool icon");
+    check(dup_icon && !dup_icon(nullptr, nullptr),
+          "run385 DuplicateIcon NULL rejected");
+    if (copy && destroy_icon2) destroy_icon2(copy);
+    if (icon && destroy_icon2) destroy_icon2(icon);
+    auto create_dc = resolve_fn<void*(TRT_GUEST_ABI*)(void*)>(
+        "gdi32.dll", "CreateCompatibleDC");
+    void* dc = create_dc ? create_dc(nullptr) : nullptr;
+    if (dc) {
+      auto set_mapper = resolve_fn<u32(TRT_GUEST_ABI*)(void*, u32)>(
+          "gdi32.dll", "SetMapperFlags");
+      check(set_mapper && set_mapper(dc, 1) == 0 && set_mapper(dc, 0) == 1,
+            "run385 SetMapperFlags stores and returns previous");
+      auto set_just = resolve_fn<int(TRT_GUEST_ABI*)(void*, int, int)>(
+          "gdi32.dll", "SetTextJustification");
+      check(set_just && set_just(dc, 10, 2) == 1,
+            "run385 SetTextJustification accepts");
+      auto set_adj = resolve_fn<int(TRT_GUEST_ABI*)(void*, const void*)>(
+          "gdi32.dll", "SetColorAdjustment");
+      auto get_adj = resolve_fn<int(TRT_GUEST_ABI*)(void*, void*)>(
+          "gdi32.dll", "GetColorAdjustment");
+      u8 adj[24] = {}; adj[0] = 24; adj[4] = 0x10; adj[5] = 0x27;
+      u8 adj_out[24] = {};
+      check(set_adj && get_adj && set_adj(dc, adj) == 1 &&
+            get_adj(dc, adj_out) == 1 && adj_out[0] == 24 &&
+            adj_out[4] == 0x10,
+            "run385 Set/GetColorAdjustment round-trip");
+      auto draw_frame = resolve_fn<int(TRT_GUEST_ABI*)(void*, i32*, u32,
+          u32)>("user32.dll", "DrawFrameControl");
+      i32 rc[4] = {0, 0, 40, 20};
+      check(draw_frame && draw_frame(dc, rc, 4, 0) == 1 &&
+            draw_frame(dc, rc, 99, 0) == 0,
+            "run385 DrawFrameControl draws, bad type rejected");
+      auto draw_state = resolve_fn<int(TRT_GUEST_ABI*)(void*, void*, void*,
+          u64, u64, int, int, int, int, u32)>("user32.dll", "DrawStateW");
+      check(draw_state && draw_state(dc, nullptr, nullptr,
+                                     (u64)(uintptr_t)k_wide, 0, 0, 24,
+                                     80, 16, 1) == 1,
+            "run385 DrawStateW DST_TEXT draws");
+      auto gray = resolve_fn<int(TRT_GUEST_ABI*)(void*, void*, void*, u64,
+          int, int, int, int, int)>("user32.dll", "GrayStringA");
+      check(gray && gray(dc, nullptr, nullptr, (u64)(uintptr_t)"Gray", -1,
+                         0, 44, 80, 16) == 1,
+            "run385 GrayStringA draws gray text");
+    }
+    check(trt_abi_arg_count("kernel32", "LocalLock") == 1 &&
+          trt_abi_arg_count("kernel32", "GetProfileIntW") == 3 &&
+          trt_abi_arg_count("kernel32", "DiscardVirtualMemory") == 3 &&
+          trt_abi_arg_count("advapi32", "IsTextUnicode") == 3 &&
+          trt_abi_arg_count("gdi32", "SetMapperFlags") == 2 &&
+          trt_abi_arg_count("user32", "DrawFrameControl") == 4 &&
+          trt_abi_arg_count("user32", "DrawStateW") == 10 &&
+          trt_abi_arg_count("user32", "GrayStringA") == 9 &&
+          trt_abi_arg_count("user32", "DuplicateIcon") == 2 &&
+          trt_abi_arg_count("crypt32", "CryptVerifyMessageSignature") == 7 &&
+          trt_abi_arg_count("cfgmgr32", "CM_Get_Device_ID_ListW") == 4 &&
+          trt_abi_arg_count("setupapi",
+                            "SetupGetInfDriverStoreLocationW") == 6,
+          "run385 ABI arity for new surface");
+  }
+
   // ---- PE32: trap-lane dispatch on a guest context ----
   x86_context ctx{};
   x86_cpu_init(&ctx);
