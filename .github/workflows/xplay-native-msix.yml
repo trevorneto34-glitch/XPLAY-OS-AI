@@ -50,7 +50,7 @@ jobs:
           sudo apt-get install -y \
             build-essential cmake ninja-build git git-lfs curl wget p7zip-full \
             python3 python3-pil pkg-config libssl-dev zlib1g-dev libxml2-dev \
-            libcurl4-openssl-dev libicu-dev uuid-dev libarchive-dev libvulkan-dev \
+            libcurl4-openssl-dev libicu-dev uuid-dev libarchive-dev libvulkan-dev mesa-vulkan-drivers \
             clang-19 llvm-19 lld-19 \
             mono-devel mono-utils libsdl2-dev \
             wine wine32:i386 winetricks xvfb cabextract msitools \
