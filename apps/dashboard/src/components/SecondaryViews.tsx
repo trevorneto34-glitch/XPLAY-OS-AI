@@ -113,7 +113,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
     return (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch min-h-[540px]">
         {/* Left Rail: Drive & Partition Filter */}
-        <aside className="lg:col-span-3 tiramisu-glass rounded-lg p-5 border border-white/10 flex flex-col justify-between gap-4">
+        <aside className="lg:col-span-3 xplay-glass rounded-lg p-5 border border-white/10 flex flex-col justify-between gap-4">
           <div className="space-y-4">
             <div className="px-1">
               <h1 className="text-[18px] font-bold tracking-tight text-white">
@@ -158,7 +158,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     }
                     className={`w-full flex items-center justify-between px-4 py-2.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
                       active
-                        ? 'tiramisu-pill-accent'
+                        ? 'xplay-pill-accent'
                         : 'text-[#d5cecc] hover:bg-white/[0.06] hover:text-white'
                     }`}
                   >
@@ -254,7 +254,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     <button
                       type="button"
                       onClick={() => onLaunchGame(inspectedGame)}
-                      className="tiramisu-pill-accent flex items-center gap-2.5 px-7 py-2.5 rounded-full text-sm font-bold text-[#171316] hover:brightness-105 cursor-pointer"
+                      className="xplay-pill-accent flex items-center gap-2.5 px-7 py-2.5 rounded-full text-sm font-bold text-[#171316] hover:brightness-105 cursor-pointer"
                     >
                       <Play className="w-4 h-4 fill-[#171316]" />
                       <span>Play</span>
@@ -263,7 +263,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     <button
                       type="button"
                       onClick={() => onToggleInstallGame(inspectedGame.id)}
-                      className="tiramisu-pill-accent flex items-center gap-2 px-6 py-2.5 rounded-full text-sm font-bold text-[#171316] hover:brightness-105 cursor-pointer"
+                      className="xplay-pill-accent flex items-center gap-2 px-6 py-2.5 rounded-full text-sm font-bold text-[#171316] hover:brightness-105 cursor-pointer"
                     >
                       <Download className="w-4 h-4" />
                       <span>Mount & Install ({inspectedGame.sizeGb} GB)</span>
@@ -311,7 +311,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
           )}
 
           {/* Game Cover Art Grid (Real cover art for all 12 games) */}
-          <div className="tiramisu-glass rounded-lg p-5 border border-white/10 flex-1">
+          <div className="xplay-glass rounded-lg p-5 border border-white/10 flex-1">
             {filteredLibraryGames.length === 0 ? (
               <div className="py-12 text-center">
                 <p className="text-sm text-[#b5aeb0]">
@@ -323,7 +323,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     onSearchChange('');
                     setLibraryFilter('all');
                   }}
-                  className="mt-3 px-4 py-2 rounded-full tiramisu-pill-accent text-xs font-bold cursor-pointer"
+                  className="mt-3 px-4 py-2 rounded-full xplay-pill-accent text-xs font-bold cursor-pointer"
                 >
                   Show All Games
                 </button>
@@ -395,7 +395,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
     return (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch min-h-[540px]">
         {/* Left Game Target Selector */}
-        <aside className="lg:col-span-4 tiramisu-glass rounded-lg p-5 border border-white/10 flex flex-col justify-between gap-4">
+        <aside className="lg:col-span-4 xplay-glass rounded-lg p-5 border border-white/10 flex flex-col justify-between gap-4">
           <div>
             <div className="px-1 mb-3">
               <h1 className="text-[18px] font-bold tracking-tight text-white">
@@ -447,7 +447,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
             <button
               type="button"
               onClick={() => onOpenInstallModWindow(activeModGame.id)}
-              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-full tiramisu-pill-accent text-xs font-bold cursor-pointer"
+              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-full xplay-pill-accent text-xs font-bold cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>Install Mod Package (.pak / .asi)</span>
@@ -456,7 +456,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
         </aside>
 
         {/* Right Load Order Table */}
-        <section className="lg:col-span-8 tiramisu-glass rounded-lg p-6 border border-white/10 flex flex-col justify-between gap-4">
+        <section className="lg:col-span-8 xplay-glass rounded-lg p-6 border border-white/10 flex flex-col justify-between gap-4">
           <div>
             <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-white/10">
               <div className="flex items-center gap-3.5">
@@ -485,7 +485,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                 <button
                   type="button"
                   onClick={() => onLaunchGame(activeModGame)}
-                  className="px-5 py-2 rounded-full tiramisu-pill-accent text-xs font-bold cursor-pointer flex items-center gap-1.5"
+                  className="px-5 py-2 rounded-full xplay-pill-accent text-xs font-bold cursor-pointer flex items-center gap-1.5"
                 >
                   <Play className="w-3.5 h-3.5 fill-current" />
                   <span>Launch with Mods</span>
@@ -497,12 +497,12 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
             {gameMods.length === 0 ? (
               <div className="py-16 text-center">
                 <p className="text-sm text-[#b5aeb0]">
-                  No mods registered in D:\Tiramisu\Mods\{activeModGame.id}\
+                  No mods registered in D:\XPLAY OS\Mods\{activeModGame.id}\
                 </p>
                 <button
                   type="button"
                   onClick={() => onOpenInstallModWindow(activeModGame.id)}
-                  className="mt-3 px-4 py-2 rounded-full tiramisu-pill-accent text-xs font-bold cursor-pointer"
+                  className="mt-3 px-4 py-2 rounded-full xplay-pill-accent text-xs font-bold cursor-pointer"
                 >
                   Mount First Mod Package
                 </button>
@@ -550,7 +550,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                         onClick={() => onToggleMod(mod.id)}
                         className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer min-w-[84px] ${
                           mod.enabled
-                            ? 'tiramisu-pill-accent'
+                            ? 'xplay-pill-accent'
                             : 'bg-white/10 text-[#b5aeb0] hover:text-white'
                         }`}
                       >
@@ -579,7 +579,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
     return (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch min-h-[540px]">
         {/* Left Rail: Xbox Dev Mode Utility Selector */}
-        <aside className="lg:col-span-3 tiramisu-glass rounded-lg p-5 border border-white/10 flex flex-col justify-between gap-4">
+        <aside className="lg:col-span-3 xplay-glass rounded-lg p-5 border border-white/10 flex flex-col justify-between gap-4">
           <div className="space-y-2">
             <div className="px-1 mb-3">
               <h1 className="text-[18px] font-bold tracking-tight text-white">
@@ -629,7 +629,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                   }
                   className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-left transition-colors cursor-pointer ${
                     active
-                      ? 'tiramisu-pill-accent'
+                      ? 'xplay-pill-accent'
                       : 'text-[#d5cecc] hover:bg-white/[0.06] hover:text-white'
                   }`}
                 >
@@ -661,7 +661,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
         </aside>
 
         {/* Right Utility Workspace */}
-        <section className="lg:col-span-9 tiramisu-glass rounded-lg p-6 border border-white/10 flex flex-col justify-between">
+        <section className="lg:col-span-9 xplay-glass rounded-lg p-6 border border-white/10 flex flex-col justify-between">
           {activeToolPane === 'devportal' && (
             <div className="space-y-5">
               <div className="flex items-center justify-between border-b border-white/10 pb-4">
@@ -676,7 +676,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                 <button
                   type="button"
                   onClick={onOpenNetworkWindow}
-                  className="px-4 py-2 rounded-full tiramisu-pill-accent text-xs font-bold cursor-pointer"
+                  className="px-4 py-2 rounded-full xplay-pill-accent text-xs font-bold cursor-pointer"
                 >
                   Configure Credentials
                 </button>
@@ -697,7 +697,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     }
                     className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
                       devSettings.devPortalHttps
-                        ? 'tiramisu-pill-accent'
+                        ? 'xplay-pill-accent'
                         : 'bg-white/10 text-white'
                     }`}
                   >
@@ -709,7 +709,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                   <div>
                     <div className="font-semibold text-white">SMB Network Share (DevelopmentFiles)</div>
                     <div className="text-xs font-mono text-[#9e9699] mt-0.5">
-                      \\192.168.1.84\DevelopmentFiles · Mapped to E:\ & D:\Tiramisu
+                      \\192.168.1.84\DevelopmentFiles · Mapped to E:\ & D:\XPLAY OS
                     </div>
                   </div>
                   <button
@@ -719,7 +719,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     }
                     className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
                       devSettings.smbShareEnabled
-                        ? 'tiramisu-pill-accent'
+                        ? 'xplay-pill-accent'
                         : 'bg-white/10 text-white'
                     }`}
                   >
@@ -731,7 +731,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                   <div>
                     <div className="font-semibold text-white">Local FTP Game Transfer Daemon</div>
                     <div className="text-xs font-mono text-[#9e9699] mt-0.5">
-                      ftp://xboxdev@192.168.1.84:{devSettings.ftpPort}/D/Tiramisu/Games
+                      ftp://xboxdev@192.168.1.84:{devSettings.ftpPort}/D/XPLAY OS/Games
                     </div>
                   </div>
                   <button
@@ -741,7 +741,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     }
                     className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
                       devSettings.ftpServerEnabled
-                        ? 'tiramisu-pill-accent'
+                        ? 'xplay-pill-accent'
                         : 'bg-white/10 text-white'
                     }`}
                   >
@@ -760,7 +760,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     UWP AppX & USB 3.2 Game Directory Scanner
                   </h2>
                   <p className="text-xs text-[#a8a0a3] mt-0.5">
-                    Scans D:\Tiramisu\Games and E:\DevelopmentFiles\WindowsApps for executables and cover art
+                    Scans D:\XPLAY OS\Games and E:\DevelopmentFiles\WindowsApps for executables and cover art
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -769,7 +769,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     onClick={() =>
                       setScanLog((prev) => [
                         ...prev,
-                        `[Scanner] Indexed D:\\Tiramisu\\Games — Found ${allGames.length} titles (412.6 GB verified)`,
+                        `[Scanner] Indexed D:\\XPLAY OS\\Games — Found ${allGames.length} titles (412.6 GB verified)`,
                       ])
                     }
                     className="px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer flex items-center gap-1.5"
@@ -780,7 +780,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                   <button
                     type="button"
                     onClick={onOpenRegisterPackageWindow}
-                    className="px-4 py-2 rounded-full tiramisu-pill-accent text-xs font-bold cursor-pointer"
+                    className="px-4 py-2 rounded-full xplay-pill-accent text-xs font-bold cursor-pointer"
                   >
                     + Register Manual Path
                   </button>
@@ -834,7 +834,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                             onClick={() => setSimulatedButton(btn)}
                             className={`px-3.5 py-2 rounded-full text-xs font-bold transition-colors cursor-pointer ${
                               isPressed
-                                ? 'tiramisu-pill-accent'
+                                ? 'xplay-pill-accent'
                                 : 'bg-white/10 text-white hover:bg-white/15'
                             }`}
                           >
@@ -893,7 +893,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                 <button
                   type="button"
                   onClick={onOpenStorageWindow}
-                  className="px-4 py-2 rounded-full tiramisu-pill-accent text-xs font-bold cursor-pointer"
+                  className="px-4 py-2 rounded-full xplay-pill-accent text-xs font-bold cursor-pointer"
                 >
                   Open Partition Manager Window
                 </button>
@@ -932,14 +932,14 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch min-h-[540px]">
       {/* Left Category List */}
-      <aside className="lg:col-span-3 tiramisu-glass rounded-lg p-5 border border-white/10 flex flex-col justify-between">
+      <aside className="lg:col-span-3 xplay-glass rounded-lg p-5 border border-white/10 flex flex-col justify-between">
         <div className="space-y-1.5">
           <div className="px-1 mb-3">
             <h1 className="text-[18px] font-bold tracking-tight text-white">
               System Settings
             </h1>
             <p className="text-xs text-[#9e9699] mt-0.5">
-              Tiramisu UWP Shell & Xbox Dev Mode Config
+              XPLAY OS UWP Shell & Xbox Dev Mode Config
             </p>
           </div>
 
@@ -961,7 +961,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                 }
                 className={`w-full flex items-center justify-between px-4 py-3 rounded-full text-xs font-bold transition-colors cursor-pointer ${
                   active
-                    ? 'tiramisu-pill-accent'
+                    ? 'xplay-pill-accent'
                     : 'text-[#d5cecc] hover:bg-white/[0.06] hover:text-white'
                 }`}
               >
@@ -972,13 +972,13 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
         </div>
 
         <div className="pt-3 border-t border-white/10 text-xs font-mono text-[#9e9699] px-1">
-          <div>BUILD: Tiramisu UWP 2.4.0</div>
+          <div>BUILD: XPLAY OS UWP 2.4.0</div>
           <div className="mt-0.5">ARCH: x86_64 · DirectX 12.2</div>
         </div>
       </aside>
 
       {/* Right Settings Rows */}
-      <section className="lg:col-span-9 tiramisu-glass rounded-lg p-6 border border-white/10 flex flex-col justify-between">
+      <section className="lg:col-span-9 xplay-glass rounded-lg p-6 border border-white/10 flex flex-col justify-between">
         {settingsCategory === 'sandbox' && (
           <div className="divide-y divide-white/10">
             <div className="pb-4">
@@ -1008,7 +1008,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     }
                     className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
                       devSettings.consoleModel === model
-                        ? 'tiramisu-pill-accent'
+                        ? 'xplay-pill-accent'
                         : 'text-[#d5cecc] hover:text-white'
                     }`}
                   >
@@ -1033,7 +1033,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     onClick={() => onUpdateDevSettings({ defaultGamesDrive: drv })}
                     className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
                       devSettings.defaultGamesDrive === drv
-                        ? 'tiramisu-pill-accent'
+                        ? 'xplay-pill-accent'
                         : 'text-[#d5cecc] hover:text-white'
                     }`}
                   >
@@ -1047,7 +1047,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
               <div>
                 <div className="text-sm font-semibold text-white">Auto-Mount USB 3.2 NTFS Media on Boot</div>
                 <div className="text-xs text-[#9e9699] mt-0.5">
-                  Automatically grants UWP broadFileSystemAccess permission to D:\Tiramisu
+                  Automatically grants UWP broadFileSystemAccess permission to D:\XPLAY OS
                 </div>
               </div>
               <button
@@ -1057,7 +1057,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                 }
                 className={`px-5 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
                   devSettings.autoMountUsb
-                    ? 'tiramisu-pill-accent'
+                    ? 'xplay-pill-accent'
                     : 'bg-white/10 text-white'
                 }`}
               >
@@ -1091,7 +1091,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     onClick={() => onUpdateDevSettings({ outputResolution: res })}
                     className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer tabular-nums ${
                       devSettings.outputResolution === res
-                        ? 'tiramisu-pill-accent'
+                        ? 'xplay-pill-accent'
                         : 'text-[#d5cecc] hover:text-white'
                     }`}
                   >
@@ -1116,7 +1116,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     onClick={() => onUpdateDevSettings({ refreshRateHz: hz })}
                     className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer tabular-nums ${
                       devSettings.refreshRateHz === hz
-                        ? 'tiramisu-pill-accent'
+                        ? 'xplay-pill-accent'
                         : 'text-[#d5cecc] hover:text-white'
                     }`}
                   >
@@ -1137,7 +1137,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                 type="button"
                 onClick={() => onUpdateDevSettings({ autoHdr: !devSettings.autoHdr })}
                 className={`px-5 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
-                  devSettings.autoHdr ? 'tiramisu-pill-accent' : 'bg-white/10 text-white'
+                  devSettings.autoHdr ? 'xplay-pill-accent' : 'bg-white/10 text-white'
                 }`}
               >
                 {devSettings.autoHdr ? 'Active' : 'Off'}
@@ -1170,7 +1170,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     onClick={() => onUpdateDevSettings({ controllerDeadzonePct: pct })}
                     className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer tabular-nums ${
                       devSettings.controllerDeadzonePct === pct
-                        ? 'tiramisu-pill-accent'
+                        ? 'xplay-pill-accent'
                         : 'text-[#d5cecc] hover:text-white'
                     }`}
                   >
@@ -1196,7 +1196,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                 }
                 className={`px-5 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
                   devSettings.controllerVibration
-                    ? 'tiramisu-pill-accent'
+                    ? 'xplay-pill-accent'
                     : 'bg-white/10 text-white'
                 }`}
               >
@@ -1231,7 +1231,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     aria-pressed={devSettings.motion === mode}
                     className={`px-4 py-1.5 rounded-full text-xs font-bold capitalize cursor-pointer ${
                       devSettings.motion === mode
-                        ? 'tiramisu-pill-accent'
+                        ? 'xplay-pill-accent'
                         : 'text-[#d5cecc] hover:text-white'
                     }`}
                   >
