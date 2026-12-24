@@ -332,7 +332,7 @@ export default function App() {
           maxWidthClass="max-w-3xl"
         >
           <div className="space-y-5">
-            <div className="rounded-2xl overflow-hidden aspect-[16/9] relative border border-white/12 bg-[#100e14]">
+            <div className="rounded-2xl overflow-hidden aspect-[16/9] relative border border-white/12 bg-[#100a24]">
               <img
                 src={launchingGame.heroImage}
                 alt={launchingGame.title}
@@ -859,7 +859,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="p-4 rounded-2xl bg-[#100e14] border border-white/10 space-y-2">
+            <div className="p-4 rounded-2xl bg-[#100a24] border border-white/10 space-y-2">
               <div className="text-xs font-bold text-[#a78bfa] uppercase tracking-wider">
                 Xbox Series X|S UWP WebView2 + DirectX 12 SwapChain Architecture
               </div>
