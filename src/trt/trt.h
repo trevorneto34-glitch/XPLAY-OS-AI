@@ -522,7 +522,9 @@ void gap_trace_record(const char* name);
 // delay-load thunk), "import:<mod>!<sym>" (static-import bind miss,
 // synthesized or hard-failed), "stub:<mod>!<sym>" (GetProcAddress handed
 // out a recorded/named-silent bridge fn), "synth-load:<mod>" (LoadLibrary
-// succeeded with a synthesized system-module handle) and the final
+// succeeded with a synthesized system-module handle), "gmh-fail:<leaf>"
+// (GetModuleHandle[A/W/Ex] probed a module that is not loaded -- the
+// exit-127 guest dies right after such a probe) and the final
 // "exit:via=<api>". The success entries exist because the exit-127
 // cluster exits with an EMPTY failure ring: the guest got stubs and
 // synthesized modules and died internally (Unity/Mono init), so the

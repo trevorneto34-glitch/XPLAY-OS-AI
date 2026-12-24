@@ -4112,6 +4112,10 @@ void* TRT_STDCALL trt_GetProcAddress(void* handle, const char* name) {
   return fn;
 }
 
+// e127log: host-side probes (the IL2CPP exception formatter asking for
+// GameAssembly.dll) must not write guest evidence into the ring.
+static thread_local bool t_gmh_record_suppress = false;
+
 void* TRT_STDCALL trt_GetModuleHandleW(const u16* name) {
   gap_trace_record("GetModuleHandleW");
   void* h = nullptr;
@@ -4143,7 +4147,20 @@ void* TRT_STDCALL trt_GetModuleHandleW(const u16* name) {
   snprintf(line, sizeof(line), "modtrace: GetModuleHandleW -> \"%.252s\" handle=%p",
            st_base, h);
   trt_core_log(line);
-  if (!h) err_ref_for_current_thread() = 126;  // ERROR_MOD_NOT_FOUND
+  if (!h) {
+    err_ref_for_current_thread() = 126;  // ERROR_MOD_NOT_FOUND
+    // e127log: Baldi on 0.2.71.0 exits 127 via ExitProcess right after
+    // GetModuleHandleW with only synth-load entries in the ring -- the
+    // probed module name was the missing evidence. Leaf only, like
+    // record_failed_load: no guest paths in telemetry. GetModuleHandleA
+    // and GetModuleHandleExW funnel through here, so one site covers all.
+    if (name && name[0] && !t_gmh_record_suppress &&
+        strcmp(st_base, "(null)") != 0) {
+      char entry[96];
+      snprintf(entry, sizeof(entry), "gmh-fail:%.64s", st_base);
+      trt_failed_gpa_record(entry);
+    }
+  }
   return h;
 }
 
@@ -8145,7 +8162,9 @@ extern "C" __attribute__((used)) void trt_raise_exception_sysv(
   if (code == 0xe06d7363u && ex.num_params >= 3 && ex.info[2] &&
       is_guest_exec_pc(ex.info[2]) && !s_formatting) {
     s_formatting = true;
+    t_gmh_record_suppress = true;
     void* ga = trt_GetModuleHandleA("GameAssembly.dll");
+    t_gmh_record_suppress = false;
     void* fmt = ga ? trt_GetProcAddress(ga, "il2cpp_format_exception") : nullptr;
     if (fmt) {
       static char buf[1536];

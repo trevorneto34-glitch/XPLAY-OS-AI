@@ -8466,7 +8466,14 @@ static uint32_t lookup_ptr_mask(x86_context* ctx, const char* module,
         if (sym_eq(symbol, "GetModuleFileNameA") || sym_eq(symbol, "GetModuleFileNameW")) P(0x2);
         if (sym_eq(symbol, "GetEnvironmentVariableA") || sym_eq(symbol, "GetEnvironmentVariableW")) P(0x3);
         if (sym_eq(symbol, "SetEnvironmentVariableA") || sym_eq(symbol, "SetEnvironmentVariableW")) P(0x3);
-        if (sym_eq(symbol, "MultiByteToWideChar") || sym_eq(symbol, "WideCharToMultiByte")) P(0x14);
+        if (sym_eq(symbol, "MultiByteToWideChar")) P(0x14);
+        // WideCharToMultiByte(cp, flags, src, srclen, dst, dstlen, def,
+        // used): def (arg 6) and used (arg 7) are guest pointers too.
+        // Sharing MultiByteToWideChar's 0x14 mask passed them as raw
+        // 32-bit VAs; codepage.cpp dereferences def[0] and writes *used,
+        // host-AVing x86 guests that pass either (Umineko/LISA/Undertale/
+        // deltarune-yellow/Batman host_fault tiramisu.exe+0x3b1022).
+        if (sym_eq(symbol, "WideCharToMultiByte")) P(0xD4);
         if (sym_eq(symbol, "OutputDebugStringA") || sym_eq(symbol, "OutputDebugStringW")) P(0x1);
         if (sym_eq(symbol, "GetSystemInfo") || sym_eq(symbol, "GetNativeSystemInfo") || sym_eq(symbol, "GetVersionExA") ||
             sym_eq(symbol, "GetVersionExW")) P(0x1);
@@ -9787,6 +9794,15 @@ static int x86_pe32_runtime(x86_context* ctx, const char* module,
                             : x86_read_cstr(ctx, args[0], name, sizeof(name))) {
                 h = x86_find_or_load_pe32(ctx, name, false, 0u, nullptr);
             }
+            if (!h && name[0]) {
+                // e127log: name the module the guest probed and missed;
+                // Unity exit-127 dies right after such a probe and the
+                // ring previously held no module name at all.
+                char entry[96];
+                snprintf(entry, sizeof(entry), "gmh-fail:%.64s",
+                         x86_mod_basename(name));
+                trt_failed_gpa_record(entry);
+            }
             *out = h;
             return 1;
         }
@@ -9812,6 +9828,12 @@ static int x86_pe32_runtime(x86_context* ctx, const char* module,
                 else x86_read_cstr(ctx, args[1], name, sizeof(name));
             }
             h = name[0] ? x86_find_or_load_pe32(ctx, name, false, 0u, nullptr) : ctx->image_va;
+        }
+        if (!h && name[0]) {
+            char entry[96];
+            snprintf(entry, sizeof(entry), "gmh-fail:%.64s",
+                     x86_mod_basename(name));
+            trt_failed_gpa_record(entry);
         }
         if (args[2]) x86_mem_write32(ctx, args[2], h);
         *out = h ? 1 : 0;

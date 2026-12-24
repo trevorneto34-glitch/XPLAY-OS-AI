@@ -303,6 +303,46 @@ static void test_pe32_variadic_bridge() {
   x86_cpu_reset(&ctx);
 }
 
+// WideCharToMultiByte's def (arg 6) and used (arg 7) are guest pointers.
+// The x86 pointer mask shared MultiByteToWideChar's 0x14 (src+dst only),
+// so a guest passing either handed the host a raw 32-bit VA and
+// codepage.cpp host-AVed dereferencing def[0] / writing *used
+// (host_fault tiramisu.exe+0x3b1022: Umineko, LISA, Undertale,
+// deltarune-yellow, Batman Arkham Origins). Through the trap dispatch,
+// like the variadic tests above: direct bridge calls always passed.
+static void test_pe32_widechar_def_used() {
+  x86_context ctx{};
+  x86_cpu_init(&ctx);
+  if (x86_mem_commit(&ctx, 0x10000, 0x10000) != 0) {
+    check(false, "PE32 WideCharToMultiByte test memory");
+    x86_cpu_reset(&ctx);
+    return;
+  }
+  const u32 stack = 0x1f000, src = 0x11000, dst = 0x12000;
+  const u32 def = 0x13000, used = 0x14000;
+  ctx.regs.esp = stack;
+  int nargs = -1, is_cdecl = -1;
+  // "A" + U+4E2D: unrepresentable in CP1252, so def is substituted and
+  // *used must be set -- both guest pointers get dereferenced host-side.
+  x86_mem_write16(&ctx, src, 'A');
+  x86_mem_write16(&ctx, src + 2, 0x4E2D);
+  x86_mem_write16(&ctx, src + 4, 0);
+  memcpy(ctx.mem.base + def, "#", 2);
+  x86_mem_write32(&ctx, used, 0x7FFFFFFFu);
+  const u32 words[] = {1252, 0, src, 0xFFFFFFFFu, dst, 64, def, used};
+  for (int i = 0; i < 8; ++i)
+    x86_mem_write32(&ctx, stack + 4 + 4 * i, words[i]);
+  memset(ctx.mem.base + dst, 0, 64);
+  const u32 rc = x86_dispatch_import(&ctx, -1, "kernel32",
+                                     "WideCharToMultiByte", &nargs,
+                                     &is_cdecl);
+  check(rc == 3 && nargs == 8 &&
+            strcmp((const char*)ctx.mem.base + dst, "A#") == 0 &&
+            x86_mem_read32(&ctx, used) == 1,
+        "PE32 WideCharToMultiByte def/used guest pointers translated");
+  x86_cpu_reset(&ctx);
+}
+
 static void test_pe32_wgl_proc_address() {
   x86_context ctx{};
   x86_cpu_init(&ctx);
@@ -6817,6 +6857,54 @@ static void test_e127_exit_diag_and_mono() {
                 ring_tail().find("exit:via=TerminateProcess") !=
                     std::string::npos,
             "e127log: self TerminateProcess records exit:via=TerminateProcess");
+    }
+    gap_trace_begin_launch();
+  }
+
+  // ---- (f) gmh-fail: GetModuleHandle misses name the probed module ----
+  // Baldi on 0.2.71.0: ExitProcess(127) right after GetModuleHandleW,
+  // ring holding only synth-load entries. The miss must be recorded,
+  // leaf-only; successes and the NULL-name form must not be.
+  {
+    auto ring_tail = []() {
+      char buf[32 * 128] = {};
+      trt_telemetry_failed_gpa_tail(buf, (int)sizeof(buf));
+      return std::string(buf);
+    };
+    auto gmha = resolve_fn<void*(TRT_STDCALL*)(const char*)>(
+        "kernel32.dll", "GetModuleHandleA");
+    check(gmha != nullptr, "e127log: GetModuleHandleA resolves for gmh-fail test");
+    if (gmha) {
+      gap_trace_begin_launch();
+      check(gmha("no_such_module_xyz.dll") == nullptr &&
+                ring_tail().find("gmh-fail:no_such_module_xyz.dll") !=
+                    std::string::npos,
+            "e127log: GetModuleHandleA miss recorded as gmh-fail:<leaf>");
+      check(gmha("C:\\games\\other_missing.dll") == nullptr &&
+                ring_tail().find("gmh-fail:other_missing.dll") !=
+                    std::string::npos &&
+                ring_tail().find("games") == std::string::npos,
+            "e127log: gmh-fail records the leaf only, no guest path");
+      check(gmha("kernel32.dll") != nullptr &&
+                ring_tail().find("gmh-fail:kernel32.dll") ==
+                    std::string::npos,
+            "e127log: GetModuleHandleA success is not recorded");
+      gmha(nullptr);
+      check(ring_tail().find("gmh-fail:(null)") == std::string::npos,
+            "e127log: GetModuleHandleA(NULL) records no gmh-fail");
+    }
+    auto gmhex = resolve_fn<int(TRT_STDCALL*)(u32, const u16*, void**)>(
+        "kernel32.dll", "GetModuleHandleExW");
+    check(gmhex != nullptr, "e127log: GetModuleHandleExW resolves for gmh-fail test");
+    if (gmhex) {
+      const u16 ex_name[] = {'e', 'x', '_', 'm', 'i', 's', 's', 'i', 'n',
+                             'g', '.', 'd', 'l', 'l', 0};
+      void* out = reinterpret_cast<void*>(uintptr_t(0x1));
+      gap_trace_begin_launch();
+      check(gmhex(0, ex_name, &out) == 0 && out == nullptr &&
+                ring_tail().find("gmh-fail:ex_missing.dll") !=
+                    std::string::npos,
+            "e127log: GetModuleHandleExW miss recorded as gmh-fail:<leaf>");
     }
     gap_trace_begin_launch();
   }
@@ -14899,6 +14987,7 @@ int main(int argc, char** argv) {
   }
   test_pe32_graphics_wide_arguments();
   test_pe32_variadic_bridge();
+  test_pe32_widechar_def_used();
   test_legacy_dispatch();
   test_pe32_wgl_proc_address();
   test_net_bridges();
