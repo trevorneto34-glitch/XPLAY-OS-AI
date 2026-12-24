@@ -4926,7 +4926,7 @@ void ui_steam_nav_left() {
   }
   if (g_steam_focus == steam_focus_zone::sidebar) return;
   if (g_steam_section == steam_section::library) {
-    if (g_steam_library.empty() || (g_steam_selected % 5) == 0) {
+    if (g_steam_library.empty() || (g_steam_selected % 4) == 0) {
       g_steam_focus = steam_focus_zone::sidebar;
       g_steam_sidebar_idx = 0;
       ui_sfx_move();
