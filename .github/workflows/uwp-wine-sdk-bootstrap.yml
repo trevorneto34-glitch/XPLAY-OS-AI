@@ -178,6 +178,18 @@ jobs:
           clang --version | head -1
           osslsigncode --version
 
+      - name: Build offline guest executable required by MSIX package
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang-19 llvm-19 lld-19
+          mkdir -p "$HOME/.local/bin" out/xplay-uwp/obj
+          ln -sf /usr/bin/lld-link-22 "$HOME/.local/bin/lld-link"
+          export PATH="/usr/local/bin:$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
+          tools/build-test.sh 2>&1 | tee out/xplay-uwp/obj/test.log
+          test -s tests/out/guest_hello.exe
+
       - name: Build Microsoft makemsix packer
         shell: bash
         run: |
