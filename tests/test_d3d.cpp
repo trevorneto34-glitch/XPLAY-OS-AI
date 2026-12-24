@@ -809,7 +809,7 @@ int main(int argc, char** argv) {
           {9, 9, 9, 9, 9}, {0xababababu, 0xcdcdcdcdu}};
       using fullscreen_desc_t = int (TRT_GUEST_ABI *)(void*, void*);
       CHECK(((fullscreen_desc_t)svt[19])(proxy_sc, fullscreen.fields) == 0 &&
-                fullscreen.fields[0] == 0 && fullscreen.fields[1] == 0 &&
+                fullscreen.fields[0] == 60 && fullscreen.fields[1] == 1 &&
                 fullscreen.fields[2] == 0 && fullscreen.fields[3] == 0 &&
                 fullscreen.fields[4] == 1,
             "GetFullscreenDesc writes Windowed at the Win32 ABI offset");
@@ -1656,11 +1656,16 @@ int main(int argc, char** argv) {
             trt_tfx_settings cam_off = cam_on;
             cam_off.disable_camera = 1;
             trt_gpu_set_tfx_config(&cam_off);
+            fprintf(stderr, "[diag] disable_camera: before frame 0 draw\\n");
             draw_scene_std_with_bounded_hud();
+            fprintf(stderr, "[diag] disable_camera: before frame 0 Present\\n");
             CHECK(((pres_t)svt[8])(tfx_sc, 2, 0) == 0, "tfx_p2_cam: disable_camera frame 0 succeeds");
+            fprintf(stderr, "[diag] disable_camera: frame 0 Present returned; before frame 1 draw\\n");
             draw_scene_std_with_bounded_hud();
+            fprintf(stderr, "[diag] disable_camera: before frame 1 Present\\n");
             g_last_tfx_desc = {};
             CHECK(((pres_t)svt[8])(tfx_sc, 2, 0) == 0, "tfx_p2_cam: disable_camera frame 1 succeeds");
+            fprintf(stderr, "[diag] disable_camera: frame 1 Present returned\\n");
             trt_tfx_camera_result res_dis{};
             trt_gpu_derive_tfx_camera_from_of(
                 of_pan.data(), ofw, ofh, iw, ih, ofw * 4u, nullptr, 0u, 0, 0, &res_dis);
