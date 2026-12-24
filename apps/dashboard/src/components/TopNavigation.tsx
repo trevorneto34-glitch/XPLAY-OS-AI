@@ -17,9 +17,9 @@ export function TopNavigation({ activeTab, onSelectTab, onOpenHome, onOpenNetwor
   return (
     <header className="app-bar">
       <div className="app-bar-inner">
-        <button type="button" className="wordmark" onClick={onOpenHome} aria-label="Tiramisu home">
-          <span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>
-          Tiramisu
+        <button type="button" className="wordmark" onClick={onOpenHome} aria-label="XPLAY OS home">
+          <span className="brand-mark" aria-hidden="true">X</span>
+          XPLAY OS
         </button>
         <nav className="app-nav" aria-label="Dashboard primary navigation">
           {NAV_ITEMS.map(([id, label]) => (
@@ -32,7 +32,7 @@ export function TopNavigation({ activeTab, onSelectTab, onOpenHome, onOpenNetwor
             <Wifi size={19} />
           </button>
           <button type="button" className="icon-action" onClick={onOpenArchModal} aria-label="Console details">
-            <img className="status-logo" src="/assets/tiramisu/avatar_bear.png" alt="" />
+            <span className="status-logo status-logo--xplay" aria-hidden="true">X</span>
           </button>
         </div>
       </div>
