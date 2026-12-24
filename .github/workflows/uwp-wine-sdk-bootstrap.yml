@@ -1,6 +1,8 @@
 name: UWP Wine and SDK bootstrap
 
 on:
+  push:
+    branches: [integration/xplay-os-shell]
   workflow_dispatch:
 
 permissions:
@@ -9,7 +11,7 @@ permissions:
 jobs:
   wine-sdk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 240
     env:
       WINEPREFIX: /home/runner/.cache/uwp-crossbuild/wine32
       WINEARCH: win32
@@ -20,6 +22,8 @@ jobs:
     steps:
       - name: Checkout XPLAY OS
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Install Wine 32-bit and SDK utilities
         shell: bash
@@ -153,6 +157,70 @@ jobs:
           test -f "$UWP_SDK_ROOT/Windows Kits/10/bin/$UWP_SDK_VERSION/x64/midlrt.exe" -o                -f "$UWP_SDK_ROOT/Windows Kits/10/bin/$UWP_SDK_VERSION/x86/midlrt.exe"
           test -f "$UWP_SDK_ROOT/cppwinrt/bin/cppwinrt.exe"
           echo "Wine + MSXML6 + xwin + Windows SDK tools validated." | tee -a uwp-dependencies.txt
+
+      - name: Install host build and MSIX packaging dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            autoconf automake libtool pkg-config cmake ninja-build \
+            libssl-dev libcurl4-openssl-dev zlib1g-dev osslsigncode \
+            python3-pil file zip unzip
+          sudo ln -sf /usr/bin/clang-22 /usr/local/bin/clang
+          sudo ln -sf /usr/bin/clang++-22 /usr/local/bin/clang++
+          sudo ln -sf /usr/bin/llvm-nm-22 /usr/local/bin/llvm-nm
+          sudo ln -sf /usr/bin/llvm-ar-22 /usr/local/bin/llvm-ar
+          sudo ln -sf /usr/bin/llvm-readobj-22 /usr/local/bin/llvm-readobj
+          sudo ln -sf /usr/bin/llvm-dlltool-22 /usr/local/bin/llvm-dlltool
+          sudo ln -sf /usr/bin/llvm-lib-22 /usr/local/bin/llvm-lib
+          sudo ln -sf /usr/bin/lld-link-22 /usr/local/bin/lld-link
+          clang --version | head -1
+          osslsigncode --version
+
+      - name: Build Microsoft makemsix packer
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/microsoft/msix-packaging.git "$HOME/msix-packaging"
+          cd "$HOME/msix-packaging"
+          ./makelinux.sh --pack --skip-samples --skip-tests
+          test -x .vs/bin/makemsix
+          mkdir -p "$HOME/.local/bin"
+          cp .vs/bin/makemsix "$HOME/.local/bin/makemsix"
+          chmod +x "$HOME/.local/bin/makemsix"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "LD_LIBRARY_PATH=$HOME/msix-packaging/.vs/lib:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+          "$HOME/.local/bin/makemsix" -?
+
+      - name: Build and package XPLAY OS UWP
+        shell: bash
+        env:
+          UWP_CROSSBUILD: /home/runner/uwp-crossbuild
+          SKIP_GATE: "1"
+          TRT_JOBS: "2"
+        run: |
+          set -euo pipefail
+          export PATH="/usr/local/bin:$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
+          mkdir -p out/xplay-uwp
+          tools/build-host.sh out/xplay-uwp
+          tools/pack.sh out/xplay-uwp
+          test -s out/xplay-uwp/XPLAY-OS.msix
+          test -s out/xplay-uwp/dev.cer
+          sha256sum out/xplay-uwp/XPLAY-OS.msix out/xplay-uwp/dev.cer | tee out/xplay-uwp/SHA256SUMS
+
+      - name: Upload XPLAY OS UWP package
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xplay-os-uwp-msix
+          path: |
+            out/xplay-uwp/*.msix
+            out/xplay-uwp/*.cer
+            out/xplay-uwp/SHA256SUMS
+            out/xplay-uwp/obj/test.log
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Upload bootstrap report
         if: always()
