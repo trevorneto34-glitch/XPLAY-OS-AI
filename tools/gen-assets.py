@@ -14,8 +14,15 @@ import sys
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-LOGO = os.path.join(HERE, "..", "package", "branding", "logo.png")
-BANNER = os.path.join(HERE, "..", "package", "branding", "banner.png")
+# XPLAY OS packaging can supply its own artwork without changing the
+# upstream Tiramisu source assets. Both paths are optional; defaults preserve
+# the upstream branding for standalone Tiramisu builds.
+LOGO = os.environ.get(
+    "XPLAY_LOGO", os.path.join(HERE, "..", "package", "branding", "logo.png")
+)
+BANNER = os.environ.get(
+    "XPLAY_BANNER", os.path.join(HERE, "..", "package", "branding", "banner.png")
+)
 if not os.path.exists(BANNER):
     BANNER = os.path.join(HERE, "..", "package", "branding", "banner.jpg")
 BG = (14, 17, 22, 255)  # #0E1116 — fallback opaque background
