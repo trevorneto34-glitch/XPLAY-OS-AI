@@ -1075,13 +1075,13 @@ nav_layout get_nav_layout() {
   nav_layout n{};
   const home_columns cols = get_home_columns();
   const float bumper_reserve = g_controller_active ? sx(48.0f) : 0.0f;
-  // XPLAY OS Big Picture: wide horizontal console navigation.
-  // The status island remains on the right; all five destinations are labelled.
-  n.nav_x = sx(48.0f);
-  n.nav_y = sy(26.0f);
-  n.nav_w = sx(700.0f);
-  n.nav_h = sy(54.0f);
-  n.tab_w = n.nav_w / (float)UI_TAB_COUNT;
+  // XPLAY OS original vertical navigation rail: full labels, controller-sized rows.
+  // The global rail owns the left edge; status remains in the upper-right island.
+  n.nav_x = sx(28.0f);
+  n.nav_y = sy(118.0f);
+  n.nav_w = sx(232.0f);
+  n.tab_w = sy(68.0f);
+  n.nav_h = n.tab_w * (float)UI_TAB_COUNT;
 
   SYSTEMTIME st{};
   GetLocalTime(&st);
@@ -1253,36 +1253,39 @@ void draw_top_navigation() {
   if (fabsf((float)target_tab - g_nav_pill_pos) < 0.005f)
     g_nav_pill_pos = (float)target_tab;
 
-  // XPLAY OS horizontal Big Picture navigation: readable destination names,
-  // a moving neon selection bar, and controller-friendly hit targets.
+  // XPLAY OS signature rail: five full-height destinations with a violet focus lane.
   {
-    anim_scope nav_a(g_intro_t, 0.00f, 0.30f, 0.0f, -sy(10.0f), 0.985f,
+    anim_scope nav_a(g_intro_t, 0.00f, 0.34f, -sx(18.0f), 0.0f, 0.985f,
                      nl.nav_x + nl.nav_w * 0.5f, nl.nav_y + nl.nav_h * 0.5f);
     if (nav_a.visible) {
-      fill_rrect(nl.nav_x, nl.nav_y, nl.nav_w, nl.nav_h, sc(5.0f), g_br_stm_panel);
-      stroke_rrect(nl.nav_x, nl.nav_y, nl.nav_w, nl.nav_h, sc(5.0f), g_br_stm_border, sc(1.0f));
+      fill_rrect(nl.nav_x, nl.nav_y, nl.nav_w, nl.nav_h, sc(14.0f), g_br_stm_panel);
+      stroke_rrect(nl.nav_x, nl.nav_y, nl.nav_w, nl.nav_h, sc(14.0f), g_br_stm_border, sc(1.0f));
       const wchar_t* labels[UI_TAB_COUNT] = {
           L"HOME", L"LIBRARY", L"STEAM", L"TOOLS", L"SETTINGS"};
-      const float cell_w = nl.tab_w;
-      const float selected_x = nl.nav_x + g_nav_pill_pos * cell_w;
-      const float glow_x = selected_x + sx(3.0f);
-      const float glow_y = nl.nav_y + sy(3.0f);
-      const float glow_h = nl.nav_h - sy(6.0f);
-      fill_rrect(glow_x, glow_y, cell_w - sx(6.0f), glow_h, sc(4.0f), g_br_stm_blue_dim);
-      stroke_rrect(glow_x, glow_y, cell_w - sx(6.0f), glow_h, sc(4.0f),
-                   g_br_stm_blue_hi, sc(1.2f));
-      fill_rrect(glow_x + sx(12.0f), nl.nav_y + nl.nav_h - sy(4.0f),
-                 cell_w - sx(30.0f), sy(2.0f), sc(1.0f), g_br_accent);
+      const float row_h = nl.tab_w;
+      const float selected_y = nl.nav_y + g_nav_pill_pos * row_h;
+      const float glow_x = nl.nav_x + sx(5.0f);
+      const float glow_y = selected_y + sy(4.0f);
+      const float glow_w = nl.nav_w - sx(10.0f);
+      const float glow_h = row_h - sy(8.0f);
+      fill_rrect(glow_x, glow_y, glow_w, glow_h, sc(9.0f), g_br_stm_blue_dim);
+      stroke_rrect(glow_x, glow_y, glow_w, glow_h, sc(9.0f), g_br_stm_blue_hi, sc(1.5f));
+      fill_rrect(glow_x + sx(3.0f), glow_y + sy(12.0f), sx(3.0f),
+                 glow_h - sy(24.0f), sc(1.5f), g_br_accent);
       for (int i = 0; i < UI_TAB_COUNT; ++i) {
-        const float x = nl.nav_x + i * cell_w;
+        const float y = nl.nav_y + i * row_h;
         const bool active = (target_tab == i);
-        const bool hovered = !active && ptr_in(x, nl.nav_y, cell_w, nl.nav_h);
+        const bool hovered = !active && ptr_in(nl.nav_x, y, nl.nav_w, row_h);
         if (hovered)
-          fill_rrect(x + sx(3.0f), nl.nav_y + sy(3.0f), cell_w - sx(6.0f),
-                     nl.nav_h - sy(6.0f), sc(4.0f), g_br_stm_panel_hi);
-        text_out_line(g_f_nav, x, nl.nav_y, cell_w, nl.nav_h, labels[i],
-                      active ? g_br_stm_white : (hovered ? g_br_white : g_br_sub),
+          fill_rrect(nl.nav_x + sx(5.0f), y + sy(4.0f), nl.nav_w - sx(10.0f),
+                     row_h - sy(8.0f), sc(9.0f), g_br_stm_panel_hi);
+        const wchar_t* glyphs[UI_TAB_COUNT] = {L"⌂", L"▦", L"◈", L"⚙", L"☷"};
+        text_out_line(g_f_h2, nl.nav_x + sx(16.0f), y, sx(34.0f), row_h,
+                      glyphs[i], active ? g_br_stm_blue_hi : g_br_dim,
                       DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+        text_out_line(g_f_nav, nl.nav_x + sx(58.0f), y, nl.nav_w - sx(72.0f), row_h,
+                      labels[i], active ? g_br_stm_white : (hovered ? g_br_white : g_br_sub),
+                      DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
       }
     }
   }
@@ -1524,8 +1527,8 @@ struct dashboard_box {
 };
 
 struct shelf_layout {
-  const float margin = sx(48);
-  const float width = g_w - 2 * margin;
+  const float margin = sx(288);
+  const float width = g_w - margin - sx(48);
   const float tile_w = (width - sx(48)) / 4;
   // Console-first Home: primary actions stay in a single horizontal command row.
   dashboard_box play{margin, sy(392), sx(176), sy(52)};
@@ -1848,7 +1851,7 @@ void draw_home_screen() {
 // SCREEN 2: LIBRARY (2-Pane Inspector + 4-Column Cover Art Grid)
 // ============================================================================
 void draw_library_screen() {
-  const float pad_x = sx(48.0f);
+  const float pad_x = sx(288.0f);
   const float top_y = sy(108.0f);
   const float full_w = g_w - 2.0f * pad_x;
   const float full_h = g_h - top_y - sy(54.0f);
@@ -2236,9 +2239,9 @@ struct steam_screen_layout {
 
 steam_screen_layout get_steam_layout() {
   steam_screen_layout l{};
-  l.sb_x = sx(48);
+  l.sb_x = sx(288);
   l.sb_y = sy(108.0f);
-  l.sb_w = sx(272.0f);
+  l.sb_w = sx(236.0f);
   l.sb_h = g_h - l.sb_y - sy(56);
   l.sb_pad = sx(22.0f);
   l.sb_inner_w = l.sb_w - 2.0f * l.sb_pad;
@@ -5937,10 +5940,10 @@ ui_click ui_hit_test(int x, int y) {
     return {ui_click_type::none, 0};
   }
 
-  // XPLAY OS horizontal Big Picture tabs share the renderer geometry.
+  // Global XPLAY OS vertical rail uses the same geometry as its renderer.
   const nav_layout nl = get_nav_layout();
   for (int i = 0; i < UI_TAB_COUNT; ++i) {
-    if (hits(nl.nav_x + i * nl.tab_w, nl.nav_y, nl.tab_w, nl.nav_h)) {
+    if (hits(nl.nav_x, nl.nav_y + i * nl.tab_w, nl.nav_w, nl.tab_w)) {
       return {ui_click_type::tab, i};
     }
   }
