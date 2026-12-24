@@ -1273,9 +1273,7 @@ void draw_top_navigation() {
     if (nav_a.visible) {
       fill_rrect(nl.nav_x, nl.nav_y, nl.nav_w, nl.nav_h, sc(13.0f), g_br_glass);
       stroke_rrect(nl.nav_x, nl.nav_y, nl.nav_w, nl.nav_h, sc(13.0f), g_br_border, sc(1.0f));
-      const wchar_t* marks[UI_TAB_COUNT] = {L"H", L"G", L"S", L"T", L"⚙"};
-      const wchar_t* names[UI_TAB_COUNT] = {
-          L"HOME", L"GAMES", L"STEAM", L"TOOLS", L"SETTINGS"};
+      const wchar_t* marks[UI_TAB_COUNT] = {L"H", L"L", L"S", L"T", L"C"};
       const float row_h = nl.tab_w;
       const float selected_y = nl.nav_y + g_nav_pill_pos * row_h;
       const float glow_x = nl.nav_x + sx(3.0f);
@@ -1294,12 +1292,6 @@ void draw_top_navigation() {
         text_out_line(g_f_nav, nl.nav_x, y, nl.nav_w, row_h, marks[i],
                       active ? g_br_ink : (hovered ? g_br_white : g_br_sub),
                       DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        if (active) {
-          // Keep the full section name visible in the page header area.
-          text_out_line(g_f_small, nl.nav_x + sx(48.0f), y + sy(4.0f),
-                        sx(110.0f), sy(20.0f), names[i], g_br_accent,
-                        DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-        }
       }
       if (g_controller_active) {
         text_out_line(g_f_small, nl.nav_x, nl.nav_y + nl.nav_h + sy(7.0f),
