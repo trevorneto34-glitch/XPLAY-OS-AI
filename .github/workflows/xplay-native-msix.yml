@@ -180,7 +180,7 @@ jobs:
           echo "$HOME/msix-packaging/.vs/lib" >> "$GITHUB_PATH"
           echo "LD_LIBRARY_PATH=$HOME/msix-packaging/.vs/lib:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
           ldd .vs/bin/makemsix
-          "$HOME/.local/bin/makemsix" --help
+          "$HOME/.local/bin/makemsix" -?
 
       - name: Validate complete UWP toolchain
         shell: bash
