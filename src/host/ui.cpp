@@ -772,15 +772,23 @@ void draw_top_specular_rim(float x, float y, float w, float rad, float alpha = 0
 
 void draw_surface(float x, float y, float w, float h, float rad = 12.0f,
                   bool focused = false) {
-  // Flat, restrained SteamOS-style panels: square geometry, subtle contrast,
-  // no glossy mobile-card sheen. The caller's hitboxes and content stay intact.
+  // XPLAY OS console surface: quiet graphite fill, precise edge and a restrained
+  // neon focus treatment. Geometry is shared with hit-testing and is unchanged.
   const float r = sc(std::min(rad, 5.0f));
-  fill_rrect(x, y, w, h, r, focused ? g_br_stm_panel_hi : g_br_glass);
-  if (focused) stroke_rrect(x, y, w, h, r, g_br_stm_blue_hi, sc(2));
+  fill_rrect(x, y, w, h, r, focused ? g_br_stm_panel_hi : g_br_stm_panel);
+  stroke_rrect(x, y, w, h, r,
+               focused ? g_br_stm_blue_hi : g_br_stm_border,
+               focused ? sc(2.0f) : sc(1.0f));
+  if (focused) {
+    fill_rrect(x + sc(2.0f), y + sy(10.0f), sc(3.0f),
+               std::max(sc(8.0f), h - sy(20.0f)), sc(1.5f), g_br_accent);
+  }
 }
 
 void draw_primary_control(float x, float y, float w, float h) {
-  fill_rrect(x, y, w, h, std::min(sc(6.0f), h * .5f), g_br_stm_blue);
+  const float r = std::min(sc(5.0f), h * .5f);
+  fill_rrect(x, y, w, h, r, g_br_stm_blue);
+  stroke_rrect(x, y, w, h, r, g_br_stm_blue_hi, sc(1.0f));
 }
 
 // Crisp Xbox Controller face button badge (ONLY drawn when controller active!)
@@ -1269,23 +1277,27 @@ void draw_top_navigation() {
     anim_scope nav_a(g_intro_t, 0.00f, 0.30f, 0.0f, -sy(10.0f), 0.985f,
                      nl.nav_x + nl.nav_w * 0.5f, nl.nav_y + nl.nav_h * 0.5f);
     if (nav_a.visible) {
-      fill_rrect(nl.nav_x, nl.nav_y, nl.nav_w, nl.nav_h, sc(8.0f), g_br_glass);
-      stroke_rrect(nl.nav_x, nl.nav_y, nl.nav_w, nl.nav_h, sc(8.0f), g_br_border, sc(1.0f));
+      fill_rrect(nl.nav_x, nl.nav_y, nl.nav_w, nl.nav_h, sc(5.0f), g_br_stm_panel);
+      stroke_rrect(nl.nav_x, nl.nav_y, nl.nav_w, nl.nav_h, sc(5.0f), g_br_stm_border, sc(1.0f));
       const wchar_t* labels[UI_TAB_COUNT] = {
           L"HOME", L"LIBRARY", L"STEAM", L"TOOLS", L"SETTINGS"};
       const float cell_w = nl.tab_w;
       const float selected_x = nl.nav_x + g_nav_pill_pos * cell_w;
-      const float glow_x = selected_x + sx(4.0f);
-      const float glow_y = nl.nav_y + sy(4.0f);
-      const float glow_h = nl.nav_h - sy(8.0f);
-      fill_rrect(glow_x, glow_y, cell_w - sx(8.0f), glow_h, sc(5.0f), g_br_stm_blue);
+      const float glow_x = selected_x + sx(3.0f);
+      const float glow_y = nl.nav_y + sy(3.0f);
+      const float glow_h = nl.nav_h - sy(6.0f);
+      fill_rrect(glow_x, glow_y, cell_w - sx(6.0f), glow_h, sc(4.0f), g_br_stm_blue_dim);
+      stroke_rrect(glow_x, glow_y, cell_w - sx(6.0f), glow_h, sc(4.0f),
+                   g_br_stm_blue_hi, sc(1.2f));
+      fill_rrect(glow_x + sx(12.0f), nl.nav_y + nl.nav_h - sy(4.0f),
+                 cell_w - sx(30.0f), sy(2.0f), sc(1.0f), g_br_accent);
       for (int i = 0; i < UI_TAB_COUNT; ++i) {
         const float x = nl.nav_x + i * cell_w;
         const bool active = (target_tab == i);
         const bool hovered = !active && ptr_in(x, nl.nav_y, cell_w, nl.nav_h);
         if (hovered)
-          fill_rrect(x + sx(4.0f), nl.nav_y + sy(4.0f), cell_w - sx(8.0f),
-                     nl.nav_h - sy(8.0f), sc(6.0f), g_br_pill_bg);
+          fill_rrect(x + sx(3.0f), nl.nav_y + sy(3.0f), cell_w - sx(6.0f),
+                     nl.nav_h - sy(6.0f), sc(4.0f), g_br_stm_panel_hi);
         text_out_line(g_f_nav, x, nl.nav_y, cell_w, nl.nav_h, labels[i],
                       active ? g_br_stm_white : (hovered ? g_br_white : g_br_sub),
                       DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
@@ -1720,8 +1732,8 @@ void draw_home_screen() {
     }
   }
 
-  // Compact Steam discovery strip on Home. These are store listings, not
-  // installed games; selecting "Open Steam" leads to the full store/detail flow.
+  // Home discovery uses real Steam Store entries and cached Steam artwork.
+  // This is a visual preview only; the full selectable catalogue remains in Steam.
   {
     std::vector<steam_store_item> picks;
     bool loading = false;
@@ -1732,27 +1744,48 @@ void draw_home_screen() {
       const size_t count = std::min<size_t>(3, featured.items.size());
       picks.assign(featured.items.begin(), featured.items.begin() + count);
     }
-    const float px = sx(660.0f), py = sy(414.0f);
+    const float px = sx(660.0f), py = sy(408.0f);
     const float pw = std::max(sx(260.0f), g_w - px - sx(48.0f));
-    text_out_line(g_f_small, px, py, pw, sy(18.0f),
-                  L"DISCOVER ON STEAM", g_br_stm_blue_hi,
+    text_out_line(g_f_small, px, py, pw, sy(22.0f),
+                  L"STEAM  /  DISCOVER", g_br_stm_blue_hi,
                   DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
     if (picks.empty()) {
-      text_out_line(g_f_small, px, py + sy(18.0f), pw, sy(24.0f),
+      text_out_line(g_f_small, px, py + sy(24.0f), pw, sy(28.0f),
                     loading ? L"Loading featured games..." : L"Open Steam to explore the store",
                     g_br_sub, DWRITE_TEXT_ALIGNMENT_LEADING,
                     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
     } else {
-      const float gap = sx(16.0f);
+      const float gap = sx(10.0f);
       const float cell = (pw - gap * 2.0f) / 3.0f;
+      const float cy = py + sy(26.0f);
+      const float ch = sy(56.0f);
       for (size_t i = 0; i < picks.size(); ++i) {
         const auto& item = picks[i];
-        std::wstring label = utf8_to_wstring(item.title);
-        if (!item.price_str.empty()) label += L"  ·  " + utf8_to_wstring(item.price_str);
-        text_out_line(g_f_small, px + i * (cell + gap), py + sy(18.0f),
-                      cell, sy(24.0f), label.c_str(),
-                      g_br_white, DWRITE_TEXT_ALIGNMENT_LEADING,
+        queue_steam_item_art(item.app_id, item.title, {}, false);
+        const float cx = px + i * (cell + gap);
+        fill_rrect(cx, cy, cell, ch, sc(4.0f), g_br_stm_panel);
+        stroke_rrect(cx, cy, cell, ch, sc(4.0f), g_br_stm_border, sc(1.0f));
+        const float art_x = cx + sx(5.0f), art_y = cy + sy(5.0f);
+        const float art_w = std::min(sx(72.0f), cell * .40f);
+        const float art_h = ch - sy(10.0f);
+        ID2D1Bitmap* art = item.app_id > 0
+            ? get_cover_bitmap("steam_" + std::to_string(item.app_id)) : nullptr;
+        if (art) {
+          draw_clipped_cover(art, art_x, art_y, art_w, art_h, sc(3.0f), 1.0f, false);
+        } else {
+          fill_rrect(art_x, art_y, art_w, art_h, sc(3.0f), g_br_stm_track);
+        }
+        const float tx = art_x + art_w + sx(7.0f);
+        const float tw = std::max(sx(36.0f), cx + cell - tx - sx(5.0f));
+        const std::wstring title = utf8_to_wstring(item.title);
+        text_out_line(g_f_small, tx, cy + sy(4.0f), tw, sy(27.0f), title.c_str(),
+                      g_br_stm_white, DWRITE_TEXT_ALIGNMENT_LEADING,
                       DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+        const std::wstring price = utf8_to_wstring(
+            item.price_str.empty() ? "View on Steam" : item.price_str);
+        text_out_line(g_f_small, tx, cy + sy(29.0f), tw, sy(20.0f), price.c_str(),
+                      item.discounted ? g_br_stm_green_txt : g_br_stm_blue_hi,
+                      DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
       }
     }
   }
@@ -1760,7 +1793,7 @@ void draw_home_screen() {
   // A wide, horizontal Continue Playing rail, using real installed-game art.
   const auto& header = l.library;
   const auto& storage = l.storage;
-  motion_heading(x, header.y + sy(4), header.w, sy(34),
+  motion_heading(x, header.y + sy(4), sx(560.0f), sy(34),
                  total ? L"Continue Playing" : L"Your Library");
   if (header.hover())
     fill_rrect(x, header.y + sy(42), sx(210), sy(3), sc(1), g_br_stm_blue);
