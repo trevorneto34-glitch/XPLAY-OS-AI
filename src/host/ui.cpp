@@ -1044,7 +1044,7 @@ struct home_columns {
 };
 
 home_columns get_home_columns() {
-  const float pad_x = sx(48.0f);
+  const float pad_x = sx(288.0f);
   const float gap = sx(16.0f);
   const float full_w = g_w - 2.0f * pad_x;
   const float hero_w = full_w * 0.742f;
@@ -3186,7 +3186,7 @@ void draw_tool_grid(float x, float w) {
 }
 
 void draw_tools_screen() {
-  const float pad_x = sx(48.0f);
+  const float pad_x = sx(288.0f);
   const float top_y = sy(108.0f);
   const float full_w = g_w - 2.0f * pad_x;
   const float full_h = g_h - top_y - sy(54.0f);
@@ -3368,7 +3368,7 @@ void draw_settings_screen() {
     draw_motion_panel();
     return;
   }
-  const float pad_x = sx(48.0f);
+  const float pad_x = sx(288.0f);
   const float top_y = sy(108.0f);
   const float full_w = g_w - 2.0f * pad_x;
   const float full_h = g_h - top_y - sy(54.0f);
