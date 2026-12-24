@@ -2186,10 +2186,28 @@ int main(int argc, char** argv) {
             // Diagnostic isolation: submit each compute pass independently.
             // Lavapipe previously crashed asynchronously while executing the
             // combined 26-dispatch command buffer, so this pinpoints the pass.
+            fprintf(stderr, "[tfx_fg_vk] end-command-buffer begin pass=%u\\n", di);
+            fflush(stderr);
             VkResult end_r = pfn_vkEndCommandBuffer(cmd);
+            fprintf(stderr, "[tfx_fg_vk] end-command-buffer complete pass=%u result=%d\\n", di, (int)end_r);
+            fflush(stderr);
             VkSubmitInfo pass_si{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, 0, nullptr, nullptr, 1, &cmd, 0, nullptr};
-            VkResult submit_r = end_r == VK_SUCCESS ? pfn_vkQueueSubmit(queue, 1, &pass_si, VK_NULL_HANDLE) : end_r;
-            VkResult idle_r = submit_r == VK_SUCCESS ? pfn_vkQueueWaitIdle(queue) : submit_r;
+            VkResult submit_r = end_r;
+            if (end_r == VK_SUCCESS) {
+              fprintf(stderr, "[tfx_fg_vk] queue-submit begin pass=%u\\n", di);
+              fflush(stderr);
+              submit_r = pfn_vkQueueSubmit(queue, 1, &pass_si, VK_NULL_HANDLE);
+              fprintf(stderr, "[tfx_fg_vk] queue-submit complete pass=%u result=%d\\n", di, (int)submit_r);
+              fflush(stderr);
+            }
+            VkResult idle_r = submit_r;
+            if (submit_r == VK_SUCCESS) {
+              fprintf(stderr, "[tfx_fg_vk] queue-wait-idle begin pass=%u\\n", di);
+              fflush(stderr);
+              idle_r = pfn_vkQueueWaitIdle(queue);
+              fprintf(stderr, "[tfx_fg_vk] queue-wait-idle complete pass=%u result=%d\\n", di, (int)idle_r);
+              fflush(stderr);
+            }
             fprintf(stderr, "[tfx_fg_vk] pass=%u pipeline=%d end=%d submit=%d wait=%d\\n",
                     di, pipe_idx, (int)end_r, (int)submit_r, (int)idle_r);
             fflush(stderr);
