@@ -1665,12 +1665,14 @@ int main(int argc, char** argv) {
             fprintf(stderr, "[diag] disable_camera: before frame 1 Present\\n");
             g_last_tfx_desc = {};
             CHECK(((pres_t)svt[8])(tfx_sc, 2, 0) == 0, "tfx_p2_cam: disable_camera frame 1 succeeds");
-            fprintf(stderr, "[diag] disable_camera: frame 1 Present returned\\n");
+            fprintf(stderr, "[diag] disable_camera: frame 1 Present returned; before camera derive\\n");
             trt_tfx_camera_result res_dis{};
             trt_gpu_derive_tfx_camera_from_of(
                 of_pan.data(), ofw, ofh, iw, ih, ofw * 4u, nullptr, 0u, 0, 0, &res_dis);
+            fprintf(stderr, "[diag] disable_camera: camera derive returned; before stats\\n");
             trt_tfx_stats st_cam_dis{};
             trt_gpu_get_tfx_stats(&st_cam_dis);
+            fprintf(stderr, "[diag] disable_camera: stats returned; before assertions\\n");
             CHECK(g_last_tfx_desc.camera_enabled == 0u &&
                       res_dis.active == 0u && res_dis.fallback == 1u &&
                       strcmp(res_dis.reason, "disabled") == 0 &&
