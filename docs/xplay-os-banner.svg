@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="420" viewBox="0 0 1600 420">
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#080612"/><stop offset=".55" stop-color="#100a24"/><stop offset="1" stop-color="#061722"/></linearGradient>
+  <linearGradient id="neon" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a855f7"/><stop offset=".52" stop-color="#7c3aed"/><stop offset="1" stop-color="#22d3ee"/></linearGradient>
+  <filter id="glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="12" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  <pattern id="grid" width="44" height="44" patternUnits="userSpaceOnUse"><path d="M44 0H0V44" fill="none" stroke="#8b5cf6" stroke-opacity=".10" stroke-width="1"/></pattern>
+</defs>
+<rect width="1600" height="420" rx="28" fill="url(#bg)"/><rect width="1600" height="420" rx="28" fill="url(#grid)"/>
+<path d="M0 335C300 260 460 440 770 330S1260 205 1600 285" fill="none" stroke="#22d3ee" stroke-opacity=".20" stroke-width="2"/>
+<path d="M0 365C320 285 520 455 820 350S1300 245 1600 315" fill="none" stroke="#a855f7" stroke-opacity=".25" stroke-width="2"/>
+<g filter="url(#glow)" transform="translate(115 88)">
+  <rect x="0" y="0" width="244" height="244" rx="58" fill="#0b1020" stroke="url(#neon)" stroke-width="9"/>
+  <path d="M72 63L122 119L172 63L203 63L143 131L203 181L170 181L122 143L74 181L41 181L101 131L41 63Z" fill="url(#neon)"/>
+  <path d="M122 16V0M228 122H244M122 228V244M16 122H0" stroke="#22d3ee" stroke-width="4" stroke-linecap="round" opacity=".9"/>
+</g>
+<g font-family="Segoe UI,Arial,sans-serif">
+  <text x="420" y="190" fill="#fff" font-size="100" font-weight="800" letter-spacing="5">XPLAY <tspan fill="url(#neon)">OS</tspan></text>
+  <text x="426" y="248" fill="#c4b5fd" font-size="27" font-weight="600" letter-spacing="7">YOUR GAMES. YOUR CONSOLE. YOUR WAY.</text>
+  <rect x="426" y="286" width="440" height="5" rx="3" fill="url(#neon)"/>
+  <text x="426" y="335" fill="#94a3b8" font-size="21" letter-spacing="2">XBOX DEV MODE  •  BIG PICTURE EXPERIENCE  •  OPEN SOURCE</text>
+</g>
+<g fill="#a78bfa" opacity=".8"><circle cx="1180" cy="82" r="3"/><circle cx="1300" cy="130" r="2"/><circle cx="1460" cy="72" r="4"/><circle cx="1510" cy="205" r="2"/><circle cx="1120" cy="280" r="2"/><circle cx="1370" cy="330" r="3"/></g>
+</svg>
