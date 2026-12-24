@@ -243,3 +243,5 @@ jobs:
           retention-days: 14
 
 # Re-run the full native MSIX pipeline on the corrected integration head.
+
+# Re-run the SDK-enabled D3D disable_camera diagnostics from tests/test_d3d.cpp.
