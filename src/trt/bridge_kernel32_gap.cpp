@@ -1146,6 +1146,15 @@ u32 TRT_STDCALL trt_LocaleNameToLCID(const u16* name, u32 flags) {
   return 0;
 }
 
+// ConvertDefaultLocale(LCID): the runtime locale is en-US (0x0409, the
+// value GetUserDefaultLCID answers). LOCALE_USER_DEFAULT (0x0400),
+// LOCALE_SYSTEM_DEFAULT (0x0800) and LOCALE_NEUTRAL (0) map to it; every
+// other LCID passes through unchanged.
+u32 TRT_STDCALL trt_ConvertDefaultLocale(u32 lcid) {
+  if (lcid == 0x0400u || lcid == 0x0800u || lcid == 0u) return 0x0409u;
+  return lcid;
+}
+
 int TRT_STDCALL trt_ResolveLocaleName(const u16* name, u16* out, int cch) {
   if (!name || name[0] == 0) {
     return gap_write_u16_answer("", out, cch);
@@ -7111,6 +7120,146 @@ int TRT_STDCALL trt_DiscardVirtualMemory(void* base, u64 size, u32 flags) {
   return 1;
 }
 
+// ---- WinExec + legacy HFILE CRT file API (telemetry run395) --------------
+// WinExec(command, show): route through the guest CreateProcessW policy (no
+// host process ever launches outside the guest-process machinery). The
+// first token is the program (quotes honored), the rest is the argument
+// string. WinExec returns a value > 31 on success and an error code <= 31 on
+// failure: 2 when the program is not in the VFS, 5 when the console denies
+// the child process.
+extern "C" int TRT_GUEST_ABI trt_CreateProcessW(const u16*, u16*, void*, void*,
+                                               int, u32, void*, const u16*,
+                                               const void*, void*);
+u32 TRT_STDCALL trt_WinExec(const char* cmd, u32 show) {
+  (void)show;
+  if (!cmd) return 2;  // ERROR_FILE_NOT_FOUND
+  const char* p = cmd;
+  while (*p == ' ' || *p == '\t') ++p;
+  if (!*p) return 2;
+  std::string prog, args;
+  if (*p == '"') {
+    ++p;
+    while (*p && *p != '"') prog.push_back(*p++);
+    if (*p == '"') ++p;
+    while (*p == ' ' || *p == '\t') ++p;
+    args = p;
+  } else {
+    while (*p && *p != ' ' && *p != '\t') prog.push_back(*p++);
+    while (*p == ' ' || *p == '\t') ++p;
+    args = p;
+  }
+  if (prog.empty()) return 2;
+  std::vector<u16> wprog(prog.size() + 1), wcmd;
+  for (size_t i = 0; i < prog.size(); ++i)
+    wprog[i] = (u16)(u8)prog[i];
+  const std::string cmdline_str =
+      args.empty() ? ("\"" + prog + "\"") : ("\"" + prog + "\" " + args);
+  wcmd.resize(cmdline_str.size() + 1);
+  for (size_t i = 0; i < cmdline_str.size(); ++i)
+    wcmd[i] = (u16)(u8)cmdline_str[i];
+  u8 startup[104] = {};
+  u64 pi[3] = {};
+  *(u32*)startup = 104;  // STARTUPINFOW.cb
+  if (!trt_CreateProcessW(wprog.data(), wcmd.data(), nullptr, nullptr, 0, 0,
+                          nullptr, nullptr, startup, pi)) {
+    u8 info[64] = {};
+    const int exists = trt_GetFileAttributesExW(wprog.data(), 0, info) != 0;
+    return exists ? 5 : 2;  // access denied / file not found
+  }
+  if (pi[0]) trt_CloseHandle((void*)(uintptr_t)pi[0]);
+  if (pi[1]) trt_CloseHandle((void*)(uintptr_t)pi[1]);
+  return 33;  // > 31: launched (policy spawned/signaled)
+}
+
+// _lopen/_lcreat/_lread/_lwrite/_llseek/_lclose: the legacy HFILE API over
+// the existing guest file layer (CreateFileA/ReadFile/WriteFile/
+// SetFilePointer/CloseHandle). HFILE values are small positive integers
+// mapped to real guest file handles in a side table.
+extern "C" void* TRT_STDCALL trt_CreateFileA(const char*, u32, u32, void*, u32,
+                                             u32, void*);
+extern "C" int TRT_STDCALL trt_ReadFile(void*, void*, u32, u32*, void*);
+extern "C" int TRT_STDCALL trt_WriteFile(void*, const void*, u32, u32*, void*);
+extern "C" u32 TRT_STDCALL trt_SetFilePointer(void*, i64, i64*, u32);
+namespace {
+std::mutex g_hfile_mu;
+std::vector<void*> g_hfiles;  // slot 0 unused; HFILE = index
+int hfile_alloc(void* h) {
+  std::lock_guard<std::mutex> lk(g_hfile_mu);
+  if (g_hfiles.empty()) g_hfiles.push_back(nullptr);  // slot 0 unused
+  for (size_t i = 1; i < g_hfiles.size(); ++i) {
+    if (!g_hfiles[i]) { g_hfiles[i] = h; return (int)i; }
+  }
+  g_hfiles.push_back(h);
+  return (int)(g_hfiles.size() - 1);
+}
+void* hfile_at(int hf) {
+  std::lock_guard<std::mutex> lk(g_hfile_mu);
+  if (hf <= 0 || (size_t)hf >= g_hfiles.size()) return nullptr;
+  return g_hfiles[(size_t)hf];
+}
+void hfile_erase(int hf) {
+  std::lock_guard<std::mutex> lk(g_hfile_mu);
+  if (hf > 0 && (size_t)hf < g_hfiles.size()) g_hfiles[(size_t)hf] = nullptr;
+}
+}  // namespace
+
+int TRT_STDCALL trt__lopen(const char* path, int mode) {
+  if (!path) { trt_SetLastError(87); return -1; }
+  u32 access = 0x80000000u;  // OF_READ (0)
+  if (mode == 1 /*OF_WRITE*/) access = 0x40000000u;
+  else if (mode == 2 /*OF_READWRITE*/) access = 0xC0000000u;
+  void* h = trt_CreateFileA(path, access, 7u, nullptr, 3u /*OPEN_EXISTING*/,
+                            0x80u, nullptr);
+  if (!h || (uintptr_t)h == (uintptr_t)-1) return -1;
+  return hfile_alloc(h);
+}
+
+int TRT_STDCALL trt__lcreat(const char* path, int attr) {
+  if (!path) { trt_SetLastError(87); return -1; }
+  // _lcreat always creates or truncates; attr is DOS file attributes
+  // (0 normal, 1 read-only, 2 hidden, 4 system), not a disposition.
+  (void)attr;
+  const u32 disp = 2u /*CREATE_ALWAYS*/;
+  void* h = trt_CreateFileA(path, 0xC0000000u, 0u, nullptr, disp, 0x80u,
+                            nullptr);
+  if (!h || (uintptr_t)h == (uintptr_t)-1) return -1;
+  return hfile_alloc(h);
+}
+
+int TRT_STDCALL trt__lread(int hf, void* buf, u32 count) {
+  void* h = hfile_at(hf);
+  if (!h) { trt_SetLastError(6); return -1; }
+  if (!buf && count) { trt_SetLastError(87); return -1; }
+  u32 got = 0;
+  if (!trt_ReadFile(h, buf, count, &got, nullptr)) return -1;
+  return (int)got;
+}
+
+int TRT_STDCALL trt__lwrite(int hf, const void* buf, u32 count) {
+  void* h = hfile_at(hf);
+  if (!h) { trt_SetLastError(6); return -1; }
+  if (!buf && count) { trt_SetLastError(87); return -1; }
+  u32 put = 0;
+  if (!trt_WriteFile(h, buf, count, &put, nullptr)) return -1;
+  return (int)put;
+}
+
+int TRT_STDCALL trt__llseek(int hf, int offset, int origin) {
+  void* h = hfile_at(hf);
+  if (!h) { trt_SetLastError(6); return -1; }
+  if (origin < 0 || origin > 2) { trt_SetLastError(87); return -1; }
+  const u32 pos = trt_SetFilePointer(h, (i64)offset, nullptr, (u32)origin);
+  if (pos == 0xFFFFFFFFu) return -1;
+  return (int)(i32)pos;
+}
+
+int TRT_STDCALL trt__lclose(int hf) {
+  void* h = hfile_at(hf);
+  if (!h) { trt_SetLastError(6); return -1; }
+  hfile_erase(hf);
+  return trt_CloseHandle(h) ? 0 : -1;
+}
+
 static const trt_named_fn k_gap_fns[] = {
   {"IsWow64Process", (void*)&trt_IsWow64Process},
   {"IsWow64Process2", (void*)&trt_IsWow64Process2},
@@ -7184,6 +7333,14 @@ static const trt_named_fn k_gap_fns[] = {
   {"IsValidLocaleName", (void*)&trt_IsValidLocaleName},
   {"IsValidLocale", (void*)&trt_IsValidLocale},
   {"ResolveLocaleName", (void*)&trt_ResolveLocaleName},
+  {"ConvertDefaultLocale", (void*)&trt_ConvertDefaultLocale},
+  {"WinExec", (void*)&trt_WinExec},
+  {"_lopen", (void*)&trt__lopen},
+  {"_lcreat", (void*)&trt__lcreat},
+  {"_lread", (void*)&trt__lread},
+  {"_lwrite", (void*)&trt__lwrite},
+  {"_llseek", (void*)&trt__llseek},
+  {"_lclose", (void*)&trt__lclose},
   {"GetLocaleInfoEx", (void*)&trt_GetLocaleInfoEx},
   {"GetLocaleInfoW", (void*)&trt_GetLocaleInfoW},
   {"GetDateFormatEx", (void*)&trt_GetDateFormatEx},

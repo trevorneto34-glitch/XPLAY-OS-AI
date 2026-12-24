@@ -15183,6 +15183,152 @@ static void test_run392_rigs_msvcp140_and_mugen_modules(void) {
         "run392: libresample init/deinit/reset resolve");
 }
 
+static void test_run395_rfactor_backyard_surface(void) {
+  printf("[test_run395] rFactor + Backyard Baseball 01 missing exports\n");
+  // Every new name must resolve through the normal export lookup.
+  struct exp_ent { const char* mod; const char* sym; };
+  const exp_ent new_exports[] = {
+      {"advapi32.dll", "ImpersonateSelf"},
+      {"kernel32.dll", "ConvertDefaultLocale"},
+      {"kernel32.dll", "EnumResourceLanguagesA"},
+      {"kernel32.dll", "WinExec"},
+      {"kernel32.dll", "_lopen"}, {"kernel32.dll", "_lcreat"},
+      {"kernel32.dll", "_lread"}, {"kernel32.dll", "_lwrite"},
+      {"kernel32.dll", "_llseek"}, {"kernel32.dll", "_lclose"},
+      {"winspool.drv", "DocumentPropertiesA"},
+      {"user32.dll", "CreateCursor"},
+      {"winmm.dll", "auxGetNumDevs"},
+      {"winmm.dll", "auxGetDevCapsA"}, {"winmm.dll", "auxGetDevCapsW"},
+      {"winmm.dll", "auxOutMessage"},
+      {"winmm.dll", "auxSetVolume"}, {"winmm.dll", "auxGetVolume"},
+  };
+  bool all_resolve = true;
+  for (const auto& e : new_exports)
+    all_resolve = all_resolve && trt_resolve_export(e.mod, e.sym, 0) != nullptr;
+  check(all_resolve, "run395: all rFactor/Backyard new exports resolve");
+  check(trt_abi_arg_count("gdi32", "SetMapperFlags") == 2 &&
+            trt_abi_arg_count("user32", "ToAsciiEx") == 6 &&
+            trt_abi_arg_count("user32", "CheckRadioButton") == 4,
+        "run395: x86 arity table entries for the 3 existing exports");
+
+  using ImpFn = int(TRT_GUEST_ABI*)(u32);
+  auto imp = resolve_fn<ImpFn>("advapi32.dll", "ImpersonateSelf");
+  auto get_err = resolve_fn<u32(TRT_STDCALL*)()>("kernel32.dll", "GetLastError");
+  check(imp && imp(0) == 1 && imp(2) == 1 && imp(3) == 1 &&
+            imp(4) == 0 && get_err && get_err() == 87,
+        "run395: ImpersonateSelf valid levels TRUE, level 4 FALSE + ERROR_INVALID_PARAMETER");
+
+  using CvtFn = u32(TRT_GUEST_ABI*)(u32);
+  auto cvt = resolve_fn<CvtFn>("kernel32.dll", "ConvertDefaultLocale");
+  check(cvt && cvt(0x400) == 0x409 && cvt(0x800) == 0x409 &&
+            cvt(0) == 0x409 && cvt(0x411) == 0x411,
+        "run395: ConvertDefaultLocale maps defaults to 0x409, passes others through");
+
+  using EnumLangFn = int(TRT_GUEST_ABI*)(void*, const char*, const char*, void*, i64);
+  auto enum_lang = resolve_fn<EnumLangFn>("kernel32.dll", "EnumResourceLanguagesA");
+  check(enum_lang && enum_lang(nullptr, (const char*)(uintptr_t)16,
+                              (const char*)(uintptr_t)1, nullptr, 0) == 0 &&
+            get_err && get_err() == 87,
+        "run395: EnumResourceLanguagesA null callback FALSE + ERROR_INVALID_PARAMETER");
+
+  using WinExecFn = u32(TRT_GUEST_ABI*)(const char*, u32);
+  auto winexec = resolve_fn<WinExecFn>("kernel32.dll", "WinExec");
+  check(winexec && winexec("Z:\\no-such-rfactor-app.exe", 1) <= 31,
+        "run395: WinExec missing program returns <= 31");
+
+  auto lopen = resolve_fn<int(TRT_GUEST_ABI*)(const char*, int)>("kernel32.dll", "_lopen");
+  auto lcreat = resolve_fn<int(TRT_GUEST_ABI*)(const char*, int)>("kernel32.dll", "_lcreat");
+  auto lread = resolve_fn<int(TRT_GUEST_ABI*)(int, void*, u32)>("kernel32.dll", "_lread");
+  auto lwrite = resolve_fn<int(TRT_GUEST_ABI*)(int, const void*, u32)>("kernel32.dll", "_lwrite");
+  auto llseek = resolve_fn<int(TRT_GUEST_ABI*)(int, int, int)>("kernel32.dll", "_llseek");
+  auto lclose = resolve_fn<int(TRT_GUEST_ABI*)(int)>("kernel32.dll", "_lclose");
+  check(lopen && lcreat && lread && lwrite && llseek && lclose,
+        "run395: legacy HFILE exports resolve");
+  if (lopen && lcreat && lread && lwrite && llseek && lclose) {
+    trt_vfs_mount("Z:", ".");
+    trt_vfs_set_cwd("Z:\\");
+    char name[] = ".telemetry-lfile-XXXXXX";
+    const int seed = mkstemp(name);
+    if (seed >= 0) { close(seed); unlink(name); }
+    char path[96];
+    snprintf(path, sizeof(path), "Z:\\%s", name);
+    const int missing = lopen("Z:\\no-such-rfactor-file.bin", 0);
+    const int hf = lcreat(path, 0x80);
+    const char payload[] = "rfactor";
+    const int wrote = hf >= 0 ? lwrite(hf, payload, 7) : -2;
+    const int pos0 = hf >= 0 ? llseek(hf, 0, 0) : -2;
+    char back[8] = {0};
+    const int got = hf >= 0 ? lread(hf, back, 7) : -2;
+    const int endpos = hf >= 0 ? llseek(hf, 0, 2) : -2;
+    const int closed = hf >= 0 ? lclose(hf) : -2;
+    unlink(name);
+    check(missing == -1 && hf >= 0 && wrote == 7 && pos0 == 0 &&
+              got == 7 && memcmp(back, payload, 7) == 0 && endpos == 7 &&
+              closed == 0,
+          "run395: _lcreat/_lwrite/_llseek/_lread/_lclose round-trip + _lopen miss -1");
+  }
+
+  using DocPropsFn = i32(TRT_GUEST_ABI*)(void*, void*, const char*, void*,
+                                        const void*, u32);
+  auto docprops =
+      resolve_fn<DocPropsFn>("winspool.drv", "DocumentPropertiesA");
+  u8 dmout[156];
+  memset(dmout, 0xCC, sizeof(dmout));
+  const i32 sz = docprops ? docprops(nullptr, nullptr, nullptr, nullptr,
+                                     nullptr, 0) : -1;
+  const i32 filled = docprops
+      ? docprops(nullptr, nullptr, "Tiramisu Printer", dmout, nullptr, 2)
+      : -1;
+  const u16 dm_size = *(const u16*)(dmout + 36);
+  const u32 dm_fields = *(const u32*)(dmout + 40);
+  u8 bad_in[156];
+  memset(bad_in, 0, sizeof(bad_in));
+  *(u16*)(bad_in + 36) = 9999;
+  const i32 bad = docprops
+      ? docprops(nullptr, nullptr, "x", dmout, bad_in, 3)
+      : 0;
+  check(sz == 156 && filled == 1 && dm_size == 156 &&
+            (dm_fields & 0x1u) && (dm_fields & 0x2u) &&
+            (dm_fields & 0x100u) &&
+            memcmp(dmout, "Tiramisu Printer", 16) == 0 && bad == -1,
+        "run395: DocumentPropertiesA size query + DM_OUT_BUFFER fill + bad IN size");
+
+  using CreateCursorFn = void*(TRT_GUEST_ABI*)(void*, int, int, int, int,
+                                               const void*, const void*);
+  auto create_cursor =
+      resolve_fn<CreateCursorFn>("user32.dll", "CreateCursor");
+  u8 and_bits[32] = {0}, xor_bits[32] = {0};
+  void* cur = create_cursor
+      ? create_cursor(nullptr, 1, 2, 32, 32, and_bits, xor_bits)
+      : nullptr;
+  void* bad_cur = create_cursor
+      ? create_cursor(nullptr, 0, 0, 32, 32, nullptr, xor_bits)
+      : (void*)1;
+  check(cur != nullptr && bad_cur == nullptr && get_err && get_err() == 87,
+        "run395: CreateCursor valid handle + null bits NULL/ERROR_INVALID_PARAMETER");
+
+  using AuxNumFn = u32(TRT_GUEST_ABI*)();
+  using AuxCapsFn = u32(TRT_GUEST_ABI*)(u32, void*, u32);
+  using AuxVolFn = u32(TRT_GUEST_ABI*)(u32, u32*);
+  using AuxSetFn = u32(TRT_GUEST_ABI*)(u32, u32);
+  using AuxMsgFn = u32(TRT_GUEST_ABI*)(u32, u32, u64, u64);
+  auto aux_num = resolve_fn<AuxNumFn>("winmm.dll", "auxGetNumDevs");
+  auto aux_caps_a = resolve_fn<AuxCapsFn>("winmm.dll", "auxGetDevCapsA");
+  auto aux_caps_w = resolve_fn<AuxCapsFn>("winmm.dll", "auxGetDevCapsW");
+  auto aux_vol = resolve_fn<AuxVolFn>("winmm.dll", "auxGetVolume");
+  auto aux_set = resolve_fn<AuxSetFn>("winmm.dll", "auxSetVolume");
+  auto aux_msg = resolve_fn<AuxMsgFn>("winmm.dll", "auxOutMessage");
+  u8 aux_caps[64] = {0};
+  u32 vol = 0;
+  check(aux_num && aux_num() == 0 &&
+            aux_caps_a && aux_caps_a(5, aux_caps, sizeof(aux_caps)) != 0 &&
+            aux_caps_w && aux_caps_w(5, aux_caps, sizeof(aux_caps)) != 0 &&
+            aux_set && aux_set(0, 0) == 2 &&
+            aux_msg && aux_msg(0, 0, 0, 0) == 2 &&
+            aux_vol && aux_vol(0, nullptr) == 11 && aux_vol(0, &vol) == 2,
+        "run395: winmm aux* honest no-device results");
+}
+
 static void test_run391_onyx_libstdcxx_streams(void) {
   printf("[test_run391] OnyxSchool libstdc++ streams + rand_s\n");
   using RandSFn = i32(TRT_GUEST_ABI*)(u32*);
@@ -15914,6 +16060,7 @@ int main(int argc, char** argv) {
   test_run390_gta_and_thief_surface();
   test_run391_onyx_libstdcxx_streams();
   test_run392_rigs_msvcp140_and_mugen_modules();
+  test_run395_rfactor_backyard_surface();
   test_wine_crt_posix_msix_lane3();
 
   printf("RESULT: %zu passed, %zu failed\n", g_pass, g_fail);

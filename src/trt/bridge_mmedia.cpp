@@ -772,6 +772,45 @@ u32 TRT_GUEST_ABI wsp_GetJobW(void*, u32, u32, u8*, u32, u32* needed) {
   if (needed) *needed = 0;
   return 0;
 }
+// DocumentPropertiesA: there is no printer driver, but callers query the
+// DEVMODEA size (mode 0) and then fill a default DEVMODEA (DM_OUT_BUFFER).
+// DEVMODEA is 156 bytes: dmDeviceName[32] at 0, dmSpecVersion u16 at 32,
+// dmDriverVersion u16 at 34, dmSize u16 at 36, dmFields u32 at 40,
+// dmOrientation i16 at 44, dmPaperSize i16 at 46, dmCopies i16 at 54.
+static constexpr u32 k_devmodea_size = 156;
+i32 TRT_GUEST_ABI wsp_DocumentPropertiesA(void* hwnd, void* printer,
+                                          const char* device, void* out,
+                                          const void* in, u32 mode) {
+  (void)hwnd; (void)printer;
+  if (mode == 0) return (i32)k_devmodea_size;  // size query
+  if (mode & 0x2u /*DM_OUT_BUFFER*/) {
+    if (!out) return -1;
+    if (mode & 0x1u /*DM_IN_BUFFER*/) {
+      if (!in) return -1;
+      const u16 in_size = *(const u16*)((const u8*)in + 36);
+      if (in_size < 36u || in_size > k_devmodea_size) return -1;
+    }
+    u8* dm = (u8*)out;
+    memset(dm, 0, k_devmodea_size);
+    *(u16*)(dm + 32) = 0x0401;  // dmSpecVersion (DEVMODEA)
+    *(u16*)(dm + 34) = 0x0400;  // dmDriverVersion
+    *(u16*)(dm + 36) = (u16)k_devmodea_size;  // dmSize
+    *(u32*)(dm + 40) = 0x00000001u | 0x00000002u | 0x00000100u |
+                       0x00000400u;  // orientation|paper|copies|quality
+    *(i16*)(dm + 44) = 1;   // dmOrientation = DMORIENT_PORTRAIT
+    *(i16*)(dm + 46) = 1;   // dmPaperSize = DMPAPER_LETTER
+    *(i16*)(dm + 54) = 1;   // dmCopies
+    *(i16*)(dm + 58) = 600; // dmPrintQuality
+    const char* src = device;
+    if (!src && (mode & 0x1u) && in) src = (const char*)in;
+    if (src) {
+      size_t n = 0;
+      while (n < 31 && src[n]) { dm[n] = (u8)src[n]; ++n; }
+    }
+    return 1;  // IDOK
+  }
+  return 1;  // DM_IN_BUFFER only / other: IDOK, no output
+}
 
 
 // ---- run390: wmvcore.dll (GTA Vice City Nextgen) ------------------------
@@ -869,6 +908,7 @@ int trt_bridge_register_mmedia(void) {
       {"GetPrinterW", (void*)&wsp_GetPrinterW},
       {"GetJobA", (void*)&wsp_GetJobA},
       {"GetJobW", (void*)&wsp_GetJobW},
+      {"DocumentPropertiesA", (void*)&wsp_DocumentPropertiesA},
   };
   trt_module_register("winspool.drv", TRT_ROUTE_BUILTIN, k_wsp,
                       (int)(sizeof(k_wsp) / sizeof(k_wsp[0])));

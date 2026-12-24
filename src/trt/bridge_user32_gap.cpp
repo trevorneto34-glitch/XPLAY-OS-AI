@@ -2160,6 +2160,26 @@ void* TRT_STDCALL trt_CreateIcon(void* inst, int width, int height,
   if (!icon) trt_SetLastError(8);  // ERROR_NOT_ENOUGH_MEMORY
   return icon;
 }
+// CreateCursor (telemetry run395, rFactor): build a real cursor record in
+// the shared icon/cursor pool (so SetCursor/GetCursorInfo/GetIconInfo
+// understand the handle), storing the hotspot and the caller's AND/XOR
+// bit-plane pointers. Null bit planes or bad geometry fail NULL +
+// ERROR_INVALID_PARAMETER, like Windows.
+void* TRT_STDCALL trt_CreateCursor(void* inst, int xHotSpot, int yHotSpot,
+                                   int width, int height, const void* and_bits,
+                                   const void* xor_bits) {
+  (void)inst;
+  if (!and_bits || !xor_bits || width <= 0 || height <= 0 ||
+      width > 1024 || height > 1024 || xHotSpot < 0 || yHotSpot < 0 ||
+      xHotSpot >= width || yHotSpot >= height) {
+    trt_SetLastError(87);  // ERROR_INVALID_PARAMETER
+    return nullptr;
+  }
+  void* cur = trt_user32_cursor_alloc(width, height, xHotSpot, yHotSpot,
+                                      and_bits, xor_bits);
+  if (!cur) trt_SetLastError(8);  // ERROR_NOT_ENOUGH_MEMORY
+  return cur;
+}
 void* TRT_STDCALL trt_CopyIcon(void* hIcon) {
   return hIcon ? hIcon : (void*)(uintptr_t)0x00030001ULL;
 }
@@ -7703,6 +7723,7 @@ static const trt_named_fn k_u32_gap_fns[] = {
   {"LoadBitmapA", (void*)&trt_LoadBitmapA},
   {"ExitWindowsEx", (void*)&trt_ExitWindowsEx},
   {"CreateIcon", (void*)&trt_CreateIcon},
+  {"CreateCursor", (void*)&trt_CreateCursor},
   {"CreateIconIndirect", (void*)&trt_CreateIconIndirect},
   {"CopyIcon", (void*)&trt_CopyIcon},
   {"DrawIconEx", (void*)&trt_DrawIconEx},

@@ -8035,6 +8035,17 @@ static int lookup_arg_count(const char* module, const char* symbol) {
         {"libcef","cef_v8value_create_array",1},{"libcef","cef_v8value_create_function",2},
         {"libcef","cef_execute_process",3},{"libcef","cef_api_hash",1},
         {"libcef","cef_log",4},
+        // run395 telemetry (rFactor / Backyard Baseball 01) + x86 table gaps
+        {"advapi32","ImpersonateSelf",1},
+        {"kernel32","ConvertDefaultLocale",1},{"kernel32","EnumResourceLanguagesA",5},
+        {"kernel32","WinExec",2},{"kernel32","_lopen",2},{"kernel32","_lcreat",2},
+        {"kernel32","_lread",3},{"kernel32","_lwrite",3},{"kernel32","_llseek",3},
+        {"kernel32","_lclose",1},
+        {"winspool","DocumentPropertiesA",6},
+        {"user32","CreateCursor",7},{"user32","ToAsciiEx",6},{"user32","CheckRadioButton",4},
+        {"gdi32","SetMapperFlags",2},
+        {"winmm","auxGetNumDevs",0},{"winmm","auxGetDevCapsA",3},{"winmm","auxGetDevCapsW",3},
+        {"winmm","auxOutMessage",4},{"winmm","auxSetVolume",2},{"winmm","auxGetVolume",2},
     };
     const bool is_crt_mod =
         mod_eq(module, "msvcrt") || mod_eq(module, "ucrtbase") ||

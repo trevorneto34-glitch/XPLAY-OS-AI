@@ -432,6 +432,32 @@ u32 TRT_GUEST_ABI trt_joyGetNumDevs(void) { return 0; }
 // real: the one waveOut device is id 0.
 u32 TRT_GUEST_ABI trt_mixerGetNumDevs(void) { return 0; }
 u32 TRT_GUEST_ABI trt_mixerNoDevice(void) { return 6; }  // MMSYSERR_NODRIVER
+// Aux (Sound Blaster CD/line-in) devices do not exist in this runtime.
+// auxGetNumDevs is 0 (engines probe it and skip aux); every aux device-id
+// call fails with MMSYSERR_BADDEVICEID (2), except the caps queries which
+// follow the neighboring mixer convention (MMSYSERR_NODRIVER, 6).
+u32 TRT_GUEST_ABI trt_auxGetNumDevs(void) { return 0; }
+u32 TRT_GUEST_ABI trt_auxGetDevCapsA(u64 uDeviceID, void* caps, u32 size) {
+  (void)uDeviceID; (void)caps; (void)size;
+  return 6;  // MMSYSERR_NODRIVER (mixer convention)
+}
+u32 TRT_GUEST_ABI trt_auxGetDevCapsW(u64 uDeviceID, void* caps, u32 size) {
+  return trt_auxGetDevCapsA(uDeviceID, caps, size);
+}
+u32 TRT_GUEST_ABI trt_auxOutMessage(u32 uDeviceID, u32 uMsg, u64 dw1,
+                                    u64 dw2) {
+  (void)uDeviceID; (void)uMsg; (void)dw1; (void)dw2;
+  return 2;  // MMSYSERR_BADDEVICEID
+}
+u32 TRT_GUEST_ABI trt_auxSetVolume(u32 uDeviceID, u32 dwVolume) {
+  (void)uDeviceID; (void)dwVolume;
+  return 2;  // MMSYSERR_BADDEVICEID
+}
+u32 TRT_GUEST_ABI trt_auxGetVolume(u32 uDeviceID, u32* lpdwVolume) {
+  (void)uDeviceID;
+  if (!lpdwVolume) return 11;  // MMSYSERR_INVALPARAM
+  return 2;  // MMSYSERR_BADDEVICEID
+}
 u32 TRT_GUEST_ABI trt_waveOutGetID(u64 hwo, u32* dev) {
   if (hwo != kWaveOutHandle && hwo != 0) return 5;  // MMSYSERR_INVALHANDLE
   if (dev) *dev = 0;
@@ -2329,6 +2355,12 @@ int trt_bridge_register_winmm(void) {
       {"mixerGetControlDetailsW", (void*)&trt_mixerNoDevice},
       {"mixerSetControlDetails", (void*)&trt_mixerNoDevice},
       {"mixerMessage", (void*)&trt_mixerNoDevice},
+      {"auxGetNumDevs", (void*)&trt_auxGetNumDevs},
+      {"auxGetDevCapsA", (void*)&trt_auxGetDevCapsA},
+      {"auxGetDevCapsW", (void*)&trt_auxGetDevCapsW},
+      {"auxOutMessage", (void*)&trt_auxOutMessage},
+      {"auxSetVolume", (void*)&trt_auxSetVolume},
+      {"auxGetVolume", (void*)&trt_auxGetVolume},
       {"waveOutGetID", (void*)&trt_waveOutGetID},
       {"joyGetPos", (void*)&trt_joyGetPos},
       {"joyGetPosEx", (void*)&trt_joyGetPosEx},

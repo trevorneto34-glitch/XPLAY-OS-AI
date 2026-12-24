@@ -3268,6 +3268,19 @@ int TRT_GUEST_ABI trt_RevertToSelf(void) {
   return 1;
 }
 
+// ImpersonateSelf(SECURITY_IMPERSONATION_LEVEL): the console guest runs as a
+// single interactive user with no token separation. There is no other token
+// to adopt, so a valid level succeeds (TRUE) without changing the thread's
+// token; RevertToSelf remains valid. Levels 0..3 are SecurityAnonymous,
+// SecurityIdentification, SecurityImpersonation and SecurityDelegation.
+int TRT_GUEST_ABI trt_ImpersonateSelf(u32 imp_level) {
+  if (imp_level > 3) {
+    token_set_last_error(87);  // ERROR_INVALID_PARAMETER
+    return 0;
+  }
+  return 1;
+}
+
 static u32 sid_byte_len(const u8* sid) {
   if (!sid) return 0;
   return 8u + (u32)sid[1] * 4u;
@@ -6106,6 +6119,7 @@ int trt_bridge_register_registry(void) {
       {"OpenThreadToken", (void*)&trt_OpenThreadToken},
       {"DuplicateToken", (void*)&trt_DuplicateToken},
       {"ImpersonateLoggedOnUser", (void*)&trt_ImpersonateLoggedOnUser},
+      {"ImpersonateSelf", (void*)&trt_ImpersonateSelf},
       {"RevertToSelf", (void*)&trt_RevertToSelf},
       {"LookupAccountSidW", (void*)&trt_LookupAccountSidW},
       {"LookupAccountSidA", (void*)&trt_LookupAccountSidA},
