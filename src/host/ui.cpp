@@ -1393,12 +1393,16 @@ void draw_top_navigation() {
 
       // 3. Wi-Fi icon (same size/state logic)
       draw_wifi_icon(nl.wifi_cx, nl.wifi_cy, nl.wifi_size, !g_transfer_url.empty());
-      if (g_logo_bmp) {
-        const float inset = sc(3.0f);
-        const auto dst = D2D1::RectF(nl.av_x + inset, nl.av_y + inset,
-                                    nl.av_x + nl.av_sz - inset, nl.av_y + nl.av_sz - inset);
-        g_ctx->DrawBitmap(g_logo_bmp, &dst, 1.0f, D2D1_INTERPOLATION_MODE_LINEAR);
-      }
+      // XPLAY OS identity mark: replace the inherited Tiramisu mascot in the
+      // status island with a clean, controller-dashboard monogram.
+      fill_rrect(nl.av_x, nl.av_y, nl.av_sz, nl.av_sz, sc(7.0f),
+                 g_br_stm_panel_hi);
+      stroke_rrect(nl.av_x, nl.av_y, nl.av_sz, nl.av_sz, sc(7.0f),
+                   g_br_stm_blue_hi, sc(1.4f));
+      text_out_line(g_f_hero_md, nl.av_x, nl.av_y - sy(1.0f), nl.av_sz,
+                    nl.av_sz, L"X", g_br_stm_white,
+                    DWRITE_TEXT_ALIGNMENT_CENTER,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
 
     }
   }
@@ -3640,7 +3644,7 @@ void draw_quick_menu() {
 
   // Header
   text_out(g_f_h2, px + sx(28.0f), py + sy(22.0f), pw * 0.55f, sy(34.0f),
-           L"TIRAMISU IN-GAME OVERLAY", g_br_white);
+           L"XPLAY OS  /  IN-GAME", g_br_white);
   wchar_t acct_buf[160];
   if (g_steam_signed_in) {
     swprintf(acct_buf, 160, L"%s (SteamID %llu)  ·  In-Game",
@@ -6432,7 +6436,7 @@ static void draw_overlay() {
   const ULONGLONG secs =
       g_session_start_ms ? (now - g_session_start_ms) / 1000 : 0;
   wchar_t sub[96];
-  swprintf(sub, 96, L"TIRAMISU OVERLAY  -  Session %llu:%02llu", secs / 60,
+  swprintf(sub, 96, L"XPLAY OS  -  Session %llu:%02llu", secs / 60,
            secs % 60);
   text_out(g_f_small, L.px + sx(28.0f), L.py + sy(56.0f), L.pw - sx(56.0f),
            sy(22.0f), sub, g_br_accent);
