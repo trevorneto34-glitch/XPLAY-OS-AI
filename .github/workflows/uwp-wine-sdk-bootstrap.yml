@@ -165,7 +165,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             autoconf automake libtool pkg-config cmake ninja-build \
-            libssl-dev libcurl4-openssl-dev zlib1g-dev osslsigncode \
+            libssl-dev libcurl4-openssl-dev zlib1g-dev libsdl2-dev osslsigncode \
             python3-pil file zip unzip
           sudo ln -sf /usr/bin/clang-22 /usr/local/bin/clang
           sudo ln -sf /usr/bin/clang++-22 /usr/local/bin/clang++
