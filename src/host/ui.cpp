@@ -1293,7 +1293,7 @@ void draw_top_navigation() {
     g_nav_pill_pos = (float)target_tab;
 
   // XPLAY OS signature rail: five full-height destinations with a violet focus lane.
-  if (!g_controller_active && g_ptr_x <= sx(24.0f)) {
+  if (!g_controller_active && g_ptr_x <= sx(280.0f)) {
     anim_scope nav_a(g_intro_t, 0.00f, 0.34f, -sx(18.0f), 0.0f, 0.985f,
                      nl.nav_x + nl.nav_w * 0.5f, nl.nav_y + nl.nav_h * 0.5f);
     if (nav_a.visible) {
