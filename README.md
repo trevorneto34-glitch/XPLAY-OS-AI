@@ -1,31 +1,21 @@
 <div align="center">
 
-<img src="docs/banner-chrome.png" alt="Tiramisu UWP — PC games on Xbox Series X|S" width="100%"/>
+<img src="docs/xplay-os-banner.svg" alt="XPLAY OS — original neon gaming dashboard for Xbox Dev Mode" width="100%"/>
 
-# Tiramisu UWP
+# XPLAY OS
 
-### Run PC games on Xbox Series X|S & Xbox One / One S / One X — natively.
+### A controller-first gaming hub for Xbox Dev Mode.
 
-**A Windows PE64 application runtime for Xbox Dev Mode.**
-Wine's job, targeting UWP instead of POSIX.
+**A unified console experience for your installed games, Steam library, transfers, tools and runtime settings.**
 
-[![Downloads](https://img.shields.io/github/downloads/xanstomper/Tiramisu/total?style=for-the-badge&logo=github&label=Total%20Downloads&color=brightgreen)](https://github.com/xanstomper/Tiramisu/releases)
+[![Platform](https://img.shields.io/badge/platform-Xbox%20Dev%20Mode-7c3aed?logo=xbox&logoColor=white)](#) 
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-[![Cuphead playable](https://img.shields.io/badge/Cuphead-playable-brightgreen)](#cuphead--native-xbox-gameplay)
-[![Celeste playable](https://img.shields.io/badge/Celeste-playable-brightgreen)](#celeste--playable)
-[![RACCOIN playable](https://img.shields.io/badge/RACCOIN-playable-brightgreen)](#raccoin--playable)
-[![God of War renders](https://img.shields.io/badge/God%20of%20War-renders-blue)](#god-of-war--boots-and-renders-the-forest)
-![Suites](https://img.shields.io/badge/offline%20suites-78-blue)
-![Coverage](https://img.shields.io/badge/corpus%20imports-100%25%20real-brightgreen)
-![Platform](https://img.shields.io/badge/platform-Xbox%20One%20%7C%20One%20S%20%7C%20One%20X%20%7C%20Series%20X%7CS-107C10?logo=xbox&logoColor=white)
-![License](https://img.shields.io/badge/license-MIT-green)
-![DRM](https://img.shields.io/badge/DRM%20bypass-none%2C%20ever-red)
-
-[Install](#-quick-start-xbox-dev-mode) · [What Works](#-what-boots-today) · [Console proof](#console-proof) · [What boots](#-what-boots-today) · [Build](#-build-from-source-linux) · [Issues](https://github.com/xanstomper/Tiramisu/issues/new/choose)
-
-**[⬇ Download Latest Release](https://github.com/xanstomper/Tiramisu/releases)** · **[🎮 Compatibility Matrix](docs/title-matrix.md)** · **[📋 Supported Games](docs/SUPPORTED_GAMES.md)** · **[▶ Cuphead Gameplay](#cuphead--native-xbox-gameplay)**
+[Install](#-quick-start-xbox-dev-mode) · [Features](#-what-is-this) · [Compatibility](docs/title-matrix.md) · [Build](#-build-from-source-linux) · [Issues](https://github.com/trevorneto34-glitch/XPLAY-OS-AI/issues)
 
 </div>
+
+> **Engine note:** XPLAY OS uses the Tiramisu runtime as its underlying Windows game-compatibility engine. The dashboard, product identity, navigation, startup experience and visual design are XPLAY OS.
 
 > [!IMPORTANT]
 > **Latest published release: v0.2.52.0** (next candidate `0.2.54.0` in development on `master`). Everything below was tested live on a Series S:
