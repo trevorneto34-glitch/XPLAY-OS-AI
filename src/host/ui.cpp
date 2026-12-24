@@ -1087,11 +1087,13 @@ nav_layout get_nav_layout() {
   nav_layout n{};
   const home_columns cols = get_home_columns();
   const float bumper_reserve = g_controller_active ? sx(48.0f) : 0.0f;
-  n.nav_x = cols.pad_x + bumper_reserve;
-  n.nav_y = sy(26.0f);
-  n.nav_w = cols.hero_w - bumper_reserve * 2.0f;
-  n.nav_h = sy(58.0f);
-  n.tab_w = n.nav_w / (float)UI_TAB_COUNT;
+  // XPLAY OS Neon Big Picture: compact left navigation rail. Keep it
+  // inside the existing 48px content gutter so no page hitboxes are covered.
+  n.nav_x = sx(4.0f);
+  n.nav_y = sy(132.0f);
+  n.nav_w = sx(40.0f);
+  n.nav_h = sy(5.0f * 62.0f);
+  n.tab_w = n.nav_h / (float)UI_TAB_COUNT;
 
   SYSTEMTIME st{};
   GetLocalTime(&st);
@@ -1260,51 +1262,49 @@ void draw_top_navigation() {
                                        : g_nav_pill_pos + (target_tab - g_nav_pill_pos) * .25f;
     nav_spring = {g_nav_pill_pos, 0};
   }
-  if (fabsf((float)target_tab - g_nav_pill_pos) < 0.005f) {
+  if (fabsf((float)target_tab - g_nav_pill_pos) < 0.005f)
     g_nav_pill_pos = (float)target_tab;
-  }
 
-  // Navigation follows the selected tab without covering artwork.
+  // Slim neon rail inspired by Steam Big Picture; page content and its
+  // existing pointer/controller hitboxes remain in their original positions.
   {
-    anim_scope nav_a(g_intro_t, 0.00f, 0.28f, 0.0f, -sy(38.0f), 0.985f,
+    anim_scope nav_a(g_intro_t, 0.00f, 0.30f, 0.0f, -sy(18.0f), 0.985f,
                      nl.nav_x + nl.nav_w * 0.5f, nl.nav_y + nl.nav_h * 0.5f);
     if (nav_a.visible) {
-      // Optional [LB] / [RB] shoulder bumper badges ONLY when controller active
-      if (g_controller_active) {
-        draw_bumper_pill(nl.nav_x - sx(48.0f), nl.nav_y + sy(12.0f), sx(40.0f), sy(34.0f), L"LB");
-        draw_bumper_pill(nl.nav_x + nl.nav_w + sx(8.0f), nl.nav_y + sy(12.0f),
-                         sx(40.0f), sy(34.0f), L"RB");
-      }
-
-      const float inset = sy(8);
-      const float pill_w = nl.tab_w;
-      const float center = nl.nav_x + (g_nav_pill_pos + .5f) * pill_w;
-      const float stretch = motion::enabled(motion::fluid_tabs)
-                                ? std::min(sc(17.f), std::abs(nav_spring.velocity) * sc(3))
-                                : 0;
-      const float mark = sx(48) + stretch;
-      fill_rrect(center - mark * .5f, nl.nav_y + nl.nav_h - sy(5), mark,
-                 sy(4), sc(2), g_br_accent);
+      fill_rrect(nl.nav_x, nl.nav_y, nl.nav_w, nl.nav_h, sc(13.0f), g_br_glass);
+      stroke_rrect(nl.nav_x, nl.nav_y, nl.nav_w, nl.nav_h, sc(13.0f), g_br_border, sc(1.0f));
+      const wchar_t* marks[UI_TAB_COUNT] = {L"H", L"G", L"S", L"T", L"⚙"};
       const wchar_t* names[UI_TAB_COUNT] = {
-          L"Home", L"Library", L"Steam", L"Tools", L"Settings"};
+          L"HOME", L"GAMES", L"STEAM", L"TOOLS", L"SETTINGS"};
+      const float row_h = nl.tab_w;
+      const float selected_y = nl.nav_y + g_nav_pill_pos * row_h;
+      const float glow_x = nl.nav_x + sx(3.0f);
+      const float glow_y = selected_y + sy(5.0f);
+      const float glow_h = row_h - sy(10.0f);
+      fill_rrect(glow_x, glow_y, nl.nav_w - sx(6.0f), glow_h, sc(9.0f), g_br_accent);
+      fill_rrect(glow_x, glow_y + glow_h - sy(3.0f), sx(3.0f), sy(3.0f),
+                 sc(1.5f), g_br_accent2);
       for (int i = 0; i < UI_TAB_COUNT; ++i) {
-        const float tx = nl.nav_x + i * pill_w;
+        const float y = nl.nav_y + i * row_h;
         const bool active = (target_tab == i);
-        const bool hov = !active && ptr_in(tx, nl.nav_y, pill_w, nl.nav_h);
-        if (hov) {
-          fill_rrect(tx + sc(2.0f), nl.nav_y + inset, pill_w - sc(4.0f),
-                     nl.nav_h - 2.0f * inset, sc(8),
-                     g_br_pill_bg);
+        const bool hovered = !active && ptr_in(nl.nav_x, y, nl.nav_w, row_h);
+        if (hovered)
+          fill_rrect(nl.nav_x + sx(3.0f), y + sy(5.0f), nl.nav_w - sx(6.0f),
+                     row_h - sy(10.0f), sc(9.0f), g_br_pill_bg);
+        text_out_line(g_f_nav, nl.nav_x, y, nl.nav_w, row_h, marks[i],
+                      active ? g_br_ink : (hovered ? g_br_white : g_br_sub),
+                      DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        if (active) {
+          // Keep the full section name visible in the page header area.
+          text_out_line(g_f_small, nl.nav_x + sx(48.0f), y + sy(4.0f),
+                        sx(110.0f), sy(20.0f), names[i], g_br_accent,
+                        DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         }
-        float mag = motion::enabled(motion::dock)
-                        ? 1 + .095f * std::max(hov ? 1.f : 0.f,
-                                               1 - std::min(1.f, std::abs(g_nav_pill_pos - i)))
-                        : 1.f;
-        motion_transform magnify(
-            D2D1::Matrix3x2F::Scale(mag, mag, {tx + pill_w * .5f, nl.nav_y + nl.nav_h * .5f}));
-        text_out(g_f_nav, tx, nl.nav_y, pill_w, nl.nav_h, names[i],
-                 active || hov ? g_br_white : g_br_sub,
-                 DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+      }
+      if (g_controller_active) {
+        text_out_line(g_f_small, nl.nav_x, nl.nav_y + nl.nav_h + sy(7.0f),
+                      nl.nav_w, sy(20.0f), L"LB / RB", g_br_dim,
+                      DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
       }
     }
   }
@@ -5839,10 +5839,10 @@ ui_click ui_hit_test(int x, int y) {
     return {ui_click_type::none, 0};
   }
 
-  // Top capsule nav bar tabs
+  // XPLAY OS left-rail tabs share the exact geometry used by the renderer.
   const nav_layout nl = get_nav_layout();
   for (int i = 0; i < UI_TAB_COUNT; ++i) {
-    if (hits(nl.nav_x + i * nl.tab_w, nl.nav_y, nl.tab_w, nl.nav_h)) {
+    if (hits(nl.nav_x, nl.nav_y + i * nl.tab_w, nl.nav_w, nl.tab_w)) {
       return {ui_click_type::tab, i};
     }
   }
