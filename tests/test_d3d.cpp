@@ -2172,8 +2172,16 @@ int main(int argc, char** argv) {
             fprintf(stderr, "[tfx_fg_vk] dispatch=%u pipeline=%d groups=%u,%u,%u\\n",
                     di, pipe_idx, gx, gy, gz);
             fflush(stderr);
+            fprintf(stderr, "[tfx_fg_vk] dispatch-call begin pass=%u pipeline=%d\\n", di, pipe_idx);
+            fflush(stderr);
             pfn_vkCmdDispatch(cmd, gx, gy, gz);
+            fprintf(stderr, "[tfx_fg_vk] dispatch-call complete pass=%u pipeline=%d\\n", di, pipe_idx);
+            fflush(stderr);
+            fprintf(stderr, "[tfx_fg_vk] barrier begin pass=%u\\n", di);
+            fflush(stderr);
             mem_barrier();
+            fprintf(stderr, "[tfx_fg_vk] barrier complete pass=%u\\n", di);
+            fflush(stderr);
 
             // Diagnostic isolation: submit each compute pass independently.
             // Lavapipe previously crashed asynchronously while executing the
