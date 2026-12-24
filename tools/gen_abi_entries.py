@@ -524,6 +524,9 @@ PINNED_MOD: dict[tuple[str, str], tuple[str, int, int, str]] = {
             ("D3DXVec4Normalize", 2),
         )
     },
+    ("ntdll", "VerSetConditionMask"): (
+        "stdcall", 4, 1,
+        "winnt.h VerSetConditionMask(ULONGLONG, DWORD, BYTE)"),
     ("kernel32", "ClearCommBreak"): (
         "stdcall", 1, 0, "winbase.h ClearCommBreak(HANDLE)"),
     ("kernel32", "SetCommBreak"): (

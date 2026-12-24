@@ -3549,10 +3549,13 @@ static void test_wineport_crt() {
       "_amsg_exit", "_errno", "atof", "floor", "ldexp", "memchr", "rand",
       "srand", "toupper", "??1type_info@@UAE@XZ",
       "?_type_info_dtor_internal_method@type_info@@QEAAXXZ",
-      "__CppXcptFilter", "__dllonexit",
+      "__CppXcptFilter", "__dllonexit", "_initterm", "_initterm_e",
+      "??2@YAPEAX_K@Z",
   };
   for (const char* sym : k_vc12_syms)
     check(resolve_fn<void*>("msvcr120.dll", sym) != nullptr, sym);
+  check(resolve_fn<void*>("ntdll.dll", "VerSetConditionMask") != nullptr,
+        "ntdll VerSetConditionMask");
 
   // ---- PE32: trap-lane dispatch on a guest context ----
   x86_context ctx{};

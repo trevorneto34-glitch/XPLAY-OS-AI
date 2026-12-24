@@ -73,6 +73,7 @@ u32 trt_file_query_directory(void* handle, void* buffer, u32 length,
                               u32 mask_length, bool restart, u32* written);
 int TRT_STDCALL trt_CloseHandle(void* h);
 int TRT_STDCALL trt_VerifyVersionInfoW(void* vi, u32 type_mask, u64 cond_mask);
+u64 TRT_STDCALL trt_VerSetConditionMask(u64 mask, u32 type_mask, u8 cond);
 
 // Cross-bridge sync/exit primitives (defined in bridge_thread.cpp /
 // bridge_kernel32.cpp). The Nt* wrappers route onto exactly these so guest
@@ -2736,6 +2737,7 @@ int trt_bridge_register_ntdll(void) {
       {"LdrGetProcedureAddress", (void*)&nt_LdrGetProcedureAddress},
       {"wine_get_version", (void*)&nt_wine_get_version},
       {"RtlVerifyVersionInfo", (void*)&nt_RtlVerifyVersionInfo},
+      {"VerSetConditionMask", (void*)&trt_VerSetConditionMask},
       {"RtlGetDeviceFamilyInfoEnum", (void*)&nt_RtlGetDeviceFamilyInfoEnum},
       {"RtlInitAnsiString", (void*)&nt_RtlInitAnsiString},
       {"RtlInitUnicodeString", (void*)&nt_RtlInitUnicodeString},

@@ -5940,6 +5940,9 @@ extern "C" int trt_bridge_register_msvcrt(void) {
                       (int)(sizeof(k_vc80_fns) / sizeof(k_vc80_fns[0])));
   // Wine forwarder pattern: msvcr120.dll forwards to the one msvcrt core.
   static const trt_named_fn k_vc12_fns[] = {
+    {"_initterm", (void*)&crt__initterm},
+    {"_initterm_e", (void*)&crt__initterm_e},
+    {"??2@YAPEAX_K@Z", (void*)&crt_malloc},  // operator new(size_t)
     {"_byteswap_ushort", (void*)&trt_crt_byteswap16},
     {"_byteswap_ulong", (void*)&trt_crt_byteswap32},
     {"_byteswap_uint64", (void*)&trt_crt_byteswap64},
