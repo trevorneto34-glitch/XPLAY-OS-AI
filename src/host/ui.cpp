@@ -5856,10 +5856,10 @@ ui_click ui_hit_test(int x, int y) {
     return {ui_click_type::none, 0};
   }
 
-  // XPLAY OS left-rail tabs share the exact geometry used by the renderer.
+  // XPLAY OS horizontal Big Picture tabs share the renderer geometry.
   const nav_layout nl = get_nav_layout();
   for (int i = 0; i < UI_TAB_COUNT; ++i) {
-    if (hits(nl.nav_x, nl.nav_y + i * nl.tab_w, nl.nav_w, nl.tab_w)) {
+    if (hits(nl.nav_x + i * nl.tab_w, nl.nav_y, nl.tab_w, nl.nav_h)) {
       return {ui_click_type::tab, i};
     }
   }
