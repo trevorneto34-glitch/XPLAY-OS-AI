@@ -913,15 +913,43 @@ void draw_steam_background() {
   g_ctx->Clear(D2D1::ColorF(0x080D18));
 }
 
-// Restrained XPLAY OS ambient lighting; no inherited animated dashboard wallpaper.
+// XPLAY OS animated neon atmosphere, shared by every dashboard page.
 void draw_ambient_background() {
-  g_ctx->Clear(D2D1::ColorF(0x080D18));
+  g_ctx->Clear(D2D1::ColorF(0x080713));
   const D2D1_GRADIENT_STOP st[3] = {
-      {0.0f, D2D1::ColorF(0.035f, 0.10f, 0.19f, 0.58f)},
-      {0.52f, D2D1::ColorF(0.025f, 0.055f, 0.11f, 0.30f)},
-      {1.0f, D2D1::ColorF(0.025f, 0.035f, 0.07f, 0.0f)}};
-  if (auto* brush = position_gradient(g_ambient_scrim, st, {0, 0}, {g_w, sy(420.0f)}))
-    g_ctx->FillRectangle(D2D1::RectF(0, 0, g_w, sy(420.0f)), brush);
+      {0.0f, D2D1::ColorF(0.22f, 0.055f, 0.42f, 0.62f)},
+      {0.52f, D2D1::ColorF(0.075f, 0.035f, 0.19f, 0.34f)},
+      {1.0f, D2D1::ColorF(0.025f, 0.025f, 0.08f, 0.0f)}};
+  if (auto* brush = position_gradient(g_ambient_scrim, st, {0, 0}, {g_w, sy(520.0f)}))
+    g_ctx->FillRectangle(D2D1::RectF(0, 0, g_w, sy(520.0f)), brush);
+
+  static float ambient_time = 0.0f;
+  ambient_time += std::clamp(motion::delta, 0.0f, 0.05f);
+  if (g_br_accent) {
+    g_br_accent->SetOpacity(0.19f);
+    for (int i = 0; i < 30; ++i) {
+      const float seed = static_cast<float>(i) * 1.731f;
+      const float x = std::fmod(seed * sx(137.0f) +
+          ambient_time * sx(10.0f + (i % 4) * 5.0f), std::max(1.0f, g_w));
+      const float y = std::fmod(seed * sy(83.0f) +
+          std::sin(ambient_time * 0.42f + seed) * sy(44.0f) + g_h * 0.18f,
+          std::max(1.0f, g_h));
+      const float radius = sc(1.1f + static_cast<float>(i % 3) * 0.65f);
+      g_ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), radius, radius), g_br_accent);
+    }
+    g_br_accent->SetOpacity(1.0f);
+  }
+  if (g_br_stm_blue_dim) {
+    g_br_stm_blue_dim->SetOpacity(0.11f);
+    for (int i = 0; i < 5; ++i) {
+      const float y = sy(118.0f + i * 126.0f) +
+          std::sin(ambient_time * 0.28f + i) * sy(9.0f);
+      g_ctx->DrawLine(D2D1::Point2F(sx(274.0f), y),
+                      D2D1::Point2F(g_w - sx(26.0f), y - sy(24.0f)),
+                      g_br_stm_blue_dim, sc(1.0f));
+    }
+    g_br_stm_blue_dim->SetOpacity(1.0f);
+  }
 }
 
 // Cache a unit-size outline so resizing and theme changes only affect the draw.

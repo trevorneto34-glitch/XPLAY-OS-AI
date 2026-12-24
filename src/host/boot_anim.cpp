@@ -46,6 +46,53 @@ void put_glow_pixel(uint8_t* p, float amount, float r, float g, float b) {
   p[2] = static_cast<uint8_t>(std::min(255.0f, p[2] + r * amount));
 }
 
+void draw_boot_wordmark_locked() {
+  static const uint8_t glyphs[7][7] = {
+      {17,17,10,4,10,17,17},   // X
+      {30,17,17,30,16,16,16},  // P
+      {16,16,16,16,16,16,31},  // L
+      {14,17,17,31,17,17,17},  // A
+      {17,17,10,4,4,4,4},      // Y
+      {14,17,17,17,17,17,14},  // O
+      {15,16,16,14,1,1,30},    // S
+  };
+  const char* label = "XPLAY OS";
+  constexpr int scale = 4;
+  constexpr int advance = 24;
+  const int start_x = static_cast<int>((k_width - 8 * advance) / 2);
+  const int start_y = 408;
+  for (int c = 0; c < 8; ++c) {
+    int glyph_index = -1;
+    switch (label[c]) {
+      case 'X': glyph_index = 0; break;
+      case 'P': glyph_index = 1; break;
+      case 'L': glyph_index = 2; break;
+      case 'A': glyph_index = 3; break;
+      case 'Y': glyph_index = 4; break;
+      case 'O': glyph_index = 5; break;
+      case 'S': glyph_index = 6; break;
+      default: break;
+    }
+    if (glyph_index < 0) continue;
+    for (int row = 0; row < 7; ++row) {
+      for (int col = 0; col < 5; ++col) {
+        if (!(glyphs[glyph_index][row] & (1u << (4 - col)))) continue;
+        for (int yy = 0; yy < scale; ++yy) {
+          for (int xx = 0; xx < scale; ++xx) {
+            const int x = start_x + c * advance + col * scale + xx;
+            const int y = start_y + row * scale + yy;
+            if (x < 0 || y < 0 || x >= static_cast<int>(k_width) ||
+                y >= static_cast<int>(k_height)) continue;
+            uint8_t* p = g_anim.bgra.data() +
+                (static_cast<size_t>(y) * k_width + static_cast<unsigned>(x)) * 4u;
+            put_glow_pixel(p, 0.96f, 226.0f, 218.0f, 255.0f);
+          }
+        }
+      }
+    }
+  }
+}
+
 void render_frame_locked(uint32_t frame) {
   const float t = static_cast<float>(frame) / static_cast<float>(k_fps);
   const float pulse = 0.5f + 0.5f * std::sin(t * 3.6f);
@@ -103,6 +150,7 @@ void render_frame_locked(uint32_t frame) {
       }
     }
   }
+  draw_boot_wordmark_locked();
   g_anim.decoded_idx = frame;
   ++g_anim.frame_ver;
 }

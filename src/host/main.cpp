@@ -5375,7 +5375,8 @@ struct tiramisu_host
     longan::update_check_start_async();
     if (!install.empty() && longan::settings_get_global().startup_animation &&
         !longan::motion::reduced()) {
-      longan::boot_anim_start(install + "\\boot_anim.tanim");
+      if (longan::boot_anim_start(install + "\\boot_anim.tanim"))
+        longan::ui_sfx_launch();
     }
   }
 
