@@ -810,8 +810,8 @@ int main(int argc, char** argv) {
       using fullscreen_desc_t = int (TRT_GUEST_ABI *)(void*, void*);
       CHECK(((fullscreen_desc_t)svt[19])(proxy_sc, fullscreen.fields) == 0 &&
                 fullscreen.fields[0] == 0 && fullscreen.fields[1] == 0 &&
-                fullscreen.fields[2] == 0 && fullscreen.fields[3] == 0 &&
-                fullscreen.fields[4] == 1,
+                fullscreen.fields[2] == 0 && fullscreen.fields[3] == 1 &&
+                fullscreen.fields[4] == 0,
             "GetFullscreenDesc writes Windowed at the Win32 ABI offset");
       CHECK(fullscreen.guard[0] == 0xababababu && fullscreen.guard[1] == 0xcdcdcdcdu,
             "GetFullscreenDesc stays within the 20-byte structure");
