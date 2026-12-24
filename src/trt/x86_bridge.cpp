@@ -1328,6 +1328,8 @@ static int module_is_cdecl(const char* module) {
            mod_eq(module, "vcruntime140_1_app") || mod_eq(module, "vcruntime140d") ||
            mod_eq(module, "ucrtbase") || mod_eq(module, "ucrtbased") ||
            mod_eq(module, "libcef") || mod_eq(module, "vx_sdk") ||
+           mod_eq(module, "sdl") || mod_eq(module, "pthreadvc2") ||
+           mod_eq(module, "libresample") ||  // run392 MUGEN modules
            mod_eq(module, "vivoxsdk");
 }
 
@@ -8693,6 +8695,27 @@ static uint32_t lookup_ptr_mask(x86_context* ctx, const char* module,
         if (sym_eq(symbol, "GetGeoInfoA")) P(0x4);
         if (sym_eq(symbol, "SHRegGetUSValueA") ||
             sym_eq(symbol, "SHRegGetUSValueW")) P(0xbe);
+    }
+    // run392 MUGEN modules: pthread keys are guest pointer VALUES
+    // (side-table keys), never translated; SDL handles likewise.
+    if (mod_eq(module, "pthreadvc2")) P(0x0);
+    if (mod_eq(module, "libresample")) {
+        // slots: handle, factor lo/hi, in, inLen, last, inUsed, out,
+        // outLen -> pointer slots in/inUsed/out = bits 3/6/7.
+        if (sym_eq(symbol, "resample_process")) P(0xC8);
+        P(0x0);
+    }
+    if (mod_eq(module, "sdl")) {
+        if (sym_eq(symbol, "SDL_PollEvent") ||
+            sym_eq(symbol, "SDL_GetWMInfo") ||
+            sym_eq(symbol, "SDL_getenv") ||
+            sym_eq(symbol, "SDL_putenv") ||
+            sym_eq(symbol, "SDL_RWFromMem") ||
+            sym_eq(symbol, "SDL_RWFromFP") ||
+            sym_eq(symbol, "SDL_MapRGB")) P(0x1);
+        if (sym_eq(symbol, "SDL_strlcpy") ||
+            sym_eq(symbol, "SDL_strlcat")) P(0x3);
+        P(0x0);
     }
     if (mod_eq(module, "shlwapi")) {
         if (sym_eq(symbol, "PathFindExtensionA") ||

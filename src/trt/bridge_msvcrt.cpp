@@ -10477,6 +10477,14 @@ extern "C" int trt_bridge_register_msvcp140_fallback(void) {
       {"?clear@?$basic_ios@_WU?$char_traits@_W@std@@@std@@QEAAXH_N@Z", (void*)&msvcp_basic_ios_clear},
       // Sweep #2: Rigs of Rods (code-11) & ElyPrismLauncher (code-11)
       {"??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAAAEAV01@PEBX@Z", (void*)&msvcp_basic_ostream_print_ptr},
+      // run392 (Rigs of Rods code-11): these five existed only in the
+      // msvcp120 table; a guest importing them from MSVCP140.dll failed
+      // to bind. Same impls / cout buffer as the 120 registrations.
+      {"??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAAAEAV01@P6AAEAV01@AEAV01@@Z@Z", (void*)&msvcp120_basic_ostream_print_func_ostream},
+      {"??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAAAEAV01@_N@Z", (void*)&msvcp120_basic_ostream_print_bool},
+      {"?cout@std@@3V?$basic_ostream@DU?$char_traits@D@std@@@1@A", (void*)g_pe64_msvcp120_cout_buf},
+      {"?put@?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAAAEAV12@D@Z", (void*)&msvcp120_basic_ostream_put},
+      {"?widen@?$basic_ios@DU?$char_traits@D@std@@@std@@QEBADD@Z", (void*)&msvcp120_basic_ios_widen},
       {"?rdstate@ios_base@std@@QEBAHXZ", (void*)&msvcp_ios_base_rdstate},
       {"?pubsetbuf@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QEAAPEAV12@PEAD_J@Z", (void*)&msvcp_basic_streambuf_pubsetbuf},
       // ios_base state accessors

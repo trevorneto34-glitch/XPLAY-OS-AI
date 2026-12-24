@@ -15011,6 +15011,124 @@ static void test_run390_gta_and_thief_surface(void) {
         "run390: advapi32 CloseKey resolves to RegCloseKey");
 }
 
+static void test_run392_rigs_msvcp140_and_mugen_modules(void) {
+  printf("[test_run392] Rigs MSVCP140 ostream + MUGEN SDL1/pthread/resample\n");
+  // Rigs of Rods: the five names that existed only in the msvcp120 table.
+  void* cout140 = trt_resolve_export(
+      "msvcp140.dll", "?cout@std@@3V?$basic_ostream@DU?$char_traits@D@std@@@1@A", 0);
+  void* cout120 = trt_resolve_export(
+      "msvcp120.dll", "?cout@std@@3V?$basic_ostream@DU?$char_traits@D@std@@@1@A", 0);
+  check(cout140 && cout140 == cout120,
+        "run392: MSVCP140 std::cout resolves to the shared cout buffer");
+  using WidenFn = char(TRT_GUEST_ABI*)(void*, char);
+  auto widen = resolve_fn<WidenFn>(
+      "msvcp140.dll", "?widen@?$basic_ios@DU?$char_traits@D@std@@@std@@QEBADD@Z");
+  check(widen && widen(cout140, 'x') == 'x',
+        "run392: MSVCP140 basic_ios::widen resolves and widens");
+  using ManipFn = void*(TRT_GUEST_ABI*)(void*, void*);
+  auto manip = resolve_fn<ManipFn>(
+      "msvcp140.dll",
+      "??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAAAEAV01@P6AAEAV01@AEAV01@@Z@Z");
+  check(manip && manip(cout140, nullptr) == cout140,
+        "run392: MSVCP140 operator<<(manipulator) resolves, null is a no-op");
+  check(trt_resolve_export("msvcp140.dll",
+                           "??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAAAEAV01@_N@Z",
+                           0) &&
+            trt_resolve_export("msvcp140.dll",
+                               "?put@?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAAAEAV12@D@Z",
+                               0),
+        "run392: MSVCP140 operator<<(bool) and put resolve");
+  // MUGEN SDL 1.2: pure/state real, video honest-fail.
+  using SdlInitFn = i32(TRT_GUEST_ABI*)(u32);
+  auto sdl_init = resolve_fn<SdlInitFn>("SDL.dll", "SDL_Init");
+  check(sdl_init && sdl_init(0x20) == -1 && sdl_init(0x1) == 0,
+        "run392: SDL_Init(VIDEO) honest -1, TIMER succeeds");
+  using SdlVideoFn = void*(TRT_GUEST_ABI*)(int, int, int, u32);
+  auto sdl_video = resolve_fn<SdlVideoFn>("SDL.dll", "SDL_SetVideoMode");
+  check(sdl_video && sdl_video(640, 480, 32, 0) == nullptr,
+        "run392: SDL_SetVideoMode honest NULL");
+  using SdlStrlcpyFn = size_t(TRT_GUEST_ABI*)(char*, const char*, size_t);
+  auto sdl_strlcpy = resolve_fn<SdlStrlcpyFn>("SDL.dll", "SDL_strlcpy");
+  char sdl_buf[8] = {0};
+  check(sdl_strlcpy && sdl_strlcpy(sdl_buf, "tiramisu!", sizeof(sdl_buf)) == 9 &&
+            strcmp(sdl_buf, "tiramis") == 0,
+        "run392: SDL_strlcpy truncates with full-length return");
+  using SdlPollFn = i32(TRT_GUEST_ABI*)(void*);
+  auto sdl_poll = resolve_fn<SdlPollFn>("SDL.dll", "SDL_PollEvent");
+  check(sdl_poll && sdl_poll(nullptr) == 0,
+        "run392: SDL_PollEvent honestly reports no events");
+  using SdlMapRgbFn = u32(TRT_GUEST_ABI*)(void*, u8, u8, u8);
+  auto sdl_maprgb = resolve_fn<SdlMapRgbFn>("SDL.dll", "SDL_MapRGB");
+  check(sdl_maprgb && sdl_maprgb(nullptr, 0x11, 0x22, 0x33) == 0xFF112233u,
+        "run392: SDL_MapRGB packs ARGB");
+  const char* sdl_all[] = {
+      "SDL_AllocRW", "SDL_CreateRGBSurface", "SDL_EnableKeyRepeat",
+      "SDL_Flip", "SDL_FreeRW", "SDL_FreeSurface", "SDL_GL_SetAttribute",
+      "SDL_GL_SwapBuffers", "SDL_GetKeyName", "SDL_GetWMInfo",
+      "SDL_JoystickEventState", "SDL_JoystickNumAxes",
+      "SDL_JoystickNumButtons", "SDL_LockAudio", "SDL_Quit", "SDL_RWFromFP",
+      "SDL_RWFromMem", "SDL_SetModuleHandle", "SDL_ShowCursor",
+      "SDL_UnlockAudio", "SDL_UpperBlit", "SDL_getenv", "SDL_putenv",
+      "SDL_strlcat"};
+  bool sdl_ok = true;
+  for (const char* n : sdl_all)
+    sdl_ok = sdl_ok && trt_resolve_export("SDL.dll", n, 0) != nullptr;
+  check(sdl_ok, "run392: whole MUGEN SDL.dll named surface resolves");
+  // pthreadVC2: real mutex/cond side-table, create honest EAGAIN.
+  using PtMutexFn = i32(TRT_GUEST_ABI*)(void*);
+  using PtMutexInitFn = i32(TRT_GUEST_ABI*)(void*, const void*);
+  auto pt_minit = resolve_fn<PtMutexInitFn>("pthreadVC2.dll", "pthread_mutex_init");
+  auto pt_lock = resolve_fn<PtMutexFn>("pthreadVC2.dll", "pthread_mutex_lock");
+  auto pt_unlock = resolve_fn<PtMutexFn>("pthreadVC2.dll", "pthread_mutex_unlock");
+  auto pt_mdestroy =
+      resolve_fn<PtMutexFn>("pthreadVC2.dll", "pthread_mutex_destroy");
+  static char pt_mutex_storage[64];
+  check(pt_minit && pt_lock && pt_unlock && pt_mdestroy &&
+            pt_minit(pt_mutex_storage, nullptr) == 0 &&
+            pt_lock(pt_mutex_storage) == 0 &&
+            pt_unlock(pt_mutex_storage) == 0 &&
+            pt_unlock(pt_mutex_storage) == 1 &&  // EPERM: not held
+            pt_mdestroy(pt_mutex_storage) == 0,
+        "run392: pthreadVC2 mutex lock/unlock/destroy real, double-unlock EPERM");
+  using PtCreateFn = i32(TRT_GUEST_ABI*)(void*, const void*, void*, void*);
+  auto pt_create = resolve_fn<PtCreateFn>("pthreadVC2.dll", "pthread_create");
+  check(pt_create && pt_create(nullptr, nullptr, nullptr, nullptr) == 11,
+        "run392: pthread_create honest EAGAIN");
+  const char* pt_all[] = {
+      "pthread_attr_destroy", "pthread_attr_init",
+      "pthread_attr_setschedparam", "pthread_cond_destroy",
+      "pthread_cond_init", "pthread_cond_signal", "pthread_cond_wait",
+      "pthread_join"};
+  bool pt_ok = true;
+  for (const char* n : pt_all)
+    pt_ok = pt_ok && trt_resolve_export("pthreadVC2.dll", n, 0) != nullptr;
+  check(pt_ok, "run392: whole MUGEN pthreadVC2 named surface resolves");
+  // libresample: real linear interpolation, factor 2 doubles the stream.
+  using RsOpenFn = void*(TRT_GUEST_ABI*)(int, double, double);
+  using RsProcessFn = i32(TRT_GUEST_ABI*)(void*, double, const float*, int,
+                                          int, int*, float*, int);
+  using RsCloseFn = void(TRT_GUEST_ABI*)(void*);
+  auto rs_open = resolve_fn<RsOpenFn>("libresample.dll", "resample_open");
+  auto rs_process = resolve_fn<RsProcessFn>("libresample.dll", "resample_process");
+  auto rs_close = resolve_fn<RsCloseFn>("libresample.dll", "resample_close");
+  void* rs_h = rs_open ? rs_open(0, 0.5, 4.0) : nullptr;
+  float rs_in[4] = {0.0f, 1.0f, 2.0f, 3.0f};
+  float rs_out[16] = {0};
+  int rs_used = -1;
+  int rs_written =
+      (rs_h && rs_process)
+          ? rs_process(rs_h, 2.0, rs_in, 4, 1, &rs_used, rs_out, 16)
+          : -1;
+  check(rs_h && rs_written == 8 && rs_out[0] == 0.0f && rs_out[1] == 0.5f &&
+            rs_out[2] == 1.0f && rs_out[6] == 3.0f && rs_out[7] == 3.0f && rs_used == 4,
+        "run392: libresample factor-2 linear interpolation is real");
+  if (rs_h && rs_close) rs_close(rs_h);
+  check(trt_resolve_export("libresample.dll", "resample_init", 0) &&
+            trt_resolve_export("libresample.dll", "resample_deinit", 0) &&
+            trt_resolve_export("libresample.dll", "resample_reset", 0),
+        "run392: libresample init/deinit/reset resolve");
+}
+
 static void test_run391_onyx_libstdcxx_streams(void) {
   printf("[test_run391] OnyxSchool libstdc++ streams + rand_s\n");
   using RandSFn = i32(TRT_GUEST_ABI*)(u32*);
@@ -15740,6 +15858,7 @@ int main(int argc, char** argv) {
   test_run389_wallpaper727_and_onyx_libstdcxx();
   test_run390_gta_and_thief_surface();
   test_run391_onyx_libstdcxx_streams();
+  test_run392_rigs_msvcp140_and_mugen_modules();
   test_wine_crt_posix_msix_lane3();
 
   printf("RESULT: %zu passed, %zu failed\n", g_pass, g_fail);
