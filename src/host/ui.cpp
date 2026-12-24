@@ -1087,13 +1087,13 @@ nav_layout get_nav_layout() {
   nav_layout n{};
   const home_columns cols = get_home_columns();
   const float bumper_reserve = g_controller_active ? sx(48.0f) : 0.0f;
-  // XPLAY OS Neon Big Picture: compact left navigation rail. Keep it
-  // inside the existing 48px content gutter so no page hitboxes are covered.
-  n.nav_x = sx(4.0f);
-  n.nav_y = sy(132.0f);
-  n.nav_w = sx(40.0f);
-  n.nav_h = sy(5.0f * 62.0f);
-  n.tab_w = n.nav_h / (float)UI_TAB_COUNT;
+  // XPLAY OS Big Picture: wide horizontal console navigation.
+  // The status island remains on the right; all five destinations are labelled.
+  n.nav_x = sx(48.0f);
+  n.nav_y = sy(26.0f);
+  n.nav_w = sx(700.0f);
+  n.nav_h = sy(54.0f);
+  n.tab_w = n.nav_w / (float)UI_TAB_COUNT;
 
   SYSTEMTIME st{};
   GetLocalTime(&st);
@@ -1265,38 +1265,32 @@ void draw_top_navigation() {
   if (fabsf((float)target_tab - g_nav_pill_pos) < 0.005f)
     g_nav_pill_pos = (float)target_tab;
 
-  // Slim neon rail inspired by Steam Big Picture; page content and its
-  // existing pointer/controller hitboxes remain in their original positions.
+  // XPLAY OS horizontal Big Picture navigation: readable destination names,
+  // a moving neon selection bar, and controller-friendly hit targets.
   {
-    anim_scope nav_a(g_intro_t, 0.00f, 0.30f, 0.0f, -sy(18.0f), 0.985f,
+    anim_scope nav_a(g_intro_t, 0.00f, 0.30f, 0.0f, -sy(10.0f), 0.985f,
                      nl.nav_x + nl.nav_w * 0.5f, nl.nav_y + nl.nav_h * 0.5f);
     if (nav_a.visible) {
-      fill_rrect(nl.nav_x, nl.nav_y, nl.nav_w, nl.nav_h, sc(13.0f), g_br_glass);
-      stroke_rrect(nl.nav_x, nl.nav_y, nl.nav_w, nl.nav_h, sc(13.0f), g_br_border, sc(1.0f));
-      const wchar_t* marks[UI_TAB_COUNT] = {L"H", L"L", L"S", L"T", L"C"};
-      const float row_h = nl.tab_w;
-      const float selected_y = nl.nav_y + g_nav_pill_pos * row_h;
-      const float glow_x = nl.nav_x + sx(3.0f);
-      const float glow_y = selected_y + sy(5.0f);
-      const float glow_h = row_h - sy(10.0f);
-      fill_rrect(glow_x, glow_y, nl.nav_w - sx(6.0f), glow_h, sc(9.0f), g_br_accent);
-      fill_rrect(glow_x, glow_y + glow_h - sy(3.0f), sx(3.0f), sy(3.0f),
-                 sc(1.5f), g_br_accent2);
+      fill_rrect(nl.nav_x, nl.nav_y, nl.nav_w, nl.nav_h, sc(8.0f), g_br_glass);
+      stroke_rrect(nl.nav_x, nl.nav_y, nl.nav_w, nl.nav_h, sc(8.0f), g_br_border, sc(1.0f));
+      const wchar_t* labels[UI_TAB_COUNT] = {
+          L"HOME", L"LIBRARY", L"STEAM", L"TOOLS", L"SETTINGS"};
+      const float cell_w = nl.tab_w;
+      const float selected_x = nl.nav_x + g_nav_pill_pos * cell_w;
+      const float glow_x = selected_x + sx(4.0f);
+      const float glow_y = nl.nav_y + sy(4.0f);
+      const float glow_h = nl.nav_h - sy(8.0f);
+      fill_rrect(glow_x, glow_y, cell_w - sx(8.0f), glow_h, sc(6.0f), g_br_accent);
       for (int i = 0; i < UI_TAB_COUNT; ++i) {
-        const float y = nl.nav_y + i * row_h;
+        const float x = nl.nav_x + i * cell_w;
         const bool active = (target_tab == i);
-        const bool hovered = !active && ptr_in(nl.nav_x, y, nl.nav_w, row_h);
+        const bool hovered = !active && ptr_in(x, nl.nav_y, cell_w, nl.nav_h);
         if (hovered)
-          fill_rrect(nl.nav_x + sx(3.0f), y + sy(5.0f), nl.nav_w - sx(6.0f),
-                     row_h - sy(10.0f), sc(9.0f), g_br_pill_bg);
-        text_out_line(g_f_nav, nl.nav_x, y, nl.nav_w, row_h, marks[i],
+          fill_rrect(x + sx(4.0f), nl.nav_y + sy(4.0f), cell_w - sx(8.0f),
+                     nl.nav_h - sy(8.0f), sc(6.0f), g_br_pill_bg);
+        text_out_line(g_f_nav, x, nl.nav_y, cell_w, nl.nav_h, labels[i],
                       active ? g_br_ink : (hovered ? g_br_white : g_br_sub),
-                      DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-      }
-      if (g_controller_active) {
-        text_out_line(g_f_small, nl.nav_x, nl.nav_y + nl.nav_h + sy(7.0f),
-                      nl.nav_w, sy(20.0f), L"LB / RB", g_br_dim,
-                      DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                      DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
       }
     }
   }
