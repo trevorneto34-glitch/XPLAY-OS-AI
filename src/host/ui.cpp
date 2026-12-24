@@ -1619,6 +1619,9 @@ void draw_shelf_action(dashboard_box box, wchar_t key, const wchar_t* label,
 }
 
 void draw_home_screen() {
+  // Home discovery reuses the same public Steam Store feed as the Steam tab.
+  // Fetching is asynchronous and cached by ensure_store_category_loaded().
+  ensure_store_category_loaded(0, false);
   shade_shelf();
   const shelf_layout l;
   const float x = l.margin;
@@ -1714,6 +1717,43 @@ void draw_home_screen() {
         draw_shelf_action(l.play, L'A', L"Open Steam", g_br_xbox_a, true);
       }
       draw_shelf_action(l.transfer, L'Y', L"Scan USBs", g_br_xbox_y, false);
+    }
+  }
+
+  // Compact Steam discovery strip on Home. These are store listings, not
+  // installed games; selecting "Open Steam" leads to the full store/detail flow.
+  {
+    std::vector<steam_store_item> picks;
+    bool loading = false;
+    {
+      std::lock_guard<std::mutex> lock(g_store_mu);
+      const auto& featured = g_store_cats[0];
+      loading = featured.loading;
+      const size_t count = std::min<size_t>(3, featured.items.size());
+      picks.assign(featured.items.begin(), featured.items.begin() + count);
+    }
+    const float px = sx(660.0f), py = sy(414.0f);
+    const float pw = std::max(sx(260.0f), g_w - px - sx(48.0f));
+    text_out_line(g_f_small, px, py, pw, sy(18.0f),
+                  L"DISCOVER ON STEAM", g_br_stm_blue_hi,
+                  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+    if (picks.empty()) {
+      text_out_line(g_f_small, px, py + sy(18.0f), pw, sy(24.0f),
+                    loading ? L"Loading featured games..." : L"Open Steam to explore the store",
+                    g_br_sub, DWRITE_TEXT_ALIGNMENT_LEADING,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+    } else {
+      const float gap = sx(16.0f);
+      const float cell = (pw - gap * 2.0f) / 3.0f;
+      for (size_t i = 0; i < picks.size(); ++i) {
+        const auto& item = picks[i];
+        std::wstring label = utf8_to_wstring(item.title);
+        if (!item.price_str.empty()) label += L"  ·  " + utf8_to_wstring(item.price_str);
+        text_out_line(g_f_small, px + i * (cell + gap), py + sy(18.0f),
+                      cell, sy(24.0f), label.c_str(),
+                      g_br_white, DWRITE_TEXT_ALIGNMENT_LEADING,
+                      DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+      }
     }
   }
 
