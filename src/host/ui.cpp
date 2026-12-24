@@ -112,10 +112,10 @@ int g_applied_bg_style = -1;
 int g_applied_bg_brightness = -1;
 void ui_apply_theme_if_dirty() {
   if (g_applied_bg_style == 2 && g_applied_bg_brightness == 2) return;
-  if (g_br_accent) g_br_accent->SetColor(D2D1::ColorF(0.16f, 0.72f, 1.0f, 1.0f));
-  if (g_br_accent2) g_br_accent2->SetColor(D2D1::ColorF(0.48f, 0.36f, 1.0f, 1.0f));
-  if (g_br_glass) g_br_glass->SetColor(D2D1::ColorF(0.035f, 0.052f, 0.082f, 0.97f));
-  if (g_br_glass2) g_br_glass2->SetColor(D2D1::ColorF(0.065f, 0.092f, 0.14f, 1.0f));
+  if (g_br_accent) g_br_accent->SetColor(D2D1::ColorF(0.58f, 0.22f, 1.0f, 1.0f));
+  if (g_br_accent2) g_br_accent2->SetColor(D2D1::ColorF(0.78f, 0.36f, 1.0f, 1.0f));
+  if (g_br_glass) g_br_glass->SetColor(D2D1::ColorF(0.045f, 0.025f, 0.085f, 0.97f));
+  if (g_br_glass2) g_br_glass2->SetColor(D2D1::ColorF(0.105f, 0.055f, 0.17f, 1.0f));
   g_applied_bg_style = 2;
   g_applied_bg_brightness = 2;
 }
@@ -756,7 +756,7 @@ void draw_top_specular_rim(float x, float y, float w, float rad, float alpha = 0
 void draw_surface(float x, float y, float w, float h, float rad = 12.0f,
                   bool focused = false) {
   // XPLAY OS layered console surface. Geometry remains aligned with existing hitboxes.
-  const float r = sc(std::min(rad, 5.0f));
+  const float r = sc(std::min(rad, 14.0f));
   fill_rrect(x, y, w, h, r, focused ? g_br_stm_panel_hi : g_br_stm_panel);
   stroke_rrect(x, y, w, h, r,
                focused ? g_br_stm_blue_hi : g_br_stm_border,
@@ -768,7 +768,7 @@ void draw_surface(float x, float y, float w, float h, float rad = 12.0f,
 }
 
 void draw_primary_control(float x, float y, float w, float h) {
-  const float r = std::min(sc(5.0f), h * .5f);
+  const float r = std::min(sc(12.0f), h * .5f);
   fill_rrect(x, y, w, h, r, g_br_stm_blue);
   stroke_rrect(x, y, w, h, r, g_br_stm_blue_hi, sc(1.0f));
 }
@@ -1046,7 +1046,7 @@ struct home_columns {
 home_columns get_home_columns() {
   const float pad_x = sx(288.0f);
   const float gap = sx(16.0f);
-  const float full_w = g_w - 2.0f * pad_x;
+  const float full_w = g_w - pad_x - sx(48.0f);
   const float hero_w = full_w * 0.742f;
   const float right_x = pad_x + hero_w + gap;
   const float right_w = full_w - hero_w - gap;
@@ -1853,7 +1853,7 @@ void draw_home_screen() {
 void draw_library_screen() {
   const float pad_x = sx(288.0f);
   const float top_y = sy(108.0f);
-  const float full_w = g_w - 2.0f * pad_x;
+  const float full_w = g_w - pad_x - sx(48.0f);
   const float full_h = g_h - top_y - sy(54.0f);
   const float gap = sx(16.0f);
 
@@ -3188,7 +3188,7 @@ void draw_tool_grid(float x, float w) {
 void draw_tools_screen() {
   const float pad_x = sx(288.0f);
   const float top_y = sy(108.0f);
-  const float full_w = g_w - 2.0f * pad_x;
+  const float full_w = g_w - pad_x - sx(48.0f);
   const float full_h = g_h - top_y - sy(54.0f);
   const float gap = sx(16.0f);
 
@@ -3370,7 +3370,7 @@ void draw_settings_screen() {
   }
   const float pad_x = sx(288.0f);
   const float top_y = sy(108.0f);
-  const float full_w = g_w - 2.0f * pad_x;
+  const float full_w = g_w - pad_x - sx(48.0f);
   const float full_h = g_h - top_y - sy(54.0f);
   const float gap = sx(16.0f);
 
@@ -5547,13 +5547,13 @@ int32_t ui_init(unsigned width, unsigned height, void* d2d_factory_v,
   };
 
   create_brush(D2D1::ColorF(0.96f, 0.98f, 1.0f, 1.0f), &g_br_white);
-  create_brush(D2D1::ColorF(0.16f, 0.72f, 1.0f, 1.0f), &g_br_accent);
-  create_brush(D2D1::ColorF(0.48f, 0.36f, 1.0f, 1.0f), &g_br_accent2);
+  create_brush(D2D1::ColorF(0.58f, 0.22f, 1.0f, 1.0f), &g_br_accent);
+  create_brush(D2D1::ColorF(0.78f, 0.36f, 1.0f, 1.0f), &g_br_accent2);
   create_brush(D2D1::ColorF(0.025f, 0.035f, 0.060f, 1.0f), &g_br_ink);
   create_brush(D2D1::ColorF(0.78f, 0.84f, 0.93f, 1.0f), &g_br_sub);
   create_brush(D2D1::ColorF(0.43f, 0.52f, 0.66f, 1.0f), &g_br_dim);
-  create_brush(D2D1::ColorF(0.035f, 0.052f, 0.082f, 0.96f), &g_br_glass);
-  create_brush(D2D1::ColorF(0.065f, 0.092f, 0.14f, 0.98f), &g_br_glass2);
+  create_brush(D2D1::ColorF(0.045f, 0.025f, 0.085f, 0.96f), &g_br_glass);
+  create_brush(D2D1::ColorF(0.105f, 0.055f, 0.17f, 0.98f), &g_br_glass2);
   create_brush(D2D1::ColorF(1.f,1.f,1.f,.14f), &g_br_border);
   create_brush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.38f), &g_br_border_hi);
   create_brush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.10f), &g_br_pill_bg);
@@ -5569,12 +5569,12 @@ int32_t ui_init(unsigned width, unsigned height, void* d2d_factory_v,
   create_brush(D2D1::ColorF(0.024f, 0.027f, 0.043f, 0.74f), &g_br_modal_dim);
 
   // XPLAY OS panel palette (never overridden by user theme presets)
-  create_brush(D2D1::ColorF(0.110f, 0.125f, 0.102f, 1.0f), &g_br_stm_panel);
-  create_brush(D2D1::ColorF(0.141f, 0.161f, 0.137f, 1.0f), &g_br_stm_panel_hi);
-  create_brush(D2D1::ColorF(0.16f, 0.72f, 1.0f, 0.25f), &g_br_stm_border);
-  create_brush(D2D1::ColorF(0.08f, 0.48f, 0.92f, 1.0f), &g_br_stm_blue);
-  create_brush(D2D1::ColorF(0.24f, 0.78f, 1.0f, 1.0f), &g_br_stm_blue_hi);
-  create_brush(D2D1::ColorF(0.08f, 0.48f, 0.92f, 0.18f), &g_br_stm_blue_dim);
+  create_brush(D2D1::ColorF(0.035f, 0.026f, 0.075f, 0.98f), &g_br_stm_panel);
+  create_brush(D2D1::ColorF(0.085f, 0.045f, 0.145f, 1.0f), &g_br_stm_panel_hi);
+  create_brush(D2D1::ColorF(0.62f, 0.30f, 1.0f, 0.34f), &g_br_stm_border);
+  create_brush(D2D1::ColorF(0.38f, 0.12f, 0.82f, 1.0f), &g_br_stm_blue);
+  create_brush(D2D1::ColorF(0.78f, 0.48f, 1.0f, 1.0f), &g_br_stm_blue_hi);
+  create_brush(D2D1::ColorF(0.56f, 0.20f, 1.0f, 0.22f), &g_br_stm_blue_dim);
   create_brush(D2D1::ColorF(0.12f, 0.25f, 0.32f, 1.0f), &g_br_stm_green_bg);
   create_brush(D2D1::ColorF(0.32f, 0.86f, 0.92f, 1.0f), &g_br_stm_green_txt);
   create_brush(D2D1::ColorF(0.298f, 0.851f, 0.392f, 1.0f), &g_br_stm_online);
