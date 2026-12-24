@@ -744,6 +744,18 @@ int TRT_GUEST_ABI uenv_GetUserProfileDirectoryW(void* tok, u16* buf, u32* len) {
   (void)tok;
   return copy_dir_u16("C:\\users\\player", buf, len);
 }
+
+// run388: this token carries no AppContainer (TokenAppContainerSid is
+// NULL), so there is no AppContainer SID to derive. E_NOTIMPL with a
+// null out-pointer, never a fabricated SID.
+i32 TRT_GUEST_ABI uenv_DeriveAppContainerSid(const u16* app_container_name,
+                                             const u16* container_name,
+                                             void** sid_out) {
+  (void)app_container_name; (void)container_name;
+  if (!sid_out) return (i32)0x80004003u;  // E_POINTER
+  *sid_out = nullptr;
+  return (i32)0x80004001u;  // E_NOTIMPL
+}
 int TRT_GUEST_ABI uenv_GetUserProfileDirectoryA(void* tok, char* buf, u32* len) {
   (void)tok;
   return copy_dir_a("C:\\users\\player", buf, len);
@@ -3265,6 +3277,23 @@ int TRT_GUEST_ABI wt_CryptCATFail(void*) {
 }
 
 int TRT_GUEST_ABI wt_CryptCATRelease(void*) { return 1; }
+
+// run388: catalog files are never opened here (WinVerifyTrust already
+// answers TRUST_E_NOSIGNATURE), so CryptCATOpen hands back no catalog
+// handle and enumeration/close have nothing to act on. Honest failure,
+// never a fake catalog.
+void* TRT_GUEST_ABI wt_CryptCATOpen(const u16*, u32, void*, u32) {
+  trt_SetLastError(50);  // ERROR_NOT_SUPPORTED
+  return nullptr;
+}
+void* TRT_GUEST_ABI wt_CryptCATEnumerateMember(void*, void*, u32) {
+  trt_SetLastError(50);  // ERROR_NOT_SUPPORTED
+  return nullptr;
+}
+int TRT_GUEST_ABI wt_CryptCATClose(void*) {
+  trt_SetLastError(6);  // ERROR_INVALID_HANDLE (no catalog was opened)
+  return 0;
+}
 
 void* TRT_GUEST_ABI wt_HelperNull(void*) { return nullptr; }
 
@@ -7472,6 +7501,8 @@ int trt_bridge_register_sys_extras(void) {
        (void*)&uenv_ExpandEnvironmentStringsForUserW},
       {"ExpandEnvironmentStringsForUserA",
        (void*)&uenv_ExpandEnvironmentStringsForUserA},
+      {"DeriveAppContainerSidFromAppContainerName",
+       (void*)&uenv_DeriveAppContainerSid},
   };
   trt_module_register("userenv.dll", TRT_ROUTE_BUILTIN, k_userenv,
                       (int)(sizeof(k_userenv) / sizeof(k_userenv[0])));
@@ -7650,6 +7681,9 @@ int trt_bridge_register_sys_extras(void) {
       {"CryptCATAdminCalcHashFromFileHandle2", (void*)&wt_CryptCATFail},
       {"CryptCATAdminReleaseContext", (void*)&wt_CryptCATRelease},
       {"CryptCATAdminReleaseCatalogContext", (void*)&wt_CryptCATRelease},
+      {"CryptCATOpen", (void*)&wt_CryptCATOpen},
+      {"CryptCATEnumerateMember", (void*)&wt_CryptCATEnumerateMember},
+      {"CryptCATClose", (void*)&wt_CryptCATClose},
       {"WTHelperGetProvSignerFromChain", (void*)&wt_HelperNull},
       {"WTHelperProvDataFromStateData", (void*)&wt_HelperNull},
       {"WTHelperGetProvCertFromChain", (void*)&wt_GetProvCertFromChain},

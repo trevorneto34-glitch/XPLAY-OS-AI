@@ -14942,6 +14942,184 @@ static void test_run387_tlou_mf_and_portal_surface(void) {
   }
 }
 
+static void test_run388_wallpaper_and_tlou_fault_surface(void) {
+  printf("[test_run388] Wallpaper named surface + TLOU fault resolves\n");
+  // ACL: InitializeAcl -> IsValidAcl true; AddMandatoryAce appends a
+  // SYSTEM_MANDATORY_LABEL_ACE (0x11); a zeroed buffer is not valid.
+  using InitAclFn = int(TRT_GUEST_ABI*)(void*, u32, u32);
+  using IsValidAclFn = int(TRT_GUEST_ABI*)(const void*);
+  using AddMandFn = int(TRT_GUEST_ABI*)(void*, u32, u32, u32, const void*);
+  auto init_acl = resolve_fn<InitAclFn>("advapi32.dll", "InitializeAcl");
+  auto is_valid_acl = resolve_fn<IsValidAclFn>("advapi32.dll", "IsValidAcl");
+  auto add_mand = resolve_fn<AddMandFn>("advapi32.dll", "AddMandatoryAce");
+  check(init_acl && is_valid_acl && add_mand,
+        "run388: advapi32 ACL trio resolves");
+  alignas(8) u8 acl_buf[128] = {};
+  check(init_acl && init_acl(acl_buf, sizeof(acl_buf), 2) == 1 &&
+            is_valid_acl && is_valid_acl(acl_buf) == 1,
+        "run388: initialized ACL is valid");
+  // SID S-1-16-8192 (medium integrity label).
+  static const u8 k_label_sid[12] = {1, 1, 0, 0, 0, 0, 0, 16, 0, 32, 0, 0};
+  check(add_mand && add_mand(acl_buf, 4, 0, 1, k_label_sid) == 1 &&
+            is_valid_acl && is_valid_acl(acl_buf) == 1 &&
+            acl_buf[8] == 0x11 && *(u16*)(acl_buf + 4) == 1,
+        "run388: AddMandatoryAce appends label ACE, ACL stays valid");
+  u8 zero_acl[16] = {};
+  check(is_valid_acl && is_valid_acl(zero_acl) == 0 &&
+            is_valid_acl(nullptr) == 0,
+        "run388: zeroed/null ACL is invalid");
+  check(add_mand && add_mand(acl_buf, 3, 0, 1, k_label_sid) == 0,
+        "run388: AddMandatoryAce rejects bad revision");
+
+  // ETW: no session is ever created.
+  using StartTraceFn = u32(TRT_GUEST_ABI*)(u64*, const u16*, void*);
+  using OpenTraceFn = u64(TRT_GUEST_ABI*)(void*);
+  using CloseTraceFn = u32(TRT_GUEST_ABI*)(u64);
+  auto start_trace = resolve_fn<StartTraceFn>("advapi32.dll", "StartTraceW");
+  auto open_trace = resolve_fn<OpenTraceFn>("advapi32.dll", "OpenTraceW");
+  auto close_trace = resolve_fn<CloseTraceFn>("advapi32.dll", "CloseTrace");
+  u64 trace_handle = 0xBAD;
+  u8 props[64] = {};
+  check(start_trace && start_trace(&trace_handle, nullptr, props) == 50u &&
+            trace_handle == 0,
+        "run388: StartTraceW honest ERROR_NOT_SUPPORTED, no handle");
+  check(open_trace && open_trace(props) == ~0ull,
+        "run388: OpenTraceW INVALID_PROCESSTRACE_HANDLE");
+  check(close_trace && close_trace(0) == 87u,
+        "run388: CloseTrace(0) ERROR_INVALID_PARAMETER");
+  check(trt_resolve_export("advapi32.dll", "ControlTraceW", 0) != nullptr &&
+            trt_resolve_export("advapi32.dll", "ProcessTrace", 0) != nullptr,
+        "run388: ControlTraceW/ProcessTrace resolve");
+
+  // Nt*Key round-trip on the private hive.
+  struct Ustr { u16 length; u16 max_length; u32 pad; const u16* buffer; };
+  struct Oa {
+    u32 length; u32 pad; void* root; const Ustr* name;
+    u32 attrs; u32 pad2; void* sd; void* qos;
+  };
+  using NtCreateKeyFn = u32(TRT_GUEST_ABI*)(void**, u32, const void*, u32,
+                                            const void*, u32, u32*);
+  using NtSetValueFn = u32(TRT_GUEST_ABI*)(u64, const Ustr*, u32, u32,
+                                           const void*, u32);
+  using NtQueryValueFn = u32(TRT_GUEST_ABI*)(u64, const Ustr*, u32, void*,
+                                             u32, u32*);
+  using NtDeleteKeyFn = u32(TRT_GUEST_ABI*)(u64);
+  auto nt_create = resolve_fn<NtCreateKeyFn>("ntdll.dll", "NtCreateKey");
+  auto nt_set = resolve_fn<NtSetValueFn>("ntdll.dll", "NtSetValueKey");
+  auto nt_query = resolve_fn<NtQueryValueFn>("ntdll.dll", "NtQueryValueKey");
+  auto nt_delete = resolve_fn<NtDeleteKeyFn>("ntdll.dll", "NtDeleteKey");
+  check(nt_create && nt_set && nt_query && nt_delete &&
+            trt_resolve_export("ntdll.dll", "NtOpenKeyEx", 0) != nullptr,
+        "run388: Nt*Key set resolves");
+  static const u16 k_key_path[] = {
+      '\\','R','e','g','i','s','t','r','y','\\','M','a','c','h','i','n','e',
+      '\\','S','o','f','t','w','a','r','e','\\','T','i','r','a','m','i','s',
+      'u','R','u','n','3','8','8'};
+  Ustr key_name{(u16)sizeof(k_key_path), (u16)sizeof(k_key_path), 0,
+                k_key_path};
+  Oa oa{sizeof(Oa), 0, nullptr, &key_name, 0, 0, nullptr, nullptr};
+  void* key_handle = nullptr;
+  u32 disposition = 0;
+  check(nt_create &&
+            nt_create(&key_handle, 0xF003F, &oa, 0, nullptr, 0,
+                      &disposition) == 0 &&
+            key_handle != nullptr,
+        "run388: NtCreateKey \\Registry\\Machine\\Software\\TiramisuRun388");
+  static const u16 k_val_name[] = {'A','n','s','w','e','r'};
+  Ustr val_name{(u16)sizeof(k_val_name), (u16)sizeof(k_val_name), 0,
+                k_val_name};
+  const u32 answer = 42;
+  check(nt_set && key_handle &&
+            nt_set((u64)(uintptr_t)key_handle, &val_name, 0, 4, &answer,
+                   4) == 0,
+        "run388: NtSetValueKey DWORD 42");
+  u8 info[64] = {};
+  u32 result_len = 0;
+  check(nt_query && key_handle &&
+            nt_query((u64)(uintptr_t)key_handle, &val_name, 2, info,
+                     sizeof(info), &result_len) == 0 &&
+            *(u32*)(info + 4) == 4 && *(u32*)(info + 8) == 4 &&
+            *(u32*)(info + 12) == 42 && result_len == 16,
+        "run388: NtQueryValueKey partial info returns the DWORD");
+  u32 short_len = 0;
+  check(nt_query && key_handle &&
+            nt_query((u64)(uintptr_t)key_handle, &val_name, 2, info, 8,
+                     &short_len) == 0x80000005u &&
+            short_len == 16,
+        "run388: NtQueryValueKey short buffer -> BUFFER_OVERFLOW + size");
+  check(nt_delete && key_handle &&
+            nt_delete((u64)(uintptr_t)key_handle) == 0,
+        "run388: NtDeleteKey removes the key");
+
+  // RtlFormatCurrentUserKeyPath + RtlGetLastNtStatus.
+  struct UstrOut { u16 length; u16 max_length; u32 pad; u16* buffer; };
+  using FmtPathFn = u32(TRT_GUEST_ABI*)(UstrOut*);
+  using LastNtFn = u32(TRT_GUEST_ABI*)();
+  auto fmt_path = resolve_fn<FmtPathFn>("ntdll.dll",
+                                        "RtlFormatCurrentUserKeyPath");
+  auto last_nt = resolve_fn<LastNtFn>("ntdll.dll", "RtlGetLastNtStatus");
+  UstrOut path_out{};
+  check(fmt_path && fmt_path(&path_out) == 0 && path_out.buffer &&
+            path_out.length > 20 && path_out.buffer[0] == '\\',
+        "run388: RtlFormatCurrentUserKeyPath returns a registry path");
+  check(last_nt && last_nt() == 0, "run388: RtlGetLastNtStatus == 0");
+
+  // CryptCAT / AppContainer / WOW64 honest fails.
+  using CatOpenFn = void*(TRT_GUEST_ABI*)(const u16*, u32, void*, u32);
+  auto cat_open = resolve_fn<CatOpenFn>("wintrust.dll", "CryptCATOpen");
+  check(cat_open && cat_open(nullptr, 0, nullptr, 0) == nullptr &&
+            trt_resolve_export("wintrust.dll", "CryptCATEnumerateMember",
+                               0) != nullptr &&
+            trt_resolve_export("wintrust.dll", "CryptCATClose", 0) != nullptr,
+        "run388: CryptCATOpen no catalog, siblings resolve");
+  using DeriveFn = i32(TRT_GUEST_ABI*)(const u16*, const u16*, void**);
+  auto derive = resolve_fn<DeriveFn>(
+      "userenv.dll", "DeriveAppContainerSidFromAppContainerName");
+  void* sid_out = (void*)(uintptr_t)0xBAD;
+  check(derive && derive(nullptr, nullptr, &sid_out) == (i32)0x80004001u &&
+            sid_out == nullptr,
+        "run388: DeriveAppContainerSid E_NOTIMPL, null SID");
+  using Wow64CtxFn = int(TRT_GUEST_ABI*)(void*, void*);
+  auto wow64_ctx = resolve_fn<Wow64CtxFn>("kernel32.dll",
+                                          "Wow64GetThreadContext");
+  u8 ctx_buf[64] = {};
+  check(wow64_ctx && wow64_ctx(nullptr, ctx_buf) == 0,
+        "run388: Wow64GetThreadContext FALSE (native PE64)");
+  using PrivIconsFn = u32(TRT_GUEST_ABI*)(const u16*, int, int, int,
+                                          void**, u32*, u32, u32);
+  auto priv_icons = resolve_fn<PrivIconsFn>("shell32.dll",
+                                            "PrivateExtractIconsW");
+  check(priv_icons && priv_icons(nullptr, 0, 32, 32, nullptr, nullptr, 0,
+                                 0) == 0,
+        "run388: PrivateExtractIconsW null file -> 0");
+
+  // TLOU fault 0x11b0edd named surface: every named API resolves now.
+  static const struct { const char* mod; const char* sym; } kTlouFault[] = {
+      {"advapi32.dll", "RegSetKeyValueW"},
+      {"cfgmgr32.dll", "CM_Get_Device_ID_ListW"},
+      {"cfgmgr32.dll", "CM_Get_Device_ID_List_SizeW"},
+      {"crypt32.dll", "CryptMsgGetParam"},
+      {"crypt32.dll", "CryptVerifyMessageSignature"},
+      {"kernel32.dll", "GetNumberFormatEx"},
+      {"kernel32.dll", "GetStringTypeExA"},
+      {"kernel32.dll", "K32GetModuleInformation"},
+      {"kernel32.dll", "LocalSize"},
+      {"mfplat.dll", "MFCreateDXGISurfaceBuffer"},
+      {"setupapi.dll", "SetupGetInfDriverStoreLocationW"},
+      {"user32.dll", "GetLastInputInfo"},
+      {"user32.dll", "SetKeyboardState"},
+      {"winhttp.dll", "WinHttpGetDefaultProxyConfiguration"},
+      {"wininet.dll", "InternetCreateUrlW"},
+      {"wininet.dll", "InternetTimeToSystemTimeW"},
+      {"ntdll.dll", "VerSetConditionMask"},
+  };
+  for (const auto& e : kTlouFault) {
+    char lbl[128];
+    snprintf(lbl, sizeof(lbl), "run388: %s!%s resolves", e.mod, e.sym);
+    check(trt_resolve_export(e.mod, e.sym, 0) != nullptr, lbl);
+  }
+}
+
 int main(int argc, char** argv) {
   unsigned soak_seconds = 0;
   if (argc != 1) {
@@ -15270,6 +15448,7 @@ int main(int argc, char** argv) {
   test_sweep5_api_remainder();
   test_run374_keyboard_calendar();
   test_run387_tlou_mf_and_portal_surface();
+  test_run388_wallpaper_and_tlou_fault_surface();
   test_wine_crt_posix_msix_lane3();
 
   printf("RESULT: %zu passed, %zu failed\n", g_pass, g_fail);

@@ -3678,6 +3678,14 @@ int TRT_STDCALL trt_IsWow64Process2(void* proc, u16* process_machine,
   return 1;
 }
 
+// run388: guests run native PE64 here; there is no WOW64 thread context
+// to read. FALSE + ERROR_NOT_SUPPORTED, never a fabricated x86 context.
+int TRT_STDCALL trt_Wow64GetThreadContext(void* thread, void* context) {
+  (void)thread; (void)context;
+  trt_SetLastError(50);  // ERROR_NOT_SUPPORTED
+  return 0;
+}
+
 u32 TRT_STDCALL trt_GetActiveProcessorCount(u16 group) {
   return (group == 0 || group == 0xFFFFu) ? 8u : 0u;
 }
@@ -7098,6 +7106,7 @@ int TRT_STDCALL trt_DiscardVirtualMemory(void* base, u64 size, u32 flags) {
 static const trt_named_fn k_gap_fns[] = {
   {"IsWow64Process", (void*)&trt_IsWow64Process},
   {"IsWow64Process2", (void*)&trt_IsWow64Process2},
+  {"Wow64GetThreadContext", (void*)&trt_Wow64GetThreadContext},
   {"GetActiveProcessorCount", (void*)&trt_GetActiveProcessorCount},
   {"GetMaximumProcessorCount", (void*)&trt_GetMaximumProcessorCount},
   {"GetActiveProcessorGroupCount", (void*)&trt_GetActiveProcessorGroupCount},

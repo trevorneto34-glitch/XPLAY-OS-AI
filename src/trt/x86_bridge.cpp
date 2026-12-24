@@ -8631,10 +8631,29 @@ static uint32_t lookup_ptr_mask(x86_context* ctx, const char* module,
             sym_eq(symbol, "FillConsoleOutputAttribute")) P(0x10);
         if (sym_eq(symbol, "ApiSetQueryApiSetPresence")) P(0x3);
         if (sym_eq(symbol, "ApiSetQueryApiSetPresenceEx")) P(0x7);
+        if (sym_eq(symbol, "Wow64GetThreadContext")) P(0x2);
     }
     if (mod_eq(module, "ntdll")) {
         if (sym_eq(symbol, "ApiSetQueryApiSetPresence")) P(0x3);
         if (sym_eq(symbol, "ApiSetQueryApiSetPresenceEx")) P(0x7);
+        // run388 Nt*Key: handle-out / OBJECT_ATTRIBUTES / value-name /
+        // info / data / result-length slots are guest pointers.
+        if (sym_eq(symbol, "NtCreateKey")) P(0x45);
+        if (sym_eq(symbol, "NtOpenKeyEx")) P(0x5);
+        if (sym_eq(symbol, "NtDeleteKey")) P(0x0);
+        if (sym_eq(symbol, "NtQueryValueKey")) P(0x3A);
+        if (sym_eq(symbol, "NtSetValueKey")) P(0x12);
+        if (sym_eq(symbol, "RtlFormatCurrentUserKeyPath")) P(0x1);
+        if (sym_eq(symbol, "RtlGetLastNtStatus")) P(0x0);
+    }
+    if (mod_eq(module, "wintrust")) {
+        if (sym_eq(symbol, "CryptCATOpen")) P(0x1);
+        if (sym_eq(symbol, "CryptCATEnumerateMember")) P(0x0);
+        if (sym_eq(symbol, "CryptCATClose")) P(0x0);
+    }
+    if (mod_eq(module, "userenv")) {
+        if (sym_eq(symbol, "DeriveAppContainerSidFromAppContainerName"))
+            P(0x7);
     }
     if (mod_eq(module, "mfplat")) {
         if (sym_eq(symbol, "MFInvokeCallback")) P(0x3);
@@ -8660,6 +8679,7 @@ static uint32_t lookup_ptr_mask(x86_context* ctx, const char* module,
         if (sym_eq(symbol, "SHGetPathFromIDListA") ||
             sym_eq(symbol, "SHGetPathFromIDListW")) P(0x3);
         if (sym_eq(symbol, "SHGetSpecialFolderLocation")) P(0x4);
+        if (sym_eq(symbol, "PrivateExtractIconsW")) P(0x31);
     }
     if (mod_eq(module, "shlwapi")) {
         if (sym_eq(symbol, "PathFindExtensionA") ||
@@ -8712,6 +8732,14 @@ static uint32_t lookup_ptr_mask(x86_context* ctx, const char* module,
             sym_eq(symbol, "wglSwapBuffers") || sym_eq(symbol, "wglSwapLayerBuffers")) P(0x0);
     }
     if (mod_eq(module, "advapi32")) {
+        // run388: ACL/SID, ETW handle-out/name/properties/logfile slots.
+        if (sym_eq(symbol, "IsValidAcl")) P(0x1);
+        if (sym_eq(symbol, "AddMandatoryAce")) P(0x11);
+        if (sym_eq(symbol, "StartTraceW")) P(0x7);
+        if (sym_eq(symbol, "ControlTraceW")) P(0x6);
+        if (sym_eq(symbol, "OpenTraceW")) P(0x1);
+        if (sym_eq(symbol, "ProcessTrace")) P(0xD);
+        if (sym_eq(symbol, "CloseTrace")) P(0x0);
         if (sym_eq(symbol, "RegOpenKeyExA") || sym_eq(symbol, "RegOpenKeyExW")) P(0x2);
         if (sym_eq(symbol, "RegQueryValueExA") || sym_eq(symbol, "RegQueryValueExW")) P(0x32);
         if (sym_eq(symbol, "RegSetValueExA") || sym_eq(symbol, "RegSetValueExW")) P(0x12);
