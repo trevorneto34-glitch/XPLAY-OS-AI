@@ -341,7 +341,7 @@ export default function App() {
               />
               <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent flex flex-col justify-between p-5">
                 <div className="flex items-center justify-between">
-                  <span className="px-3 py-1 rounded-full bg-black/60 border border-white/15 font-mono text-xs text-[#cbbab5]">
+                  <span className="px-3 py-1 rounded-full bg-black/60 border border-white/15 font-mono text-xs text-[#a78bfa]">
                     {devSettings.consoleModel} · Sample launch
                   </span>
                   <span className="px-3 py-1 rounded-full bg-black/60 border border-white/15 font-mono text-xs text-white tabular-nums">
@@ -351,7 +351,7 @@ export default function App() {
 
                 <div className="flex items-end justify-between gap-4">
                   <div>
-                    <div className="text-xs font-mono text-[#b5aeb0]">
+                    <div className="text-xs font-mono text-[#c4b5fd]">
                       Command Line: {launchingGame.executablePath} {launchingGame.launchArgs}
                     </div>
                     <div className="text-lg font-bold text-white mt-0.5">
@@ -420,7 +420,7 @@ export default function App() {
                 onChange={(e) => setNewSnapshotName(e.target.value)}
                 placeholder="New snapshot label (e.g. Boss Checkpoint - Phase 2)..."
                 aria-label="New save state snapshot label"
-                className="flex-1 min-w-[220px] px-4 py-2 rounded-full bg-black/40 border border-white/15 text-xs text-white placeholder:text-[#867e81] focus:outline-none focus:border-[#cbbab5]"
+                className="flex-1 min-w-[220px] px-4 py-2 rounded-full bg-black/40 border border-white/15 text-xs text-white placeholder:text-[#a78bfa] focus:outline-none focus:border-[#a78bfa]"
               />
               <button
                 type="button"
@@ -442,11 +442,11 @@ export default function App() {
                   <div>
                     <div className="flex items-center gap-2.5">
                       <span className="text-sm font-bold text-white">{ch.name}</span>
-                      <span className="text-xs font-mono text-[#cbbab5]">
+                      <span className="text-xs font-mono text-[#a78bfa]">
                         · {ch.slot}
                       </span>
                     </div>
-                    <div className="text-xs text-[#9e9699] mt-0.5 tabular-nums">
+                    <div className="text-xs text-[#b8a8d8] mt-0.5 tabular-nums">
                       Saved: {ch.timestamp} · Chapter Completion: {ch.progress}%
                     </div>
                   </div>
@@ -483,7 +483,7 @@ export default function App() {
           <div className="divide-y divide-white/10 text-sm">
             {/* Executable & Launch Args */}
             <div className="pb-4 space-y-2">
-              <label className="block text-xs font-semibold text-[#cbbab5]">
+              <label className="block text-xs font-semibold text-[#a78bfa]">
                 Executable Command-Line Launch Arguments
               </label>
               <input
@@ -493,7 +493,7 @@ export default function App() {
                   handleUpdateGame(configWindowGame.id, { launchArgs: e.target.value })
                 }
                 aria-label="Executable command line arguments"
-                className="w-full px-4 py-2.5 rounded-xl bg-black/45 border border-white/15 font-mono text-xs text-white focus:outline-none focus:border-[#cbbab5]"
+                className="w-full px-4 py-2.5 rounded-xl bg-black/45 border border-white/15 font-mono text-xs text-white focus:outline-none focus:border-[#a78bfa]"
               />
             </div>
 
@@ -501,7 +501,7 @@ export default function App() {
             <div className="py-4 flex items-center justify-between gap-4">
               <div>
                 <div className="font-semibold text-white">Internal DirectX 12 Backbuffer Resolution</div>
-                <div className="text-xs text-[#9e9699]">
+                <div className="text-xs text-[#b8a8d8]">
                   Overrides UWP CoreWindow scale factor on {devSettings.consoleModel}
                 </div>
               </div>
@@ -516,7 +516,7 @@ export default function App() {
                     className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer tabular-nums ${
                       configWindowGame.resolution === res
                         ? 'xplay-pill-accent'
-                        : 'text-[#d5cecc] hover:text-white'
+                        : 'text-[#f8f7ff] hover:text-white'
                     }`}
                   >
                     {res}
@@ -529,7 +529,7 @@ export default function App() {
             <div className="py-4 flex items-center justify-between gap-4">
               <div>
                 <div className="font-semibold text-white">Frame Rate & VRR SwapInterval Target</div>
-                <div className="text-xs text-[#9e9699]">
+                <div className="text-xs text-[#b8a8d8]">
                   Unlocks 120Hz presentation when display supports HDMI 2.1 VRR
                 </div>
               </div>
@@ -544,7 +544,7 @@ export default function App() {
                     className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer tabular-nums ${
                       configWindowGame.fpsTarget === fps
                         ? 'xplay-pill-accent'
-                        : 'text-[#d5cecc] hover:text-white'
+                        : 'text-[#f8f7ff] hover:text-white'
                     }`}
                   >
                     {fps} FPS
@@ -557,7 +557,7 @@ export default function App() {
             <div className="py-4 flex items-center justify-between gap-4">
               <div>
                 <div className="font-semibold text-white">Mounted Storage Volume</div>
-                <div className="text-xs text-[#9e9699]">
+                <div className="text-xs text-[#b8a8d8]">
                   Relocate package between Internal Dev Mode NVMe (E:\) and USB 3.2 Media Drive (D:\)
                 </div>
               </div>
@@ -573,7 +573,7 @@ export default function App() {
                       className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
                         configWindowGame.storageDrive === drive
                           ? 'xplay-pill-accent'
-                          : 'text-[#d5cecc] hover:text-white'
+                          : 'text-[#f8f7ff] hover:text-white'
                       }`}
                     >
                       {drive}
@@ -615,7 +615,7 @@ export default function App() {
             {/* Volume Summary Strip */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/10">
-                <div className="flex items-center justify-between text-xs font-semibold text-[#cbbab5]">
+                <div className="flex items-center justify-between text-xs font-semibold text-[#a78bfa]">
                   <span>INTERNAL DEV MODE NVME (E:\DevelopmentFiles)</span>
                   <HardDrive className="w-4 h-4" />
                 </div>
@@ -628,13 +628,13 @@ export default function App() {
                     .toFixed(1)}{' '}
                   GB Allocated
                 </div>
-                <p className="text-xs text-[#9e9699] mt-0.5">
+                <p className="text-xs text-[#b8a8d8] mt-0.5">
                   PCIe 4.0 Xbox Velocity Architecture · DirectStorage 1.2 Queue
                 </p>
               </div>
 
               <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/10">
-                <div className="flex items-center justify-between text-xs font-semibold text-[#cbbab5]">
+                <div className="flex items-center justify-between text-xs font-semibold text-[#a78bfa]">
                   <span>EXTERNAL USB 3.2 NTFS MEDIA (D:\XPLAY OS\Games)</span>
                   <FolderOpen className="w-4 h-4" />
                 </div>
@@ -647,7 +647,7 @@ export default function App() {
                     .toFixed(1)}{' '}
                   GB Allocated
                 </div>
-                <p className="text-xs text-[#9e9699] mt-0.5">
+                <p className="text-xs text-[#b8a8d8] mt-0.5">
                   broadFileSystemAccess Enabled · Hot-Swappable Media Volume
                 </p>
               </div>
@@ -671,7 +671,7 @@ export default function App() {
                       <div className="text-sm font-bold text-white truncate">
                         {g.title}
                       </div>
-                      <div className="text-xs font-mono text-[#9e9699] truncate tabular-nums">
+                      <div className="text-xs font-mono text-[#b8a8d8] truncate tabular-nums">
                         {g.storageDrive} · {g.sizeGb} GB · Title ID {g.titleId}
                       </div>
                     </div>
@@ -688,7 +688,7 @@ export default function App() {
                               : 'Internal NVMe (E:\\)',
                         })
                       }
-                      className="px-3.5 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/12 text-xs font-medium text-[#d5cecc] cursor-pointer"
+                      className="px-3.5 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/12 text-xs font-medium text-[#f8f7ff] cursor-pointer"
                     >
                       Move to {g.storageDrive === 'Internal NVMe (E:\\)' ? 'D:\\' : 'E:\\'}
                     </button>
@@ -698,7 +698,7 @@ export default function App() {
                       className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer min-w-[96px] ${
                         g.installed
                           ? 'xplay-pill-accent'
-                          : 'bg-white/10 text-[#b5aeb0] hover:text-white'
+                          : 'bg-white/10 text-[#c4b5fd] hover:text-white'
                       }`}
                     >
                       {g.installed ? 'Mounted' : 'Mount Package'}
@@ -726,17 +726,17 @@ export default function App() {
             <div className="py-3.5 flex items-center justify-between">
               <div>
                 <div className="font-semibold text-white">Xbox Wireless LAN Interface</div>
-                <div className="text-xs font-mono text-[#9e9699]">
+                <div className="text-xs font-mono text-[#b8a8d8]">
                   IPv4: 192.168.1.84 · Gateway: 192.168.1.1 · Wi-Fi 6E (5 GHz)
                 </div>
               </div>
-              <span className="font-mono text-xs text-[#cbbab5]">Connected</span>
+              <span className="font-mono text-xs text-[#a78bfa]">Connected</span>
             </div>
 
             <div className="py-3.5 flex items-center justify-between">
               <div>
                 <div className="font-semibold text-white">Windows Device Portal (HTTPS :11443)</div>
-                <div className="text-xs text-[#9e9699]">
+                <div className="text-xs text-[#b8a8d8]">
                   Remote AppX sideloading and real-time Xbox performance graph
                 </div>
               </div>
@@ -762,7 +762,7 @@ export default function App() {
                 <div className="font-semibold text-white">
                   SMB Network Folder (\\192.168.1.84\DevelopmentFiles)
                 </div>
-                <div className="text-xs text-[#9e9699]">
+                <div className="text-xs text-[#b8a8d8]">
                   Direct read/write access from Windows File Explorer over LAN
                 </div>
               </div>
@@ -788,7 +788,7 @@ export default function App() {
                 <div className="font-semibold text-white">
                   FTP Server Daemon (ftp://192.168.1.84:2121)
                 </div>
-                <div className="text-xs text-[#9e9699]">
+                <div className="text-xs text-[#b8a8d8]">
                   High-speed bulk transfer for D:\XPLAY OS\Games & Mods
                 </div>
               </div>
@@ -835,7 +835,7 @@ export default function App() {
                   <div className="font-bold text-white text-base">
                     XPLAY OS Dev Mode Operator
                   </div>
-                  <div className="text-xs font-mono text-[#cbbab5]">
+                  <div className="text-xs font-mono text-[#a78bfa]">
                     Partner Center Dev Mode Activated · Exclusive Game Resources (13.5 GB)
                   </div>
                 </div>
@@ -850,7 +850,7 @@ export default function App() {
                     className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
                       devSettings.consoleModel === model
                         ? 'xplay-pill-accent'
-                        : 'text-[#d5cecc] hover:text-white'
+                        : 'text-[#f8f7ff] hover:text-white'
                     }`}
                   >
                     {model}
@@ -860,10 +860,10 @@ export default function App() {
             </div>
 
             <div className="p-4 rounded-2xl bg-[#100e14] border border-white/10 space-y-2">
-              <div className="text-xs font-bold text-[#cbbab5] uppercase tracking-wider">
+              <div className="text-xs font-bold text-[#a78bfa] uppercase tracking-wider">
                 Xbox Series X|S UWP WebView2 + DirectX 12 SwapChain Architecture
               </div>
-              <p className="text-xs text-[#b5aeb0] leading-relaxed">
+              <p className="text-xs text-[#c4b5fd] leading-relaxed">
                 This frontend runs natively inside an Xbox Series S|X UWP <strong>WebView2</strong> shell (`ms-appx-web:///dist/index.html`) declared with `&lt;uap10:ExpandedResources /&gt;` and `&lt;rescap:Capability Name="broadFileSystemAccess" /&gt;` in `Package.appxmanifest`. W3C Gamepad API polls Xbox Wireless Controllers directly at 120Hz, and launching a title passes the `D:\XPLAY OS\Games\...` path via `chrome.webview.postMessage` to the C++/WinRT DirectX 12 SwapChain host.
               </p>
             </div>
@@ -892,7 +892,7 @@ export default function App() {
             )}
 
             <div>
-              <label className="block text-xs font-semibold text-[#cbbab5] mb-1.5">
+              <label className="block text-xs font-semibold text-[#a78bfa] mb-1.5">
                 Mod Display Name
               </label>
               <input
@@ -900,12 +900,12 @@ export default function App() {
                 value={newModName}
                 onChange={(e) => setNewModName(e.target.value)}
                 placeholder="e.g. 120Hz VRR Dynamic Resolution Unlocker"
-                className="w-full px-4 py-2.5 rounded-xl bg-black/45 border border-white/15 text-xs text-white focus:outline-none focus:border-[#cbbab5]"
+                className="w-full px-4 py-2.5 rounded-xl bg-black/45 border border-white/15 text-xs text-white focus:outline-none focus:border-[#a78bfa]"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[#cbbab5] mb-1.5">
+              <label className="block text-xs font-semibold text-[#a78bfa] mb-1.5">
                 Package Filename in D:\XPLAY OS\Mods\{installModTargetGameId}\
               </label>
               <input
@@ -913,12 +913,12 @@ export default function App() {
                 value={newModFileName}
                 onChange={(e) => setNewModFileName(e.target.value)}
                 placeholder="e.g. vrr_unlock_120hz.asi"
-                className="w-full px-4 py-2.5 rounded-xl bg-black/45 border border-white/15 font-mono text-xs text-white focus:outline-none focus:border-[#cbbab5]"
+                className="w-full px-4 py-2.5 rounded-xl bg-black/45 border border-white/15 font-mono text-xs text-white focus:outline-none focus:border-[#a78bfa]"
               />
             </div>
 
             <div>
-              <span className="block text-xs font-semibold text-[#cbbab5] mb-1.5">
+              <span className="block text-xs font-semibold text-[#a78bfa] mb-1.5">
                 Injection Category
               </span>
               <div className="flex flex-wrap gap-2">
