@@ -1083,7 +1083,7 @@ struct home_columns {
 };
 
 home_columns get_home_columns() {
-  const float pad_x = sx(288.0f);
+  const float pad_x = sx(48.0f);
   const float gap = sx(16.0f);
   const float full_w = g_w - pad_x - sx(48.0f);
   const float hero_w = full_w * 0.742f;
@@ -1293,7 +1293,7 @@ void draw_top_navigation() {
     g_nav_pill_pos = (float)target_tab;
 
   // XPLAY OS signature rail: five full-height destinations with a violet focus lane.
-  {
+  if (!g_controller_active && g_ptr_x <= sx(24.0f)) {
     anim_scope nav_a(g_intro_t, 0.00f, 0.34f, -sx(18.0f), 0.0f, 0.985f,
                      nl.nav_x + nl.nav_w * 0.5f, nl.nav_y + nl.nav_h * 0.5f);
     if (nav_a.visible) {
@@ -1566,7 +1566,7 @@ struct dashboard_box {
 };
 
 struct shelf_layout {
-  const float margin = sx(288);
+  const float margin = sx(48);
   const float width = g_w - margin - sx(48);
   const float tile_w = (width - sx(48)) / 4;
   // Console-first Home: primary actions stay in a single horizontal command row.
@@ -1891,7 +1891,7 @@ void draw_home_screen() {
 // SCREEN 2: LIBRARY (2-Pane Inspector + 4-Column Cover Art Grid)
 // ============================================================================
 void draw_library_screen() {
-  const float pad_x = sx(288.0f);
+  const float pad_x = sx(48.0f);
   const float top_y = sy(108.0f);
   const float full_w = g_w - pad_x - sx(48.0f);
   const float full_h = g_h - top_y - sy(54.0f);
@@ -2307,7 +2307,7 @@ struct steam_screen_layout {
 
 steam_screen_layout get_steam_layout() {
   steam_screen_layout l{};
-  l.sb_x = sx(288);
+  l.sb_x = sx(48);
   l.sb_y = sy(108.0f);
   l.sb_w = sx(236.0f);
   l.sb_h = g_h - l.sb_y - sy(56);
@@ -3254,7 +3254,7 @@ void draw_tool_grid(float x, float w) {
 }
 
 void draw_tools_screen() {
-  const float pad_x = sx(288.0f);
+  const float pad_x = sx(48.0f);
   const float top_y = sy(108.0f);
   const float full_w = g_w - pad_x - sx(48.0f);
   const float full_h = g_h - top_y - sy(54.0f);
@@ -3436,7 +3436,7 @@ void draw_settings_screen() {
     draw_motion_panel();
     return;
   }
-  const float pad_x = sx(288.0f);
+  const float pad_x = sx(48.0f);
   const float top_y = sy(108.0f);
   const float full_w = g_w - pad_x - sx(48.0f);
   const float full_h = g_h - top_y - sy(54.0f);
@@ -6011,11 +6011,12 @@ ui_click ui_hit_test(int x, int y) {
     return {ui_click_type::none, 0};
   }
 
-  // Global XPLAY OS vertical rail uses the same geometry as its renderer.
+  // Edge-reveal navigation: the rail is hit-testable only while revealed.
   const nav_layout nl = get_nav_layout();
-  for (int i = 0; i < UI_TAB_COUNT; ++i) {
-    if (hits(nl.nav_x, nl.nav_y + i * nl.tab_w, nl.nav_w, nl.tab_w)) {
-      return {ui_click_type::tab, i};
+  if (!g_controller_active && g_ptr_x <= sx(260.0f)) {
+    for (int i = 0; i < UI_TAB_COUNT; ++i) {
+      if (hits(nl.nav_x, nl.nav_y + i * nl.tab_w, nl.nav_w, nl.tab_w))
+        return {ui_click_type::tab, i};
     }
   }
   // Clicking Wi-Fi icon inside the status island jumps to Tools/Transfer
