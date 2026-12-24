@@ -1,7 +1,7 @@
-// tiramisu/src/host/ui.h
-// Obsidian & Champagne Glassmorphic Xbox Series X|S Dashboard UI.
-#ifndef TIRAMISU_UI_H
-#define TIRAMISU_UI_H
+// XPLAY OS native dashboard interface
+// XPLAY OS neon gaming dashboard UI.
+#ifndef XPLAY_OS_UI_H
+#define XPLAY_OS_UI_H
 
 #include <cstdint>
 #include <string>
@@ -37,7 +37,7 @@ struct ui_usb_item {
   bool installed_internal = false;
 };
 
-// 5 primary capsule tabs matching the Tiramisu Series X|S dashboard design:
+// 5 primary XPLAY OS dashboard tabs:
 // Home | Library | Steam | Tools (Transfer & Logs) | Settings
 enum ui_screen {
   UI_SHELF = 0,     // Home (Hero spotlight + Library/Storage cards + Continue Playing)

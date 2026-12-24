@@ -68,8 +68,8 @@ winrt::com_ptr<ID2D1LinearGradientBrush> g_loader_scrim_lr, g_loader_scrim_bt,
 
 // Brushes
 ID2D1SolidColorBrush* g_br_white = nullptr;     // #FFFFFF crisp pure white
-ID2D1SolidColorBrush* g_br_accent = nullptr;    // #DFCFC9 luminous champagne-pearl
-ID2D1SolidColorBrush* g_br_accent2 = nullptr;   // #C9B5AE warm champagne
+ID2D1SolidColorBrush* g_br_accent = nullptr;    // Electric violet primary accent
+ID2D1SolidColorBrush* g_br_accent2 = nullptr;   // Cyan-violet secondary accent
 ID2D1SolidColorBrush* g_br_ink = nullptr;       // #141318 dark pill ink
 ID2D1SolidColorBrush* g_br_sub = nullptr;       // #E4E1E6 bright secondary text
 ID2D1SolidColorBrush* g_br_dim = nullptr;       // #ACA8B2 cool muted text
@@ -86,7 +86,7 @@ ID2D1SolidColorBrush* g_br_xbox_b = nullptr;    // #E5484D
 ID2D1SolidColorBrush* g_br_xbox_x = nullptr;    // #2B8AFF
 ID2D1SolidColorBrush* g_br_xbox_y = nullptr;    // #F5B700
 ID2D1SolidColorBrush* g_br_danger = nullptr;    // #E5484D cached danger accent
-ID2D1SolidColorBrush* g_br_focus_glow = nullptr;// rgba(230,222,219,0.24) cached focus ring glow
+ID2D1SolidColorBrush* g_br_focus_glow = nullptr;// Violet focus ring glow
 ID2D1SolidColorBrush* g_br_modal_dim = nullptr; // rgba(5,6,10,0.74) cached modal scrim
 
 // XPLAY OS shell palette (independent from the legacy dashboard theme)
@@ -1412,7 +1412,7 @@ void draw_top_navigation() {
 
       // 3. Wi-Fi icon (same size/state logic)
       draw_wifi_icon(nl.wifi_cx, nl.wifi_cy, nl.wifi_size, !g_transfer_url.empty());
-      // XPLAY OS identity mark: replace the inherited Tiramisu mascot in the
+      // XPLAY OS identity mark in the
       // status island with a clean, controller-dashboard monogram.
       fill_rrect(nl.av_x, nl.av_y, nl.av_sz, nl.av_sz, sc(7.0f),
                  g_br_stm_panel_hi);

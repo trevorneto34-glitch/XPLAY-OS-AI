@@ -2953,8 +2953,8 @@ const wchar_t* k_input_choices[4] = {L"auto", L"controller", L"kbm",
                                      L"pad2kbm"};
 const wchar_t* k_cap_choices[4] = {L"0", L"30", L"60", L"120"};
 const wchar_t* k_theme_choices[9] = {
-    L"Champagne", L"Azure", L"Crimson", L"Emerald",
-    L"Ultraviolet", L"Sunset", L"Sakura", L"Ghost", L"Graphite"};
+    L"XPLAY Neon", L"Cyber Blue", L"Inferno", L"Pulse Green",
+    L"Ultraviolet", L"Solar Flare", L"Magenta", L"Ice", L"Midnight"};
 const wchar_t* k_title_background_choices[] = {L"Off", L"Banner", L"Full screen"};
 const wchar_t* k_bg_style_choices[8] = {
     L"Waves", L"Gradient", L"Solid", L"Aurora",
@@ -5776,8 +5776,8 @@ struct tiramisu_host
           try {
             active_window.PointerCursor(hide_system ? CoreCursor{nullptr} : system_arrow);
             system_cursor_hidden = hide_system;
-            longan::log_line(hide_system ? "input: Tiramisu owns the pointer"
-                                        : "input: shell owns the pointer");
+            longan::log_line(hide_system ? "input: XPLAY OS owns the pointer"
+                                        : "input: system owns the pointer");
           } catch (...) {
             next_cursor_update_ms = now_input_ms + 2000;
             if (!cursor_error_logged) {
