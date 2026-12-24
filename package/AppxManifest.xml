@@ -4,10 +4,10 @@
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   IgnorableNamespaces="uap rescap">
-  <Identity Name="Xan.Tiramisu" Publisher="CN=TiramisuDev" Version="0.2.57.0" ProcessorArchitecture="x64" />
+  <Identity Name="XPLAYOS" Publisher="CN=CloudPlayX" Version="1.0.0.0" ProcessorArchitecture="x64" />
   <Properties>
-    <DisplayName>Tiramisu</DisplayName>
-    <PublisherDisplayName>TiramisuDev</PublisherDisplayName>
+    <DisplayName>XPLAY OS</DisplayName>
+    <PublisherDisplayName>XPLAY OS</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
   <Dependencies>
@@ -18,13 +18,13 @@
   <Resources><Resource Language="en-US" /></Resources>
   <Applications>
     <Application Id="App" Executable="tiramisu.exe" EntryPoint="tiramisu.App">
-      <uap:VisualElements DisplayName="Tiramisu" Description="Windows PE runtime for Xbox Dev Mode"
+      <uap:VisualElements DisplayName="XPLAY OS" Description="PC game runtime and library for Xbox Dev Mode"
         BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png">
         <uap:SplashScreen Image="Assets\SplashScreen.png" BackgroundColor="#000000" />
       </uap:VisualElements>
       <Extensions>
         <uap:Extension Category="windows.fileTypeAssociation">
-          <uap:FileTypeAssociation Name="tiramisu-game-files">
+          <uap:FileTypeAssociation Name="xplay-os-game-files">
             <uap:SupportedFileTypes>
               <uap:FileType>.zip</uap:FileType>
               <uap:FileType>.iso</uap:FileType>
