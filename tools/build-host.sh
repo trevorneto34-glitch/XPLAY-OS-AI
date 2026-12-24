@@ -6,6 +6,7 @@
 set -euo pipefail
 export PATH="$HOME/.local/bin:$PATH"
 here="$(cd "$(dirname "$0")/.." && pwd)"; cd "$here"
+# GameInput v0 header is fetched from the pinned Microsoft source by the UWP workflow.
 out="${1:-out}"; mkdir -p "$out/layout" "$out/obj"
 
 CB="${UWP_CROSSBUILD:-$here/../gow-uwp/ref/uwp-crossbuild}"
@@ -79,7 +80,6 @@ UWP_OBJ_DIR="$out/obj" "$CB/scripts/build.sh" --uwp \
   -I third_party/mono/usr/include/mono-2.0 \
   -I third_party/faudio-src/include \
   -I third_party/faudio-src/src \
-  # GameInput v0 header is fetched from the pinned Microsoft source by the UWP workflow.
   -I third_party/gameinput/include \
   src/host/main.cpp src/host/dashboard_shelf.cpp src/host/game_library.cpp src/host/usb_storage.cpp src/host/portal_drop.cpp \
   src/host/host_log.cpp src/host/swapchain.cpp \
