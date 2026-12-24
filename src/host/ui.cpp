@@ -2092,11 +2092,39 @@ void draw_library_screen() {
     return;
   }
 
-  // The art sits under the navigation. Keep actions in a stable row as the title changes.
+  // Cinematic selected-game hero: use the real installed game's artwork.
+  // The existing action row and hit-test geometry remain unchanged.
   if (g_selected >= 0 && g_selected < int(g_games.size())) {
     const int shown = title_index();
     const auto& gm = g_games[shown];
+    ID2D1Bitmap* hero_art = get_hero_bitmap(gm.key_utf8);
+    if (!hero_art) hero_art = get_cover_bitmap(gm.key_utf8);
+    if (hero_art) {
+      draw_clipped_cover(hero_art, right_x, top_y, right_w, insp_h, sc(18.0f), 0.88f);
+      const D2D1_GRADIENT_STOP hero_fade[3] = {
+          {0.0f, D2D1::ColorF(0.025f, 0.012f, 0.055f, 0.97f)},
+          {0.58f, D2D1::ColorF(0.025f, 0.012f, 0.055f, 0.78f)},
+          {1.0f, D2D1::ColorF(0.025f, 0.012f, 0.055f, 0.26f)}};
+      if (auto* fade = position_gradient(g_loader_scrim_lr, hero_fade,
+                                         {right_x, top_y},
+                                         {right_x + right_w, top_y}))
+        g_ctx->FillRectangle(D2D1::RectF(right_x, top_y,
+                                         right_x + right_w, top_y + insp_h), fade);
+      const D2D1_GRADIENT_STOP lower_fade[2] = {
+          {0.0f, D2D1::ColorF(0.025f, 0.012f, 0.055f, 0.0f)},
+          {1.0f, D2D1::ColorF(0.025f, 0.012f, 0.055f, 0.72f)}};
+      if (auto* fade = position_gradient(g_loader_scrim_bt, lower_fade,
+                                         {right_x, top_y + insp_h},
+                                         {right_x, top_y}))
+        g_ctx->FillRectangle(D2D1::RectF(right_x, top_y,
+                                         right_x + right_w, top_y + insp_h), fade);
+      stroke_rrect(right_x, top_y, right_w, insp_h, sc(18.0f),
+                   g_br_stm_blue_hi, sc(1.25f));
+    }
     const float tx = right_x + sx(26);
+    text_out_line(g_f_small, tx, top_y + sy(8), right_w - sx(52), sy(20),
+                  L"XPLAY OS  /  GAME DETAILS", g_br_stm_blue_hi,
+                  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
     if (!draw_game_title(gm.key_utf8, tx, top_y, sx(450), sy(78)))
       text_out_line(g_f_hero_md, tx, top_y, right_w - sx(56), sy(80), gm.name.c_str(),
                     g_br_white, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
