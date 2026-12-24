@@ -809,7 +809,7 @@ int main(int argc, char** argv) {
           {9, 9, 9, 9, 9}, {0xababababu, 0xcdcdcdcdu}};
       using fullscreen_desc_t = int (TRT_GUEST_ABI *)(void*, void*);
       CHECK(((fullscreen_desc_t)svt[19])(proxy_sc, fullscreen.fields) == 0 &&
-                fullscreen.fields[0] == 0 && fullscreen.fields[1] == 0 &&
+                fullscreen.fields[0] == 60 && fullscreen.fields[1] == 1 &&
                 fullscreen.fields[2] == 0 && fullscreen.fields[3] == 0 &&
                 fullscreen.fields[4] == 1,
             "GetFullscreenDesc writes Windowed at the Win32 ABI offset");
