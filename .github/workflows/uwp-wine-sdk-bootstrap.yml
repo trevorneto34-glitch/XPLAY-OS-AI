@@ -183,7 +183,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y clang-19 llvm-19 lld-19 libvulkan-dev libvulkan1 mesa-vulkan-drivers
+          sudo apt-get install -y clang-19 llvm-19 lld-19 libvulkan-dev libvulkan1 mesa-vulkan-drivers gdb
           mkdir -p "$HOME/.local/bin" out/xplay-uwp/obj
           ln -sf /usr/bin/lld-link-22 "$HOME/.local/bin/lld-link"
           export PATH="/usr/local/bin:$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
