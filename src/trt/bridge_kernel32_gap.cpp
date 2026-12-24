@@ -6538,6 +6538,36 @@ int TRT_STDCALL trt_GetCalendarInfoEx(const u16* /*locale*/, u32 /*calendar*/,
   for (int i = 0; i < need; ++i) data[i] = (u16)(u8)s[i];
   return need;
 }
+int TRT_STDCALL trt_EnumCalendarInfoW(void* cb, u32 /*locale*/, u32 calendar, u32 caltype) {
+  if (!cb) { trt_SetLastError(87u); return 0; }
+  // Gregorian (1), Gregorian US (2) and ENUM_ALL_CALENDARS only;
+  // other CALIDs have no data surface here and fail honestly.
+  if (calendar != 1u && calendar != 2u && calendar != 0xFFFFFFFFu) { trt_SetLastError(87u); return 0; }
+  u16 buf[128];
+  if (trt_GetCalendarInfoEx(nullptr, 1u, nullptr, caltype & ~0x20000000u, buf, 128, nullptr) <= 0) {
+    return 0;
+  }
+  using fn_cb = int (TRT_STDCALL *)(u16*);
+  auto fn = reinterpret_cast<fn_cb>(cb);
+  (void)fn(buf);
+  return 1;
+}
+int TRT_STDCALL trt_EnumCalendarInfoA(void* cb, u32 /*locale*/, u32 calendar, u32 caltype) {
+  if (!cb) { trt_SetLastError(87u); return 0; }
+  // Gregorian (1), Gregorian US (2) and ENUM_ALL_CALENDARS only;
+  // other CALIDs have no data surface here and fail honestly.
+  if (calendar != 1u && calendar != 2u && calendar != 0xFFFFFFFFu) { trt_SetLastError(87u); return 0; }
+  u16 wbuf[128];
+  int n = trt_GetCalendarInfoEx(nullptr, 1u, nullptr, caltype & ~0x20000000u, wbuf, 128, nullptr);
+  if (n <= 0) return 0;
+  char buf[128];
+  for (int i = 0; i < n && i < 128; ++i) buf[i] = (char)(u8)wbuf[i];
+  buf[127] = '\0';
+  using fn_cb = int (TRT_STDCALL *)(char*);
+  auto fn = reinterpret_cast<fn_cb>(cb);
+  (void)fn(buf);
+  return 1;
+}
 int TRT_STDCALL trt_GetCalendarInfoW(u32 /*locale*/, u32 calendar, u32 caltype,
                                      u16* data, int cch_data, u32* value_out) {
   return trt_GetCalendarInfoEx(nullptr, calendar, nullptr, caltype, data, cch_data, value_out);
@@ -7269,6 +7299,8 @@ static const trt_named_fn k_gap_fns[] = {
   {"GetCalendarInfoW", (void*)&trt_GetCalendarInfoW},
   {"GetCalendarInfoA", (void*)&trt_GetCalendarInfoA},
   {"GetCalendarInfoEx", (void*)&trt_GetCalendarInfoEx},
+  {"EnumCalendarInfoW", (void*)&trt_EnumCalendarInfoW},
+  {"EnumCalendarInfoA", (void*)&trt_EnumCalendarInfoA},
   {"EnumDateFormatsW", (void*)&trt_EnumDateFormatsW},
   {"EnumDateFormatsA", (void*)&trt_EnumDateFormatsA},
   {"EnumDateFormatsExW", (void*)&trt_EnumDateFormatsExW},

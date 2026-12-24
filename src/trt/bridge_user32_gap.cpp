@@ -1935,25 +1935,89 @@ int TRT_STDCALL trt_GetKeyNameTextW(i32 lParam, u16* lpString, int cchSize) {
   lpString[copy] = 0;
   return copy;
 }
-int TRT_STDCALL trt_GetKeyboardLayoutNameW(u16* pwszKLID) {
-  if (!pwszKLID) return 0;
-  static const char k_kl[] = "00000409";
-  for (int i = 0; i < 9; ++i) pwszKLID[i] = (u16)k_kl[i];
-  return 1;
+static void* g_current_hkl = (void*)(uintptr_t)0x04090409ULL;
+static u32 g_current_klid = 0x00000409u;
+static bool parse_klid_chars(const u32* chars, u32* langid_out) {
+  u32 val = 0;
+  for (int i = 0; i < 8; ++i) {
+    u32 c = chars[i];
+    u32 d = 0;
+    if (c >= '0' && c <= '9') d = c - '0';
+    else if (c >= 'a' && c <= 'f') d = c - 'a' + 10u;
+    else if (c >= 'A' && c <= 'F') d = c - 'A' + 10u;
+    else return false;
+    val = (val << 4) | d;
+  }
+  if (chars[8] != 0) return false;
+  u32 langid = val & 0xFFFFu;
+  if (langid == 0) return false;
+  *langid_out = val;
+  return true;
+}
+static bool parse_klid_a(const char* klid, u32* klid_out) {
+  if (!klid) return false;
+  u32 chars[9] = {};
+  for (int i = 0; i < 9 && klid[i]; ++i) chars[i] = (u32)(u8)klid[i];
+  return parse_klid_chars(chars, klid_out);
+}
+static bool parse_klid_w(const u16* klid, u32* klid_out) {
+  if (!klid) return false;
+  u32 chars[9] = {};
+  for (int i = 0; i < 9 && klid[i]; ++i) chars[i] = (u32)klid[i];
+  return parse_klid_chars(chars, klid_out);
+}
+// HKL for a KLID: default layout of a language is (langid<<16)|langid;
+// alternate layouts (KLID high word nonzero) get the 0xF000 device range,
+// matching Windows (e.g. KLID 00010409 -> HKL 0xF0010409).
+static void* hkl_for_klid(u32 klid) {
+  u32 langid = klid & 0xFFFFu;
+  u32 variant = (klid >> 16) & 0xFFFFu;
+  u32 hi = variant ? (0xF000u | variant) : langid;
+  return (void*)(uintptr_t)((hi << 16) | langid);
+}
+void* TRT_STDCALL trt_LoadKeyboardLayoutA(const char* klid, u32 flags) {
+  u32 klid_val = 0;
+  if (!parse_klid_a(klid, &klid_val)) { trt_SetLastError(87); return nullptr; }
+  void* hkl = hkl_for_klid(klid_val);
+  if (flags & 0x1u) { g_current_hkl = hkl; g_current_klid = klid_val; }
+  return hkl;
+}
+void* TRT_STDCALL trt_LoadKeyboardLayoutW(const u16* klid, u32 flags) {
+  u32 klid_val = 0;
+  if (!parse_klid_w(klid, &klid_val)) { trt_SetLastError(87); return nullptr; }
+  void* hkl = hkl_for_klid(klid_val);
+  if (flags & 0x1u) { g_current_hkl = hkl; g_current_klid = klid_val; }
+  return hkl;
 }
 int TRT_STDCALL trt_GetKeyboardLayoutNameA(char* pwszKLID) {
   if (!pwszKLID) return 0;
-  snprintf(pwszKLID, 9, "00000409");
+  snprintf(pwszKLID, 9, "%08X", g_current_klid);
+  return 1;
+}
+int TRT_STDCALL trt_GetKeyboardLayoutNameW(u16* pwszKLID) {
+  if (!pwszKLID) return 0;
+  char narrow[9];
+  trt_GetKeyboardLayoutNameA(narrow);
+  for (int i = 0; i < 9; ++i) pwszKLID[i] = (u16)(u8)narrow[i];
   return 1;
 }
 int TRT_STDCALL trt_GetKeyboardLayoutList(int nBuff, void** lpList) {
   if (nBuff == 0 || !lpList) return 1;
-  lpList[0] = (void*)(uintptr_t)0x04090409ULL;
+  lpList[0] = g_current_hkl;
   return 1;
 }
 void* TRT_STDCALL trt_ActivateKeyboardLayout(void* hkl, u32 Flags) {
   (void)Flags;
-  return hkl ? hkl : (void*)(uintptr_t)0x04090409ULL;
+  void* prev = g_current_hkl;
+  if (hkl) {
+    g_current_hkl = hkl;
+    u32 v = (u32)(uintptr_t)hkl;
+    u32 langid = v & 0xFFFFu;
+    u32 hi = (v >> 16) & 0xFFFFu;
+    g_current_klid = ((hi & 0xF000u) == 0xF000u)
+        ? (((hi & 0x0FFFu) << 16) | langid) : langid;
+  }
+  return prev;
 }
 
 // ---- Cursors & Icons ----
@@ -7424,6 +7488,8 @@ static const trt_named_fn k_u32_gap_fns[] = {
   {"VkKeyScanA", (void*)&trt_VkKeyScanA},
   {"GetKeyNameTextW", (void*)&trt_GetKeyNameTextW},
   {"GetKeyNameTextA", (void*)&trt_GetKeyNameTextA},
+  {"LoadKeyboardLayoutW", (void*)&trt_LoadKeyboardLayoutW},
+  {"LoadKeyboardLayoutA", (void*)&trt_LoadKeyboardLayoutA},
   {"GetKeyboardLayoutNameW", (void*)&trt_GetKeyboardLayoutNameW},
   {"GetKeyboardLayoutNameA", (void*)&trt_GetKeyboardLayoutNameA},
   {"GetKeyboardLayoutList", (void*)&trt_GetKeyboardLayoutList},

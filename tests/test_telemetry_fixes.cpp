@@ -13831,6 +13831,71 @@ static void test_sweep4_patterns(void) {
 }
 
 
+
+// run374: LoadKeyboardLayoutA/W (Amazing Spider-Man 8) +
+// EnumCalendarInfoW/A (x86 installer 7).
+static int g_run374_cal_calls = 0;
+static char g_run374_cal_last[128] = {};
+static i32 TRT_GUEST_ABI run374_cal_cb_w(u16* s) {
+  ++g_run374_cal_calls;
+  int i = 0;
+  if (s) for (; s[i] && i < 127; ++i) g_run374_cal_last[i] = (char)(u8)s[i];
+  g_run374_cal_last[i] = 0;
+  return 1;
+}
+static i32 TRT_GUEST_ABI run374_cal_cb_a(char* s) {
+  ++g_run374_cal_calls;
+  int i = 0;
+  if (s) for (; s[i] && i < 127; ++i) g_run374_cal_last[i] = s[i];
+  g_run374_cal_last[i] = 0;
+  return 1;
+}
+static void test_run374_keyboard_calendar(void) {
+  printf("[test_run374_keyboard_calendar] LoadKeyboardLayout + EnumCalendarInfo\n");
+  using LoadKlAFn = void* (TRT_GUEST_ABI*)(const char*, u32);
+  using LoadKlWFn = void* (TRT_GUEST_ABI*)(const u16*, u32);
+  using KlNameAFn = i32 (TRT_GUEST_ABI*)(char*);
+  auto load_a = resolve_fn<LoadKlAFn>("user32.dll", "LoadKeyboardLayoutA");
+  auto load_w = resolve_fn<LoadKlWFn>("user32.dll", "LoadKeyboardLayoutW");
+  auto name_a = resolve_fn<KlNameAFn>("user32.dll", "GetKeyboardLayoutNameA");
+  check(load_a && (uintptr_t)load_a("00000409", 0) == 0x04090409u,
+        "run374: LoadKeyboardLayoutA en-US HKL");
+  check(load_a && load_a(nullptr, 0) == nullptr,
+        "run374: LoadKeyboardLayoutA null rejected");
+  check(load_a && load_a("xyz", 0) == nullptr,
+        "run374: LoadKeyboardLayoutA bad KLID rejected");
+  static const u16 kDe[] = {'0','0','0','0','0','4','0','7',0};
+  check(load_w && (uintptr_t)load_w(kDe, 1u /*KLF_ACTIVATE*/) == 0x04070407u,
+        "run374: LoadKeyboardLayoutW de-DE HKL");
+  char klid[16] = {};
+  check(name_a && name_a(klid) == 1 && strcmp(klid, "00000407") == 0,
+        "run374: GetKeyboardLayoutNameA reflects activated layout");
+  check(load_a && (uintptr_t)load_a("00010409", 1u) == 0xF0010409u,
+        "run374: alternate layout HKL keeps variant");
+  check(name_a && name_a(klid) == 1 && strcmp(klid, "00010409") == 0,
+        "run374: GetKeyboardLayoutNameA round-trips alternate KLID");
+  check(load_a && load_a("00000409", 1u) != nullptr,
+        "run374: restore en-US layout");
+
+  using EnumCalFn = i32 (TRT_GUEST_ABI*)(void*, u32, u32, u32);
+  auto enum_w = resolve_fn<EnumCalFn>("kernel32.dll", "EnumCalendarInfoW");
+  auto enum_a = resolve_fn<EnumCalFn>("kernel32.dll", "EnumCalendarInfoA");
+  g_run374_cal_calls = 0; g_run374_cal_last[0] = 0;
+  check(enum_w && enum_w((void*)&run374_cal_cb_w, 0x409, 0xFFFFFFFFu, 0x0002u) == 1 &&
+        g_run374_cal_calls == 1 && strcmp(g_run374_cal_last, "Gregorian Calendar") == 0,
+        "run374: EnumCalendarInfoW CAL_SCALNAME");
+  g_run374_cal_calls = 0; g_run374_cal_last[0] = 0;
+  check(enum_w && enum_w((void*)&run374_cal_cb_w, 0x409, 1u, 0x0001u) == 1 &&
+        g_run374_cal_calls == 1 && strcmp(g_run374_cal_last, "1") == 0,
+        "run374: EnumCalendarInfoW CAL_ICALINTVALUE");
+  check(enum_w && enum_w(nullptr, 0x409, 1u, 0x0002u) == 0,
+        "run374: EnumCalendarInfoW null cb rejected");
+  g_run374_cal_calls = 0; g_run374_cal_last[0] = 0;
+  check(enum_a && enum_a((void*)&run374_cal_cb_a, 0x409, 1u, 0x0002u) == 1 &&
+        g_run374_cal_calls == 1 && strcmp(g_run374_cal_last, "Gregorian Calendar") == 0,
+        "run374: EnumCalendarInfoA CAL_SCALNAME");
+}
+
 // sweep5: 2026-12-22 queue-diagnosis items 1+3 remainder (Portal 36 /
 // Sven 14 / Wallpaper launcher / OpenGL legacy 12 / Quadrillion 22).
 extern "C" unsigned int* trt_dstorage_sdk_version_ptr(void);
@@ -14746,6 +14811,7 @@ int main(int argc, char** argv) {
   test_sweep3_patterns();
   test_sweep4_patterns();
   test_sweep5_api_remainder();
+  test_run374_keyboard_calendar();
   test_wine_crt_posix_msix_lane3();
 
   printf("RESULT: %zu passed, %zu failed\n", g_pass, g_fail);
