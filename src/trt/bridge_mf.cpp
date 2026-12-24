@@ -92,6 +92,12 @@ const u8 k_MF_MT_AUDIO_BLOCK_ALIGNMENT[16] = {
 // MF_MT_AUDIO_BITS_PER_SAMPLE: {f2deb57f-40fa-4764-aa33-ed4f2d1ff669}
 const u8 k_MF_MT_AUDIO_BITS_PER_SAMPLE[16] = {
     0x7f,0xb5,0xde,0xf2, 0xfa,0x40, 0x64,0x47, 0xaa,0x33, 0xed,0x4f,0x2d,0x1f,0xf6,0x69};
+// IID_ID3D11Texture2D: {6f15aaf2-d208-4e89-9ab4-489535d34f9c}
+const u8 k_IID_ID3D11Texture2D[16] = {
+    0xf2,0xaa,0x15,0x6f, 0x08,0xd2, 0x89,0x4e, 0x9a,0xb4, 0x48,0x95,0x35,0xd3,0x4f,0x9c};
+// IID_IDXGISurface: {cafcb56c-6ac3-4889-bf47-9e23bbd260ec}
+const u8 k_IID_IDXGISurface[16] = {
+    0x6c,0xb5,0xfc,0xca, 0xc3,0x6a, 0x89,0x48, 0xbf,0x47, 0x9e,0x23,0xbb,0xd2,0x60,0xec};
 
 // ============================================================================
 // Attribute store backing IMFAttributes / IMFMediaType / IMFSample
@@ -2085,6 +2091,27 @@ i32 TRT_GUEST_ABI mf_MFCreateSourceResolver(void** out_resolver) {
   return S_OK_;
 }
 
+// MFCreateDXGISurfaceBuffer(REFIID riid, IUnknown *pUnkSurface,
+//                           UINT32 SubresourceIndex, BOOL BottomUp,
+//                           IMFMediaBuffer **ppBuffer) -- FIVE parameters.
+// Honest-fail: the bridge cannot CPU-map a guest DXGI surface, so it never
+// hands back a fake buffer. Validates the arguments, then returns E_NOTIMPL.
+i32 TRT_GUEST_ABI mf_MFCreateDXGISurfaceBuffer(const u8* riid, void* surface,
+                                               u32 subresource, int bottom_up,
+                                               void** out) {
+  (void)subresource;
+  (void)bottom_up;
+  if (out) *out = nullptr;
+  if (!out) return E_POINTER_;
+  if (!riid || !surface) return E_INVALIDARG_;
+  if (memcmp(riid, k_IID_ID3D11Texture2D, 16) != 0 &&
+      memcmp(riid, k_IID_IDXGISurface, 16) != 0)
+    return E_INVALIDARG_;
+  trt_core_log("mfplat: MFCreateDXGISurfaceBuffer -> E_NOTIMPL (cannot "
+               "CPU-map a guest DXGI surface)");
+  return E_NOTIMPL_;
+}
+
 }  // namespace
 
 static i32 TRT_GUEST_ABI mf_MFPCreateMediaPlayer(const u16* url, int async,
@@ -2126,6 +2153,7 @@ extern "C" int trt_bridge_register_mf(void) {
       {"MFInvokeCallback", (void*)&mf_MFInvokeCallback},
       {"MFTEnumEx", (void*)&mf_MFTEnumEx},
       {"MFCreateDXGIDeviceManager", (void*)&mf_MFCreateDXGIDeviceManager},
+      {"MFCreateDXGISurfaceBuffer", (void*)&mf_MFCreateDXGISurfaceBuffer},
       {"MFGetStrideForBitmapInfoHeader",
        (void*)&mf_MFGetStrideForBitmapInfoHeader},
       {"MFCreateFile", (void*)&mf_MFCreateFile},

@@ -8638,6 +8638,7 @@ static uint32_t lookup_ptr_mask(x86_context* ctx, const char* module,
     }
     if (mod_eq(module, "mfplat")) {
         if (sym_eq(symbol, "MFInvokeCallback")) P(0x3);
+        if (sym_eq(symbol, "MFCreateDXGISurfaceBuffer")) P(0x13);
     }
     if (mod_eq(module, "user32")) {
         if (sym_eq(symbol, "LoadStringA") || sym_eq(symbol, "LoadStringW"))

@@ -14873,6 +14873,75 @@ static void test_wine_crt_posix_msix_lane3() {
   }
 }
 
+static void test_run387_tlou_mf_and_portal_surface(void) {
+  printf("[test_run387] MFCreateDXGISurfaceBuffer honest-fail + Portal surface\n");
+  using CreateSurfFn = i32(TRT_GUEST_ABI*)(const void*, void*, u32, i32, void**);
+  auto create_surf = resolve_fn<CreateSurfFn>("mfplat.dll", "MFCreateDXGISurfaceBuffer");
+  check(create_surf != nullptr,
+        "run387: mfplat!MFCreateDXGISurfaceBuffer resolves");
+  static const u8 kIIDTexture2D[16] = {
+      0xf2,0xaa,0x15,0x6f, 0x08,0xd2, 0x89,0x4e, 0x9a,0xb4,
+      0x48,0x95,0x35,0xd3,0x4f,0x9c};
+  static const u8 kIIDDXGISurface[16] = {
+      0x6c,0xb5,0xfc,0xca, 0xc3,0x6a, 0x89,0x48, 0xbf,0x47,
+      0x9e,0x23,0xbb,0xd2,0x60,0xec};
+  static const u8 kIIDBogus[16] = {
+      0x11,0x22,0x33,0x44, 0x55,0x66, 0x77,0x88, 0x99,0xaa,
+      0xbb,0xcc,0xdd,0xee,0xff,0x00};
+  void* surf = (void*)(uintptr_t)0x1234;
+  check(create_surf && create_surf(kIIDTexture2D, surf, 0u, 0, nullptr) ==
+                              (i32)0x80004003u,
+        "run387: MFCreateDXGISurfaceBuffer null out -> E_POINTER");
+  void* out = (void*)(uintptr_t)0xBAD;
+  check(create_surf &&
+            create_surf(kIIDTexture2D, surf, 0u, 0, &out) == (i32)0x80004001u &&
+            out == nullptr,
+        "run387: IID_ID3D11Texture2D -> E_NOTIMPL with null out");
+  out = (void*)(uintptr_t)0xBAD;
+  check(create_surf &&
+            create_surf(kIIDDXGISurface, surf, 0u, 0, &out) == (i32)0x80004001u &&
+            out == nullptr,
+        "run387: IID_IDXGISurface -> E_NOTIMPL with null out");
+  out = (void*)(uintptr_t)0xBAD;
+  check(create_surf &&
+            create_surf(kIIDBogus, surf, 0u, 0, &out) == (i32)0x80070057u &&
+            out == nullptr,
+        "run387: unknown riid -> E_INVALIDARG with null out");
+  out = (void*)(uintptr_t)0xBAD;
+  check(create_surf &&
+            create_surf(nullptr, surf, 0u, 0, &out) == (i32)0x80070057u &&
+            out == nullptr,
+        "run387: null riid -> E_INVALIDARG");
+  out = (void*)(uintptr_t)0xBAD;
+  check(create_surf &&
+            create_surf(kIIDTexture2D, nullptr, 0u, 0, &out) == (i32)0x80070057u &&
+            out == nullptr,
+        "run387: null surface -> E_INVALIDARG");
+
+  // Portal os-fallback surface: oleaut32/odbc32 ordinals and named exports.
+  static const struct { const char* mod; u16 ord; } kPortalOrd[] = {
+      {"oleaut32.dll", 114}, {"oleaut32.dll", 161},
+      {"oleaut32.dll", 184}, {"oleaut32.dll", 185},
+      {"oleaut32.dll", 420}, {"odbc32.dll", 1}, {"odbc32.dll", 24},
+  };
+  for (const auto& e : kPortalOrd) {
+    char lbl[96];
+    snprintf(lbl, sizeof(lbl), "run387: %s ordinal #%u resolves", e.mod,
+             (unsigned)e.ord);
+    check(trt_resolve_export(e.mod, nullptr, e.ord) != nullptr, lbl);
+  }
+  static const struct { const char* mod; const char* sym; } kPortalName[] = {
+      {"user32.dll", "GetDlgItemInt"},
+      {"user32.dll", "SetDlgItemInt"},
+      {"shlwapi.dll", "PathFindExtensionA"},
+  };
+  for (const auto& e : kPortalName) {
+    char lbl[128];
+    snprintf(lbl, sizeof(lbl), "run387: %s!%s resolves", e.mod, e.sym);
+    check(trt_resolve_export(e.mod, e.sym, 0) != nullptr, lbl);
+  }
+}
+
 int main(int argc, char** argv) {
   unsigned soak_seconds = 0;
   if (argc != 1) {
@@ -15200,6 +15269,7 @@ int main(int argc, char** argv) {
   test_sweep4_patterns();
   test_sweep5_api_remainder();
   test_run374_keyboard_calendar();
+  test_run387_tlou_mf_and_portal_surface();
   test_wine_crt_posix_msix_lane3();
 
   printf("RESULT: %zu passed, %zu failed\n", g_pass, g_fail);
