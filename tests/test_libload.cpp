@@ -106,6 +106,18 @@ void linux_log(const char* line) {
 
 bool log_has(const char* needle) { return strstr(g_log, needle) != nullptr; }
 
+// Release every image owned by the registry before resetting it. The test
+// runs under LeakSanitizer, so resetting only the registry would orphan the
+// trt_image structs and their mmap-backed guest images.
+void cleanup_registered_images(const trt_backend* be) {
+  const int count = trt_images_count();
+  for (int i = count - 1; i >= 0; --i) {
+    trt_image* image = trt_images_nth(i);
+    if (image) trt_unmap(be, image);
+  }
+  trt_images_reset();
+}
+
 // ---------------- the host, as the DLL sees it ----------------
 // The DLL calls back into the host with the Win64 ABI, so the recorder is
 // hand-written asm (a C function would use the host's SysV ABI).
@@ -365,6 +377,7 @@ int main(int argc, char** argv) {
           "the main executable is discoverable by null or its mounted path");
   }
 
+  cleanup_registered_images(&be);
   printf("\nRESULT: %s\n", failures ? "FAILURES" : "ALL PASS");
   return failures ? 1 : 0;
 }
