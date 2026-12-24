@@ -7824,6 +7824,47 @@ static int lookup_arg_count(const char* module, const char* symbol) {
         {"msvcp100","?setp@?$basic_streambuf@DU?$char_traits@D@std@@@std@@IAEXPAD0@Z",2},
         {"msvcp100","?pbump@?$basic_streambuf@DU?$char_traits@D@std@@@std@@IAEXH@Z",1},
         {"msvcp100","?pptr@?$basic_streambuf@DU?$char_traits@D@std@@@std@@IBEPADXZ",0},
+        // Run 377: Batman msvcp100 iostream set (thiscall stack words;
+        // iostream ctor carries the hidden vbtable word, msvcp140
+        // precedent above; _J counts are 2 words).
+        {"msvcp100","??0?$basic_ios@DU?$char_traits@D@std@@@std@@IAE@XZ",0},
+        {"msvcp100","??0?$basic_iostream@DU?$char_traits@D@std@@@std@@QAE@PAV?$basic_streambuf@DU?$char_traits@D@std@@@1@@Z",2},
+        {"msvcp100","??0?$basic_streambuf@DU?$char_traits@D@std@@@std@@IAE@XZ",0},
+        {"msvcp100","??1?$basic_ios@DU?$char_traits@D@std@@@std@@UAE@XZ",0},
+        {"msvcp100","??1?$basic_iostream@DU?$char_traits@D@std@@@std@@UAE@XZ",0},
+        {"msvcp100","??1?$basic_streambuf@DU?$char_traits@D@std@@@std@@UAE@XZ",0},
+        {"msvcp100","??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV01@H@Z",1},
+        {"msvcp100","??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV01@I@Z",1},
+        {"msvcp100","??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV01@P6AAAV01@AAV01@@Z@Z",1},
+        {"msvcp100","?_Ios_base_dtor@ios_base@std@@CAXPAV12@@Z",1},
+        {"msvcp100","?_Lock@?$basic_streambuf@DU?$char_traits@D@std@@@std@@UAEXXZ",0},
+        {"msvcp100","?_Osfx@?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEXXZ",0},
+        {"msvcp100","?_Pninc@?$basic_streambuf@DU?$char_traits@D@std@@@std@@IAEPADXZ",0},
+        {"msvcp100","?_Unlock@?$basic_streambuf@DU?$char_traits@D@std@@@std@@UAEXXZ",0},
+        {"msvcp100","?endl@std@@YAAAV?$basic_ostream@DU?$char_traits@D@std@@@1@AAV21@@Z",1},
+        {"msvcp100","?flush@?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV12@XZ",0},
+        {"msvcp100","?imbue@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAEXABVlocale@2@@Z",1},
+        {"msvcp100","?setbuf@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAEPAV12@PAD_J@Z",3},
+        {"msvcp100","?setg@?$basic_streambuf@DU?$char_traits@D@std@@@std@@IAEXPAD00@Z",3},
+        {"msvcp100","?setstate@?$basic_ios@DU?$char_traits@D@std@@@std@@QAEXH_N@Z",2},
+        {"msvcp100","?showmanyc@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAE_JXZ",0},
+        {"msvcp100","?sputc@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QAEHD@Z",1},
+        {"msvcp100","?sputn@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QAE_JPBD_J@Z",3},
+        {"msvcp100","?sync@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAEHXZ",0},
+        {"msvcp100","?uflow@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAEHXZ",0},
+        {"msvcp100","?uncaught_exception@std@@YA_NXZ",0},
+        {"msvcp100","?xsgetn@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAE_JPAD_J@Z",3},
+        {"msvcp100","?xsputn@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAE_JPBD_J@Z",3},
+        // Run 377: Win32 atom table + LocalSize (Portal/Syberia/TLOU).
+        {"kernel32","AddAtomA",1},{"kernel32","AddAtomW",1},
+        {"kernel32","FindAtomA",1},{"kernel32","FindAtomW",1},
+        {"kernel32","DeleteAtom",1},
+        {"kernel32","GetAtomNameA",3},{"kernel32","GetAtomNameW",3},
+        {"kernel32","GlobalAddAtomA",1},{"kernel32","GlobalAddAtomW",1},
+        {"kernel32","GlobalFindAtomA",1},{"kernel32","GlobalFindAtomW",1},
+        {"kernel32","GlobalDeleteAtom",1},
+        {"kernel32","GlobalGetAtomNameA",3},{"kernel32","GlobalGetAtomNameW",3},
+        {"kernel32","InitAtomTable",1},{"kernel32","LocalSize",1},
         {"msvcrt","_XcptFilter",2},{"msvcrt","_open_osfhandle",2},{"msvcrt","_close",1},
         {"msvcrt","qsort",4},{"msvcrt","bsearch",5},{"msvcrt","signal",2},
         {"vcruntime140","__std_exception_copy",2},{"vcruntime140","__std_exception_destroy",1},
@@ -8545,6 +8586,12 @@ static uint32_t lookup_ptr_mask(x86_context* ctx, const char* module,
             sym_eq(symbol, "GlobalFindAtomW")) P(0x1);
         if (sym_eq(symbol, "GlobalGetAtomNameA") ||
             sym_eq(symbol, "GlobalGetAtomNameW")) P(0x2);
+        // run377 local atom pointer args (Syberia, PE32 lane).
+        if (sym_eq(symbol, "AddAtomA") || sym_eq(symbol, "AddAtomW") ||
+            sym_eq(symbol, "FindAtomA") || sym_eq(symbol, "FindAtomW"))
+            P(0x1);
+        if (sym_eq(symbol, "GetAtomNameA") ||
+            sym_eq(symbol, "GetAtomNameW")) P(0x2);
         if (sym_eq(symbol, "LoadStringA")) P(0x4);
         // Console screen buffer: buffer/attrs (arg1) + count out (arg4).
         if (sym_eq(symbol, "ReadConsoleOutputCharacterA") ||
@@ -10038,7 +10085,11 @@ struct x86_crt_state {
     std::unordered_map<uint32_t, std::shared_ptr<std::recursive_mutex>> guest_mtx;
     // Run 376: msvcp90 basic_ostringstream/ios state keyed by guest `this`.
     struct msvcp90_ios { std::string buf; int32_t width = 0;
-                         int32_t flags = 0x201; int32_t state = 0; };
+                         int32_t flags = 0x201; int32_t state = 0;
+                         // Run 377: msvcp100 streambuf areas.
+                         uint32_t sb_va = 0;
+                         uint32_t gfirst = 0, gn = 0, glast = 0;
+                         uint32_t pfirst = 0, pn = 0, plast = 0; };
     std::unordered_map<uint32_t, msvcp90_ios> msvcp90_oss;
     trt_msvcp_cnd_table guest_msvcp_cnd;
     // CONCRT140 sync objects, keyed by the guest `this` pointer. The
@@ -11967,7 +12018,8 @@ static int x86_special_crt_cpp_and_seh(x86_context* ctx, const char* module,
     // pointer), _Mysize at +16, _Myres at +20; SSO capacity is 15. The
     // generic catch-all below returns `this` for the ctors without ever
     // initializing the object, so these run first for msvcp80.
-    if (mod_eq(module, "msvcp80") || mod_eq(module, "msvcp90")) {
+    if (mod_eq(module, "msvcp80") || mod_eq(module, "msvcp90") ||
+        mod_eq(module, "msvcp100")) {
         const uint32_t self = ctx->regs.ecx;
         auto str_init = [&](uint32_t src, uint32_t len) {
             if (len < 16) {
@@ -12267,6 +12319,97 @@ static int x86_special_crt_cpp_and_seh(x86_context* ctx, const char* module,
             sym_eq(sym, "??1?$basic_streambuf@DU?$char_traits@D@std@@@std@@UAE@XZ")) {
             st90.msvcp90_oss.erase(self);
             *out = self; return 1;
+        }
+        // ---- Run 377: msvcp100 (VS2010) iostream (Batman) ----
+        // VS2010 streambuf counts are streamsize (i64) even on x86;
+        // the _J spellings below are the Batman import set. Output
+        // buffers host-side keyed by `this`, same as msvcp90 above.
+        if (sym_eq(sym, "??0?$basic_streambuf@DU?$char_traits@D@std@@@std@@IAE@XZ") ||
+            sym_eq(sym, "??0?$basic_ios@DU?$char_traits@D@std@@@std@@IAE@XZ")) {
+            st90.msvcp90_oss[self] = x86_crt_state::msvcp90_ios{};
+            *out = self; return 1;
+        }
+        if (pre("??0?$basic_iostream@DU?$char_traits@D@std@@@std@@QAE@PAV")) {
+            auto& io = st90.msvcp90_oss[self];
+            io.sb_va = args[0];
+            *out = self; return 1;
+        }
+        if (sym_eq(sym, "??1?$basic_ios@DU?$char_traits@D@std@@@std@@UAE@XZ") ||
+            sym_eq(sym, "??1?$basic_iostream@DU?$char_traits@D@std@@@std@@UAE@XZ")) {
+            st90.msvcp90_oss.erase(self);
+            *out = self; return 1;
+        }
+        if (sym_eq(sym, "?_Ios_base_dtor@ios_base@std@@CAXPAV12@@Z")) {
+            st90.msvcp90_oss.erase(args[0]);
+            *out = 0; return 1;
+        }
+        if (sym_eq(sym, "??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV01@I@Z")) {
+            char tmp[32];
+            snprintf(tmp, sizeof(tmp), "%u", args[0]);
+            st90.msvcp90_oss[self].buf += tmp;
+            *out = self; return 1;
+        }
+        if (sym_eq(sym, "??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV01@P6AAAV01@AAV01@@Z@Z")) {
+            // Manipulator is guest code (endl/flush): the direct endl
+            // import below is exact; via this path the manipulator
+            // effect is dropped rather than jumping to a guest fn
+            // pointer from the trap lane.
+            *out = self; return 1;
+        }
+        if (sym_eq(sym, "?endl@std@@YAAAV?$basic_ostream@DU?$char_traits@D@std@@@1@AAV21@@Z")) {
+            st90.msvcp90_oss[args[0]].buf += '\n';
+            *out = args[0]; return 1;
+        }
+        if (sym_eq(sym, "?setg@?$basic_streambuf@DU?$char_traits@D@std@@@std@@IAEXPAD00@Z")) {
+            auto& io = st90.msvcp90_oss[self];
+            io.gfirst = args[0]; io.gn = args[1]; io.glast = args[2];
+            *out = 0; return 1;
+        }
+        if (sym_eq(sym, "?setp@?$basic_streambuf@DU?$char_traits@D@std@@@std@@IAEXPAD0@Z")) {
+            auto& io = st90.msvcp90_oss[self];
+            io.pfirst = args[0]; io.pn = args[0]; io.plast = args[1];
+            *out = 0; return 1;
+        }
+        if (sym_eq(sym, "?_Pninc@?$basic_streambuf@DU?$char_traits@D@std@@@std@@IAEPADXZ")) {
+            auto& io = st90.msvcp90_oss[self];
+            if (io.pn && io.pn < io.plast) { *out = io.pn++; return 1; }
+            *out = 0; return 1;
+        }
+        if (sym_eq(sym, "?sputn@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QAE_JPBD_J@Z") ||
+            sym_eq(sym, "?xsputn@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAE_JPBD_J@Z")) {
+            const uint32_t n = args[1];  // i64 count, low word
+            st90.msvcp90_oss[self].buf += cstr_read(args[0], n);
+            ctx->regs.edx = 0;
+            *out = n; return 1;
+        }
+        if (sym_eq(sym, "?xsgetn@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAE_JPAD_J@Z")) {
+            auto& io = st90.msvcp90_oss[self];
+            uint32_t want = args[1];
+            uint32_t avail = (io.gn && io.glast > io.gn)
+                                 ? io.glast - io.gn : 0;
+            if (want > avail) want = avail;
+            if (want && args[0] && x86_span_mapped(ctx, args[0], want) &&
+                x86_span_mapped(ctx, io.gn, want)) {
+                memcpy(ctx->mem.base + args[0], ctx->mem.base + io.gn, want);
+                io.gn += want;
+            } else {
+                want = 0;
+            }
+            ctx->regs.edx = 0;
+            *out = want; return 1;
+        }
+        if (sym_eq(sym, "?showmanyc@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAE_JXZ")) {
+            auto& io = st90.msvcp90_oss[self];
+            ctx->regs.edx = 0;
+            *out = (io.gn && io.glast > io.gn) ? io.glast - io.gn : 0;
+            return 1;
+        }
+        if (sym_eq(sym, "?setbuf@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAEPAV12@PAD_J@Z")) {
+            *out = self; return 1;
+        }
+        if (sym_eq(sym, "?_Lock@?$basic_streambuf@DU?$char_traits@D@std@@@std@@UAEXXZ") ||
+            sym_eq(sym, "?_Unlock@?$basic_streambuf@DU?$char_traits@D@std@@@std@@UAEXXZ")) {
+            *out = 0; return 1;
         }
         if (pre("?str@?$basic_ostringstream@")) {
             auto it = st90.msvcp90_oss.find(self);

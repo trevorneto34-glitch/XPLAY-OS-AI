@@ -10176,6 +10176,13 @@ extern "C" int trt_bridge_register_msvcp120(void) {
 // _Orphan_all on a _Container_base0 with no proxy (release containers) is
 // a no-op by definition, and with a proxy there are no bridge-owned
 // iterators to orphan -- the proxy pointer is left untouched either way.
+// Run 377: VS2010 _BADOFF is streamsize (i64), endl is a free
+// function; both were missing from the msvcp100 table (Batman).
+static i64 g_msvcp100_badoff = -1;
+static void* TRT_GUEST_ABI msvcp100_endl(void* os) {
+  if (os) msvcp_basic_ostream_flush(os);
+  return os;
+}
 extern "C" int trt_bridge_register_msvcp100(void) {
   static const trt_named_fn k_msvcp100_fns[] = {
       {"?_Xout_of_range@std@@YAXPEBD@Z", (void*)&msvcp_xout_of_range},
@@ -10198,6 +10205,32 @@ extern "C" int trt_bridge_register_msvcp100(void) {
       {"?seekpos@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAE?AV?$fpos@H@2@V32@H@Z", (void*)&msvcp_sb_seekpos},
       {"?setbuf@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAEPAV12@PAD_J@Z", (void*)&msvcp_sb_setbuf},
       {"?imbue@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAEXABVlocale@2@@Z", (void*)&msvcp_sb_imbue},
+      // Run 377: Batman Arkham Origins iostream set (31 names).
+      {"??0?$basic_ios@DU?$char_traits@D@std@@@std@@IAE@XZ", (void*)&msvcp_basic_ios_ctor},
+      {"??0?$basic_iostream@DU?$char_traits@D@std@@@std@@QAE@PAV?$basic_streambuf@DU?$char_traits@D@std@@@1@@Z", (void*)&msvcp_basic_iostream_ctor},
+      {"??0?$basic_streambuf@DU?$char_traits@D@std@@@std@@IAE@XZ", (void*)&msvcp_sb_ctor},
+      {"??1?$basic_ios@DU?$char_traits@D@std@@@std@@UAE@XZ", (void*)&msvcp_stream_dtor},
+      {"??1?$basic_iostream@DU?$char_traits@D@std@@@std@@UAE@XZ", (void*)&msvcp_stream_dtor},
+      {"??1?$basic_streambuf@DU?$char_traits@D@std@@@std@@UAE@XZ", (void*)&msvcp_sb_dtor},
+      {"??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV01@H@Z", (void*)&msvcp_basic_ostream_print_int},
+      {"??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV01@I@Z", (void*)&msvcp_basic_ostream_print_int},
+      {"??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV01@P6AAAV01@AAV01@@Z@Z", (void*)&msvcp_basic_ostream_flush},
+      {"??_7?$basic_ios@DU?$char_traits@D@std@@@std@@6B@", (void*)g_pe64_vtable_ios},
+      {"??_7ios_base@std@@6B@", (void*)g_pe64_vtable_ios_base},
+      {"?_BADOFF@std@@3_JB", (void*)&g_msvcp100_badoff},
+      {"?_Ios_base_dtor@ios_base@std@@CAXPAV12@@Z", (void*)&msvcp_ios_base_dtor_static},
+      {"?_Lock@?$basic_streambuf@DU?$char_traits@D@std@@@std@@UAEXXZ", (void*)&msvcp_sb_lock},
+      {"?_Osfx@?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEXXZ", (void*)&msvcp_basic_ostream_osfx},
+      {"?_Pninc@?$basic_streambuf@DU?$char_traits@D@std@@@std@@IAEPADXZ", (void*)&msvcp_sb_pninc},
+      {"?_Unlock@?$basic_streambuf@DU?$char_traits@D@std@@@std@@UAEXXZ", (void*)&msvcp_sb_unlock},
+      {"?endl@std@@YAAAV?$basic_ostream@DU?$char_traits@D@std@@@1@AAV21@@Z", (void*)&msvcp100_endl},
+      {"?flush@?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV12@XZ", (void*)&msvcp_basic_ostream_flush},
+      {"?setg@?$basic_streambuf@DU?$char_traits@D@std@@@std@@IAEXPAD00@Z", (void*)&msvcp_sb_setg},
+      {"?setstate@?$basic_ios@DU?$char_traits@D@std@@@std@@QAEXH_N@Z", (void*)&msvcp_basic_ios_setstate},
+      {"?sputc@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QAEHD@Z", (void*)&msvcp_sb_sputc},
+      {"?sputn@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QAE_JPBD_J@Z", (void*)&msvcp_sb_sputn},
+      {"?sync@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAEHXZ", (void*)&msvcp_sb_sync},
+      {"?uncaught_exception@std@@YA_NXZ", (void*)&msvcp_uncaught_exception},
   };
   trt_module_register("msvcp100.dll", TRT_ROUTE_SYSTEM, k_msvcp100_fns,
                       (int)(sizeof(k_msvcp100_fns) / sizeof(k_msvcp100_fns[0])));

@@ -13729,6 +13729,49 @@ static void test_sweep3_patterns(void) {
       check(s && strcmp(s, "376") == 0, "msvcp90 ostringstream str() round-trips");
       p_dtor(out);
     }
+    // Run 377: Batman msvcp100 iostream set resolves (31 names;
+    // spot-check the ctor/dtor/endl/data/vtable shapes).
+    check(trt_resolve_export("msvcp100.dll",
+            "??0?$basic_iostream@DU?$char_traits@D@std@@@std@@QAE@PAV?$basic_streambuf@DU?$char_traits@D@std@@@1@@Z", 0) != nullptr &&
+          trt_resolve_export("msvcp100.dll",
+            "??1?$basic_streambuf@DU?$char_traits@D@std@@@std@@UAE@XZ", 0) != nullptr &&
+          trt_resolve_export("msvcp100.dll",
+            "?endl@std@@YAAAV?$basic_ostream@DU?$char_traits@D@std@@@1@AAV21@@Z", 0) != nullptr &&
+          trt_resolve_export("msvcp100.dll", "?_BADOFF@std@@3_JB", 0) != nullptr &&
+          trt_resolve_export("msvcp100.dll",
+            "??_7?$basic_ios@DU?$char_traits@D@std@@@std@@6B@", 0) != nullptr &&
+          trt_resolve_export("msvcp100.dll",
+            "?sputn@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QAE_JPBD_J@Z", 0) != nullptr,
+          "run377 msvcp100 iostream set resolves (Batman)");
+    // Run 377: Win32 atom table round-trip (Portal/Syberia) + LocalSize.
+    {
+      using atom_a_t = u32 (TRT_GUEST_ABI*)(const char*);
+      using atom_del_t = u32 (TRT_GUEST_ABI*)(u32);
+      using atom_name_t = u32 (TRT_GUEST_ABI*)(u32, char*, u32);
+      auto p_add = (atom_a_t)trt_resolve_export("kernel32.dll", "AddAtomA", 0);
+      auto p_find = (atom_a_t)trt_resolve_export("kernel32.dll", "FindAtomA", 0);
+      auto p_del = (atom_del_t)trt_resolve_export("kernel32.dll", "DeleteAtom", 0);
+      auto p_name = (atom_name_t)trt_resolve_export("kernel32.dll", "GetAtomNameA", 0);
+      check(p_add && p_find && p_del && p_name,
+            "run377 local atom set resolves (Syberia)");
+      if (p_add && p_find && p_del && p_name) {
+        const u32 a1 = p_add("TiramisuRun377Atom");
+        const u32 a2 = p_add("tiramisuRUN377atom");  // case-insensitive
+        check(a1 >= 1 && a1 <= 0xBFFF && a1 == a2, "run377 local atom add is case-insensitive");
+        check(p_find("TIRAMISURUN377ATOM") == a1, "run377 local atom find");
+        char buf[64] = {};
+        const u32 n = p_name(a1, buf, sizeof(buf));
+        check(n == 18 && strcmp(buf, "TiramisuRun377Atom") == 0,
+              "run377 local atom name keeps first casing");
+        check(p_del(a1) == 0 && p_find("TiramisuRun377Atom") == a1,
+              "run377 local atom refcount holds after one delete");
+        check(p_del(a1) == 0 && p_find("TiramisuRun377Atom") == 0,
+              "run377 local atom gone after last delete");
+        check(p_add("#1234") == 1234, "run377 integer atom parses");
+      }
+      check(trt_resolve_export("kernel32.dll", "LocalSize", 0) != nullptr,
+            "run377 LocalSize resolves (TLOU)");
+    }
     check(trt_resolve_export("winmm.dll", "mixerGetNumDevs", 0) != nullptr &&
           trt_resolve_export("winmm.dll", "mixerOpen", 0) != nullptr &&
           trt_resolve_export("winmm.dll", "waveOutGetID", 0) != nullptr,

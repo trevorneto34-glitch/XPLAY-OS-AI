@@ -48,6 +48,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -6895,6 +6896,152 @@ void* TRT_STDCALL trt_FindFirstFileTransactedA(const char* pat, u32 lvl, void* d
   return trt_FindFirstFileExA(pat, lvl, data, op, filt, flags);
 }
 
+
+// ---- Local atom table (run 377) -------------------------------------------
+// Syberia (6 bad launches) names AddAtomA/FindAtomA/DeleteAtom/
+// GetAtomNameA; the GLOBAL table already exists above (Portal set),
+// the local one did not. Mirrors the global table: case-insensitive
+// names (first casing kept), refcounted, ids stable for the process
+// life (tombstones, never reused for a different name), "#nnn"
+// integer atoms 1..0xBFFF, max 255 chars. One process = one table.
+extern "C++" {
+namespace {
+struct local_atom_rec { std::string name; u32 refs; };
+std::mutex g_local_atom_mu;
+std::vector<std::pair<std::string, local_atom_rec>> g_local_atoms;
+u32 local_atom_add_locked(const char* name) {
+  const std::string key = atom_key(name);
+  for (size_t i = 0; i < g_local_atoms.size(); ++i) {
+    if (g_local_atoms[i].first == key) {
+      ++g_local_atoms[i].second.refs;
+      return 0x0001u + (u32)i;
+    }
+  }
+  if (g_local_atoms.size() >= 0xBFFF) return 0;
+  g_local_atoms.push_back({key, {name, 1}});
+  return 0x0001u + (u32)(g_local_atoms.size() - 1);
+}
+}  // namespace
+}  // extern "C++"
+static bool trt_local_atom_int(const char* name, u32* out) {
+  if (!name || name[0] != '#' || !name[1]) return false;
+  char* end = nullptr;
+  const long n = strtol(name + 1, &end, 10);
+  if (!end || *end != 0 || n < 1 || n > 0xBFFF) return false;
+  *out = (u32)n;
+  return true;
+}
+u32 TRT_STDCALL trt_AddAtomA(const char* name) {
+  if (!name) { trt_SetLastError(87); return 0; }
+  const uintptr_t v = (uintptr_t)name;
+  if ((v >> 16) == 0)  // integer atom
+    return (v >= 1 && v <= 0xBFFF) ? (u32)v : 0;
+  u32 iv = 0;
+  if (trt_local_atom_int(name, &iv)) return iv;
+  if (!name[0] || strlen(name) > 255) { trt_SetLastError(123); return 0; }
+  std::lock_guard<std::mutex> lk(g_local_atom_mu);
+  const u32 atom = local_atom_add_locked(name);
+  if (!atom) trt_SetLastError(8);
+  return atom;
+}
+u32 TRT_STDCALL trt_AddAtomW(const u16* name) {
+  if (!name) { trt_SetLastError(87); return 0; }
+  const uintptr_t v = (uintptr_t)name;
+  if ((v >> 16) == 0)
+    return (v >= 1 && v <= 0xBFFF) ? (u32)v : 0;
+  char narrow[256];
+  u32 i = 0;
+  for (; i + 1 < sizeof(narrow) && name[i]; ++i)
+    narrow[i] = (char)(name[i] & 0x7F);
+  narrow[i] = 0;
+  if (name[i]) { trt_SetLastError(123); return 0; }  // >255 chars
+  return trt_AddAtomA(narrow);
+}
+u32 TRT_STDCALL trt_FindAtomA(const char* name) {
+  if (!name) { trt_SetLastError(87); return 0; }
+  const uintptr_t v = (uintptr_t)name;
+  if ((v >> 16) == 0)
+    return (v >= 1 && v <= 0xBFFF) ? (u32)v : 0;
+  u32 iv = 0;
+  if (trt_local_atom_int(name, &iv)) return iv;
+  std::lock_guard<std::mutex> lk(g_local_atom_mu);
+  const std::string key = atom_key(name);
+  for (size_t i = 0; i < g_local_atoms.size(); ++i)
+    if (g_local_atoms[i].first == key && g_local_atoms[i].second.refs > 0)
+      return 0x0001u + (u32)i;
+  trt_SetLastError(2);
+  return 0;
+}
+u32 TRT_STDCALL trt_FindAtomW(const u16* name) {
+  if (!name) { trt_SetLastError(87); return 0; }
+  const uintptr_t v = (uintptr_t)name;
+  if ((v >> 16) == 0)
+    return (v >= 1 && v <= 0xBFFF) ? (u32)v : 0;
+  char narrow[256];
+  u32 i = 0;
+  for (; i + 1 < sizeof(narrow) && name[i]; ++i)
+    narrow[i] = (char)(name[i] & 0x7F);
+  narrow[i] = 0;
+  return trt_FindAtomA(narrow);
+}
+u32 TRT_STDCALL trt_DeleteAtom(u32 atom) {
+  if (atom < 1 || atom > 0xBFFF) { trt_SetLastError(87); return atom; }
+  std::lock_guard<std::mutex> lk(g_local_atom_mu);
+  const size_t idx = atom - 1;
+  if (idx >= g_local_atoms.size() || g_local_atoms[idx].second.refs == 0) {
+    // Integer atoms have no entry; deleting one succeeds. An
+    // in-range id past the table is also an integer atom.
+    return 0;
+  }
+  --g_local_atoms[idx].second.refs;
+  return 0;
+}
+u32 TRT_STDCALL trt_GetAtomNameA(u32 atom, char* buf, int size) {
+  if (!buf || size <= 0) { trt_SetLastError(87); return 0; }
+  if (atom < 1 || atom > 0xBFFF) { trt_SetLastError(87); return 0; }
+  std::string name;
+  {
+    std::lock_guard<std::mutex> lk(g_local_atom_mu);
+    const size_t idx = atom - 1;
+    if (idx < g_local_atoms.size() &&
+        g_local_atoms[idx].second.refs > 0) {
+      name = g_local_atoms[idx].second.name;
+    }
+  }
+  if (name.empty()) {
+    // Unallocated id: only an integer atom answers, as "#nnn".
+    char tmp[16];
+    snprintf(tmp, sizeof(tmp), "#%u", atom);
+    name = tmp;
+  }
+  if ((u32)name.size() >= (u32)size) {
+    trt_SetLastError(122);  // ERROR_INSUFFICIENT_BUFFER, writes nothing
+    return 0;
+  }
+  memcpy(buf, name.data(), name.size());
+  buf[name.size()] = 0;
+  return (u32)name.size();
+}
+u32 TRT_STDCALL trt_GetAtomNameW(u32 atom, u16* buf, int size) {
+  if (!buf || size <= 0) { trt_SetLastError(87); return 0; }
+  char narrow[256];
+  const u32 n = trt_GetAtomNameA(atom, narrow, sizeof(narrow));
+  if (!n) return 0;
+  if (n >= (u32)size) { trt_SetLastError(122); return 0; }
+  for (u32 i = 0; i < n; ++i) buf[i] = (u16)(u8)narrow[i];
+  buf[n] = 0;
+  return n;
+}
+int TRT_STDCALL trt_InitAtomTable(u32 /*size*/) { return 1; }
+
+// LocalSize (run 377, TLOU breakpoint pattern named it os-fallback):
+// size of a LocalAlloc block, via the heap registry behind HeapSize.
+extern "C" u64 TRT_STDCALL trt_HeapSize(void* heap, u32 flags, void* p);
+u64 TRT_STDCALL trt_LocalSize(void* p) {
+  if (!p) { trt_SetLastError(87u); return 0; }
+  return trt_HeapSize(nullptr, 0, p);
+}
+
 static const trt_named_fn k_gap_fns[] = {
   {"IsWow64Process", (void*)&trt_IsWow64Process},
   {"IsWow64Process2", (void*)&trt_IsWow64Process2},
@@ -6932,6 +7079,15 @@ static const trt_named_fn k_gap_fns[] = {
   {"LocalAlloc", (void*)&trt_LocalAlloc},
   {"LocalReAlloc", (void*)&trt_LocalReAlloc},
   {"LocalFree", (void*)&trt_LocalFree},
+  {"LocalSize", (void*)&trt_LocalSize},
+  {"AddAtomA", (void*)&trt_AddAtomA},
+  {"AddAtomW", (void*)&trt_AddAtomW},
+  {"FindAtomA", (void*)&trt_FindAtomA},
+  {"FindAtomW", (void*)&trt_FindAtomW},
+  {"DeleteAtom", (void*)&trt_DeleteAtom},
+  {"GetAtomNameA", (void*)&trt_GetAtomNameA},
+  {"GetAtomNameW", (void*)&trt_GetAtomNameW},
+  {"InitAtomTable", (void*)&trt_InitAtomTable},
   {"K32EnumProcessModules", (void*)&trt_K32EnumProcessModules},
   {"K32GetModuleFileNameExW", (void*)&trt_K32GetModuleFileNameExW},
   {"GetFinalPathNameByHandleW", (void*)&trt_GetFinalPathNameByHandleW},
