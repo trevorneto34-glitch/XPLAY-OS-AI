@@ -11,6 +11,7 @@ on:
       - 'src/**'
       - 'third_party/**'
       - 'package/**'
+      - 'tests/**'
 
 permissions:
   contents: read
