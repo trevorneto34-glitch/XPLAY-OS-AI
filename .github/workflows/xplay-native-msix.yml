@@ -167,6 +167,21 @@ jobs:
           set -e
           exit "$sdk_status"
 
+      - name: Build Microsoft's MSIX packer for Linux
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone https://github.com/microsoft/msix-packaging.git "$HOME/msix-packaging"
+          cd "$HOME/msix-packaging"
+          ./makelinux.sh --pack --skip-samples --skip-tests
+          test -x .vs/bin/makemsix
+          mkdir -p "$HOME/.local/bin"
+          ln -sf "$HOME/msix-packaging/.vs/bin/makemsix" "$HOME/.local/bin/makemsix"
+          echo "$HOME/msix-packaging/.vs/lib" >> "$GITHUB_PATH"
+          echo "LD_LIBRARY_PATH=$HOME/msix-packaging/.vs/lib:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+          ldd .vs/bin/makemsix
+          "$HOME/.local/bin/makemsix" --help
+
       - name: Validate complete UWP toolchain
         shell: bash
         run: |
