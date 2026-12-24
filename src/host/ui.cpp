@@ -1867,7 +1867,7 @@ void draw_home_screen() {
   }
 
   if (!launch_failure_card_on_screen()) {
-    draw_controller_footer({{L'A', L"Open game"}, {L'X', L"Search games"}, {L'L', L"Switch tab"}});
+    draw_controller_footer({{L'A', L"Open game"}, {L'L', L"Switch tab"}});
   }
 }
 // ============================================================================
