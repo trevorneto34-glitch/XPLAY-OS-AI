@@ -51,7 +51,12 @@ else
   cp package/AppxManifest.xml "$out/layout/AppxManifest.xml"
 fi
 mkdir -p "$out/layout/Assets"
-cp tests/out/guest_hello.exe "$out/layout/guest_hello.exe"
+# The offline test guest is excluded from the distributable by default.
+# Set INCLUDE_TEST_GUEST=1 only for a diagnostic package.
+if [[ "${INCLUDE_TEST_GUEST:-0}" == "1" ]]; then
+  [[ -f tests/out/guest_hello.exe ]] || { echo "ERROR: test guest missing; run build-test.sh first" >&2; exit 2; }
+  cp tests/out/guest_hello.exe "$out/layout/guest_hello.exe"
+fi
 if [[ -f "package/branding/boot_anim.tanim" ]]; then
   cp package/branding/boot_anim.tanim "$out/layout/boot_anim.tanim"
 fi
@@ -136,8 +141,13 @@ else
   grep -q 'Publisher="CN=CloudPlayX"' "/tmp/msix-rt.$$/AppxManifest.xml" \
     || { echo "FATAL: packed manifest lost the public publisher" >&2; exit 4; }
 fi
-[[ -f "/tmp/msix-rt.$$/guest_hello.exe" ]] \
-  || { echo "FATAL: guest exe missing from package" >&2; exit 4; }
+if [[ "${INCLUDE_TEST_GUEST:-0}" == "1" ]]; then
+  [[ -f "/tmp/msix-rt.$/guest_hello.exe" ]] \
+    || { echo "FATAL: test guest exe missing from diagnostic package" >&2; exit 4; }
+else
+  [[ ! -f "/tmp/msix-rt.$/guest_hello.exe" ]] \
+    || { echo "FATAL: diagnostic test guest leaked into distributable package" >&2; exit 4; }
+fi
 rm -rf "/tmp/msix-rt.$$"
 
 echo "---- done ($cert_label) ----"
