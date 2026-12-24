@@ -224,7 +224,7 @@ jobs:
           grep -q 'Executable="tiramisu.exe"' out/xplay-native/final-audit/AppxManifest.xml
           test -s out/xplay-native/final-audit/tiramisu.exe
           file out/xplay-native/final-audit/tiramisu.exe
-          objdump -p out/xplay-native/final-audit/tiramisu.exe | grep -q 'DLL characteristics'
+          objdump -p out/xplay-native/final-audit/tiramisu.exe | grep -qi 'DllCharacteristics'
           echo "XPLAY OS native MSIX package audit passed."
 
       - name: Upload native MSIX and build diagnostics
