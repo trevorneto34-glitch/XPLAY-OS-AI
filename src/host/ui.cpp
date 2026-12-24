@@ -48,6 +48,11 @@ namespace longan {
 
 namespace {
 
+// Forward declaration: Home renders Steam featured art before the Steam panel
+// implementation is included later in this translation unit.
+void queue_steam_item_art(uint32_t app_id, const std::string& title_u8,
+                          const std::string& install_dir_u8, bool want_portrait);
+
 float g_w = 1920.0f, g_h = 1080.0f;
 ID2D1Factory1* g_factory = nullptr;
 ID2D1PathGeometry* g_cursor_shape = nullptr;
@@ -5681,6 +5686,9 @@ int32_t ui_init(unsigned width, unsigned height, void* d2d_factory_v,
   const uint32_t bgra = byte(ink.b * ink.a) | (byte(ink.g * ink.a) << 8) |
                         (byte(ink.r * ink.a) << 16) | (byte(ink.a) << 24);
   const auto atlas = motion::dissolve_atlas(bgra);
+  const auto logo_properties = D2D1::BitmapProperties(
+      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
+                        D2D1_ALPHA_MODE_PREMULTIPLIED));
   if (FAILED(g_ctx->CreateBitmap(
           D2D1::SizeU(motion::dissolve_columns, motion::dissolve_rows * motion::dissolve_frames),
           atlas.data(), motion::dissolve_columns * sizeof(uint32_t), logo_properties,
