@@ -8,7 +8,7 @@ import { HardDrive, FolderOpen, Plus } from 'lucide-react';
 import { HomeDashboard } from './components/HomeDashboard';
 import { TopNavigation } from './components/TopNavigation';
 import { SecondaryViews } from './components/SecondaryViews';
-import { TiramisuWindow } from './components/TiramisuWindow';
+import { XplayWindow } from './components/XplayWindow';
 import { useXboxGamepad } from './utils/useXboxGamepad';
 import {
   NavTabId,
@@ -324,7 +324,7 @@ export default function App() {
        * WINDOW 1: Game Runner & UWP Swapchain Host Window
        * ========================================================================== */}
       {launchingGame && (
-        <TiramisuWindow
+        <XplayWindow
           title={`${launchingGame.title} — Launch preview`}
           subtitle={`Title ID: ${launchingGame.titleId} · ${launchingGame.storageDrive}`}
           systemPath={launchingGame.executablePath}
@@ -397,14 +397,14 @@ export default function App() {
               </button>
             </div>
           </div>
-        </TiramisuWindow>
+        </XplayWindow>
       )}
 
       {/* ============================================================================
        * WINDOW 2: Save States, Chapters & Quick Resume Manager Window
        * ========================================================================== */}
       {chaptersWindowGame && (
-        <TiramisuWindow
+        <XplayWindow
           title={`${chaptersWindowGame.title} — Save States & Quick Resume`}
           subtitle={`Total Playtime: ${chaptersWindowGame.playTimeHours} hrs · NVMe Save Container`}
           systemPath={`E:\\DevelopmentFiles\\Saves\\${chaptersWindowGame.titleId}\\`}
@@ -466,14 +466,14 @@ export default function App() {
               ))}
             </div>
           </div>
-        </TiramisuWindow>
+        </XplayWindow>
       )}
 
       {/* ============================================================================
        * WINDOW 3: Per-Game UWP Launch & Display Configuration Window
        * ========================================================================== */}
       {configWindowGame && (
-        <TiramisuWindow
+        <XplayWindow
           title={`${configWindowGame.title} — Game Launch Configuration`}
           subtitle={`Package Status: ${configWindowGame.uwpPackageStatus} · Title ID ${configWindowGame.titleId}`}
           systemPath={configWindowGame.executablePath}
@@ -597,14 +597,14 @@ export default function App() {
               </button>
             </div>
           </div>
-        </TiramisuWindow>
+        </XplayWindow>
       )}
 
       {/* ============================================================================
        * WINDOW 4: Storage & Partition Manager Window
        * ========================================================================== */}
       {showStorageWindow && (
-        <TiramisuWindow
+        <XplayWindow
           title="Xbox Dev Mode Storage & Partition Manager"
           subtitle={`${storageMetrics.usedGb} GB Used · ${storageMetrics.freeGb} GB Free of ${storageMetrics.totalTb} TB Total`}
           systemPath="E:\DevelopmentFiles & D:\XPLAY OS"
@@ -708,14 +708,14 @@ export default function App() {
               ))}
             </div>
           </div>
-        </TiramisuWindow>
+        </XplayWindow>
       )}
 
       {/* ============================================================================
        * WINDOW 5: Xbox Device Portal & Network SMB Share Window
        * ========================================================================== */}
       {showNetworkWindow && (
-        <TiramisuWindow
+        <XplayWindow
           title="Xbox Device Portal (WDP) & Remote File Shares"
           subtitle="Manage LAN deployment endpoints for Xbox Series X|S Dev Mode"
           systemPath="https://192.168.1.84:11443"
@@ -809,14 +809,14 @@ export default function App() {
               </button>
             </div>
           </div>
-        </TiramisuWindow>
+        </XplayWindow>
       )}
 
       {/* ============================================================================
        * WINDOW 6: Xbox Dev Mode Account, Hardware Profile & UWP Shell Bridge Window
        * ========================================================================== */}
       {showDevAccountWindow && (
-        <TiramisuWindow
+        <XplayWindow
           title="XPLAY OS Xbox Dev Mode Workspace"
           subtitle={`Active Sandbox: ${devSettings.sandboxId} · Hardware: ${devSettings.consoleModel}`}
                     onClose={() => setShowDevAccountWindow(false)}
@@ -868,14 +868,14 @@ export default function App() {
               </p>
             </div>
           </div>
-        </TiramisuWindow>
+        </XplayWindow>
       )}
 
       {/* ============================================================================
        * WINDOW 7: Install New Mod Package (.pak / .asi / .dll) Window
        * ========================================================================== */}
       {installModTargetGameId && (
-        <TiramisuWindow
+        <XplayWindow
           title="Mount Virtual Filesystem Mod Package"
           subtitle={`Target Title: ${
             games.find((g) => g.id === installModTargetGameId)?.title || ''
@@ -957,7 +957,7 @@ export default function App() {
               </button>
             </div>
           </form>
-        </TiramisuWindow>
+        </XplayWindow>
       )}
     </div>
   );
