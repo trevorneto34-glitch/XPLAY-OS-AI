@@ -2330,9 +2330,9 @@ steam_screen_layout get_steam_layout() {
   l.cnt_w = g_w - l.cnt_x - sx(48);
   l.cnt_h = l.bot_y - l.cnt_y;
 
-  l.lib_cols = 5;
-  l.lib_gap = sx(32.0f);
-  l.lib_card_w = (l.cnt_w - 4.0f * l.lib_gap) / (float)l.lib_cols;
+  l.lib_cols = 4;
+  l.lib_gap = sx(20.0f);
+  l.lib_card_w = (l.cnt_w - (float)(l.lib_cols - 1) * l.lib_gap) / (float)l.lib_cols;
   l.lib_card_h = l.lib_card_w * 1.5f;  // 2:3 Steam portrait capsule
   l.lib_label_h = sy(26.0f);
   l.lib_row_gap = sy(10.0f);
@@ -4846,8 +4846,8 @@ void ui_steam_nav_up() {
     return;
   }
   if (g_steam_section == steam_section::library) {
-    if (g_steam_selected >= 5) {
-      g_steam_selected -= 5;
+    if (g_steam_selected >= 4) {
+      g_steam_selected -= 4;
       ui_sfx_move();
     }
   } else if (g_steam_section == steam_section::store) {
@@ -4890,8 +4890,8 @@ void ui_steam_nav_down() {
   }
   if (g_steam_section == steam_section::library) {
     const int total = static_cast<int>(g_steam_library.size());
-    if (total > 0 && (g_steam_selected / 5) < ((total - 1) / 5)) {
-      g_steam_selected = std::min(total - 1, g_steam_selected + 5);
+    if (total > 0 && (g_steam_selected / 4) < ((total - 1) / 4)) {
+      g_steam_selected = std::min(total - 1, g_steam_selected + 4);
       ui_sfx_move();
     }
   } else if (g_steam_section == steam_section::store) {
