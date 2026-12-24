@@ -317,6 +317,58 @@ u32 TRT_GUEST_ABI wsp_GetJobW(void*, u32, u32, u8*, u32, u32* needed) {
   return 0;
 }
 
+
+// ---- run390: wmvcore.dll (GTA Vice City Nextgen) ------------------------
+// Windows Media Format SDK creators. No WMF reader/writer exists on the
+// console, so each creator nulls its out pointer and answers E_NOTIMPL
+// honestly; a guest probing for intro-video playback falls back instead
+// of binding to a fake IWMReader.
+static i32 TRT_GUEST_ABI wmv_create_reader(void* cert, u32 rights,
+                                           void** out) {
+  (void)cert; (void)rights;
+  if (!out) return (i32)0x80004003;  // E_POINTER
+  *out = nullptr;
+  log_line("wmvcore: WMCreateReader -> E_NOTIMPL (no WMF reader here)");
+  return (i32)0x80004001;  // E_NOTIMPL
+}
+static i32 TRT_GUEST_ABI wmv_create_sync_reader(void* cert, u32 rights,
+                                                void** out) {
+  (void)cert; (void)rights;
+  if (!out) return (i32)0x80004003;
+  *out = nullptr;
+  log_line("wmvcore: WMCreateSyncReader -> E_NOTIMPL (no WMF reader here)");
+  return (i32)0x80004001;
+}
+static i32 TRT_GUEST_ABI wmv_create_writer(void* unk, void** out) {
+  (void)unk;
+  if (!out) return (i32)0x80004003;
+  *out = nullptr;
+  log_line("wmvcore: WMCreateWriter -> E_NOTIMPL (no WMF writer here)");
+  return (i32)0x80004001;
+}
+static i32 TRT_GUEST_ABI wmv_create_profile_manager(void** out) {
+  if (!out) return (i32)0x80004003;
+  *out = nullptr;
+  log_line("wmvcore: WMCreateProfileManager -> E_NOTIMPL");
+  return (i32)0x80004001;
+}
+static i32 TRT_GUEST_ABI wmv_create_writer_file_sink(void** out) {
+  if (!out) return (i32)0x80004003;
+  *out = nullptr;
+  log_line("wmvcore: WMCreateWriterFileSink -> E_NOTIMPL");
+  return (i32)0x80004001;
+}
+
+// ---- run390: mantle64.dll (Thief) ---------------------------------------
+// AMD Mantle is a dead API with no driver on the console. Every gr*
+// entry answers GR_ERROR_UNAVAILABLE (-2) so the game takes its D3D
+// fallback path instead of failing to bind the module at all.
+static i32 TRT_GUEST_ABI mantle_unavailable(void* a, void* b, void* c,
+                                            void* d) {
+  (void)a; (void)b; (void)c; (void)d;
+  return -2;  // GR_ERROR_UNAVAILABLE
+}
+
 int trt_bridge_register_mmedia(void) {
   static const trt_named_fn k_acm[] = {
       {"acmGetVersion", (void*)&acm_GetVersion},
@@ -364,6 +416,67 @@ int trt_bridge_register_mmedia(void) {
   };
   trt_module_register("winspool.drv", TRT_ROUTE_BUILTIN, k_wsp,
                       (int)(sizeof(k_wsp) / sizeof(k_wsp[0])));
+  static const trt_named_fn k_wmvcore[] = {
+      {"WMCreateReader", (void*)&wmv_create_reader},
+      {"WMCreateSyncReader", (void*)&wmv_create_sync_reader},
+      {"WMCreateWriter", (void*)&wmv_create_writer},
+      {"WMCreateProfileManager", (void*)&wmv_create_profile_manager},
+      {"WMCreateWriterFileSink", (void*)&wmv_create_writer_file_sink},
+  };
+  trt_module_register("wmvcore.dll", TRT_ROUTE_BUILTIN, k_wmvcore,
+                      (int)(sizeof(k_wmvcore) / sizeof(k_wmvcore[0])));
+  static const trt_named_fn k_mantle64[] = {
+      {"grAttachImageViewDescriptors", (void*)&mantle_unavailable},
+      {"grAttachMemoryViewDescriptors", (void*)&mantle_unavailable},
+      {"grAttachSamplerDescriptors", (void*)&mantle_unavailable},
+      {"grBeginCommandBuffer", (void*)&mantle_unavailable},
+      {"grBeginDescriptorSetUpdate", (void*)&mantle_unavailable},
+      {"grClearDescriptorSetSlots", (void*)&mantle_unavailable},
+      {"grCmdBeginQuery", (void*)&mantle_unavailable},
+      {"grCmdBindDescriptorSet", (void*)&mantle_unavailable},
+      {"grCmdBindPipeline", (void*)&mantle_unavailable},
+      {"grCmdBindStateObject", (void*)&mantle_unavailable},
+      {"grCmdBindTargets", (void*)&mantle_unavailable},
+      {"grCmdCopyImage", (void*)&mantle_unavailable},
+      {"grCmdCopyMemory", (void*)&mantle_unavailable},
+      {"grCmdDbgMarkerBegin", (void*)&mantle_unavailable},
+      {"grCmdDbgMarkerEnd", (void*)&mantle_unavailable},
+      {"grCmdDispatch", (void*)&mantle_unavailable},
+      {"grCmdDraw", (void*)&mantle_unavailable},
+      {"grCmdEndQuery", (void*)&mantle_unavailable},
+      {"grCmdResetQueryPool", (void*)&mantle_unavailable},
+      {"grCmdSetEvent", (void*)&mantle_unavailable},
+      {"grCreateColorBlendState", (void*)&mantle_unavailable},
+      {"grCreateCommandBuffer", (void*)&mantle_unavailable},
+      {"grCreateComputePipeline", (void*)&mantle_unavailable},
+      {"grCreateDepthStencilState", (void*)&mantle_unavailable},
+      {"grCreateDescriptorSet", (void*)&mantle_unavailable},
+      {"grCreateMsaaState", (void*)&mantle_unavailable},
+      {"grCreateRasterState", (void*)&mantle_unavailable},
+      {"grCreateSampler", (void*)&mantle_unavailable},
+      {"grCreateShader", (void*)&mantle_unavailable},
+      {"grCreateViewportState", (void*)&mantle_unavailable},
+      {"grDestroyDevice", (void*)&mantle_unavailable},
+      {"grDestroyObject", (void*)&mantle_unavailable},
+      {"grEndCommandBuffer", (void*)&mantle_unavailable},
+      {"grEndDescriptorSetUpdate", (void*)&mantle_unavailable},
+      {"grGetEventStatus", (void*)&mantle_unavailable},
+      {"grGetGpuInfo", (void*)&mantle_unavailable},
+      {"grGetMultiGpuCompatibility", (void*)&mantle_unavailable},
+      {"grGetQueryPoolResults", (void*)&mantle_unavailable},
+      {"grInitAndEnumerateGpus", (void*)&mantle_unavailable},
+      {"grLoadPipeline", (void*)&mantle_unavailable},
+      {"grQueueSubmit", (void*)&mantle_unavailable},
+      {"grQueueWaitIdle", (void*)&mantle_unavailable},
+      {"grResetCommandBuffer", (void*)&mantle_unavailable},
+      {"grResetEvent", (void*)&mantle_unavailable},
+      {"grStorePipeline", (void*)&mantle_unavailable},
+      {"grWaitQueueSemaphore", (void*)&mantle_unavailable},
+      {"grWsiWinQueuePresent", (void*)&mantle_unavailable},
+      {"grWsiWinReleaseFullscreenOwnership", (void*)&mantle_unavailable},
+  };
+  trt_module_register("mantle64.dll", TRT_ROUTE_BUILTIN, k_mantle64,
+                      (int)(sizeof(k_mantle64) / sizeof(k_mantle64[0])));
   return 0;
 }
 

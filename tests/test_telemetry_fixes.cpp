@@ -14942,6 +14942,75 @@ static void test_run387_tlou_mf_and_portal_surface(void) {
   }
 }
 
+static void test_run390_gta_and_thief_surface(void) {
+  printf("[test_run390] GTA VC Nextgen + Thief mantle surface\n");
+  using CloseFn = int(TRT_GUEST_ABI*)(void*);
+  auto msg_close = resolve_fn<CloseFn>("crypt32.dll", "CryptMsgClose");
+  check(msg_close && msg_close(nullptr) == 0,
+        "run390: CryptMsgClose honest invalid-handle failure");
+  using OleDrawFn = i32(TRT_GUEST_ABI*)(void*, u32, void*, const void*);
+  auto ole_draw = resolve_fn<OleDrawFn>("ole32.dll", "OleDraw");
+  check(ole_draw && ole_draw(nullptr, 1, nullptr, nullptr) ==
+                        (i32)0x80004003 &&
+            ole_draw((void*)0x1234, 1, nullptr, nullptr) == (i32)0x80004001,
+        "run390: OleDraw E_POINTER/E_NOTIMPL");
+  using SetSysCursorFn = int(TRT_GUEST_ABI*)(void*, u32);
+  auto set_sys_cursor =
+      resolve_fn<SetSysCursorFn>("user32.dll", "SetSystemCursor");
+  check(set_sys_cursor && set_sys_cursor((void*)0x20002, 32512) == 1 &&
+            set_sys_cursor(nullptr, 1) == 0,
+        "run390: SetSystemCursor stores OCR_NORMAL, rejects bad id");
+  using WmReaderFn = i32(TRT_GUEST_ABI*)(void*, u32, void**);
+  auto wm_reader = resolve_fn<WmReaderFn>("wmvcore.dll", "WMCreateReader");
+  auto wm_sync = resolve_fn<WmReaderFn>("wmvcore.dll", "WMCreateSyncReader");
+  void* wm_out = (void*)0xBAD;
+  check(wm_reader && wm_sync &&
+            wm_reader(nullptr, 0, &wm_out) == (i32)0x80004001 &&
+            wm_out == nullptr &&
+            wm_sync(nullptr, 0, nullptr) == (i32)0x80004003,
+        "run390: WMCreateReader/SyncReader honest E_NOTIMPL");
+  check(trt_resolve_export("wmvcore.dll", "WMCreateWriter", 0) &&
+            trt_resolve_export("wmvcore.dll", "WMCreateProfileManager", 0) &&
+            trt_resolve_export("wmvcore.dll", "WMCreateWriterFileSink", 0),
+        "run390: wmvcore writer/profile creators resolve");
+  check(trt_resolve_export("atl80.dll", "#41", 0) &&
+            trt_resolve_export("atl80.dll", "#42", 0),
+        "run390: atl80 #41/#42 resolve (honest E_NOTIMPL)");
+  const char* vc80[] = {"??2@YAPAXI@Z", "??3@YAXPAX@Z", "__p__commode",
+                        "__p__fmode", "__set_app_type", "__setusermatherr",
+                        "__wgetmainargs", "_cexit", "_configthreadlocale",
+                        "_controlfp_s", "_exit", "_wcmdln"};
+  bool vc80_ok = true;
+  for (const char* n : vc80)
+    vc80_ok = vc80_ok && trt_resolve_export("msvcr80.dll", n, 0) != nullptr;
+  check(vc80_ok, "run390: msvcr80 GTA startup surface resolves");
+  using GrFn = i32(TRT_GUEST_ABI*)(void*, void*, void*, void*);
+  auto gr_init = resolve_fn<GrFn>("mantle64.dll", "grInitAndEnumerateGpus");
+  check(gr_init && gr_init(nullptr, nullptr, nullptr, nullptr) == -2 &&
+            trt_resolve_export("mantle64.dll", "grCreateDevice", 0) ==
+                nullptr &&
+            trt_resolve_export("mantle64.dll", "grCmdDraw", 0) &&
+            trt_resolve_export("mantle64.dll", "grQueueSubmit", 0),
+        "run390: mantle64 gr* GR_ERROR_UNAVAILABLE");
+  using GeoFn = int(TRT_GUEST_ABI*)(unsigned, unsigned, char*, int, unsigned);
+  auto geo_a = resolve_fn<GeoFn>("kernel32.dll", "GetGeoInfoA");
+  check(geo_a && geo_a(244, 1, nullptr, 0, 0) == 0,
+        "run390: GetGeoInfoA honest 0 like the W twin");
+  using UsValueFn = int(TRT_GUEST_ABI*)(u64, const char*, const char*, u32*,
+                                        void*, u32*, int, const void*, u32);
+  auto us_value = resolve_fn<UsValueFn>("shlwapi.dll", "SHRegGetUSValueA");
+  char us_buf[8] = {0};
+  u32 us_cb = sizeof(us_buf);
+  const char us_def[] = "dflt";
+  check(us_value &&
+            us_value(0x80000001ull, "Software\\TiramisuRun390Nope", "V",
+                     nullptr, us_buf, &us_cb, 0, us_def, 5) == 0 &&
+            strcmp(us_buf, "dflt") == 0 && us_cb == 5,
+        "run390: SHRegGetUSValueA copies caller default on a miss");
+  check(trt_resolve_export("advapi32.dll", "CloseKey", 0) != nullptr,
+        "run390: advapi32 CloseKey resolves to RegCloseKey");
+}
+
 static void test_run389_wallpaper727_and_onyx_libstdcxx(void) {
   printf("[test_run389] SHGetImageList #727 + OnyxSchool libstdc++ core\n");
   using ShGetImageListFn = i32(TRT_GUEST_ABI*)(int, const void*, void**);
@@ -15576,6 +15645,7 @@ int main(int argc, char** argv) {
   test_run387_tlou_mf_and_portal_surface();
   test_run388_wallpaper_and_tlou_fault_surface();
   test_run389_wallpaper727_and_onyx_libstdcxx();
+  test_run390_gta_and_thief_surface();
   test_wine_crt_posix_msix_lane3();
 
   printf("RESULT: %zu passed, %zu failed\n", g_pass, g_fail);

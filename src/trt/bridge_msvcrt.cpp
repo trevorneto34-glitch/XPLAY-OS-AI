@@ -113,6 +113,8 @@ char* g_empty_env[1] = {nullptr};
 char** g_msvcrt_initenv = g_empty_env;
 char** g_msvcrt_environ = g_empty_env;
 char*  g_msvcrt_acmdln = g_prog_name;
+static u16 g_wcmdln_empty[1] = {0};
+static u16* g_msvcrt_wcmdln = g_wcmdln_empty;  // run390: _wcmdln data
 char** g_msvcrt_argv = g_argv_arr;
 i32   g_msvcrt_argc = 1;
 i32   g_msvcrt_commode = 0;
@@ -6165,6 +6167,20 @@ extern "C" int trt_bridge_register_msvcrt(void) {
     {"nextafter", (void*)&crt_nextafter},
     {"hypot", (void*)&crt_hypot},
     {"_fpclassf", (void*)&crt__fpclassf},
+    // run390 (GTA Vice City Nextgen MSVCR80 imports): the VS2005 CRT
+    // startup surface, all forwarding to the one msvcrt core.
+    {"??2@YAPAXI@Z", (void*)&crt_malloc},
+    {"??3@YAXPAX@Z", (void*)&crt_free},
+    {"__p__commode", (void*)&crt___p__commode},
+    {"__p__fmode", (void*)&crt___p__fmode},
+    {"__set_app_type", (void*)&crt___set_app_type},
+    {"__setusermatherr", (void*)&crt___setusermatherr},
+    {"__wgetmainargs", (void*)&crt___wgetmainargs},
+    {"_cexit", (void*)&crt__cexit},
+    {"_configthreadlocale", (void*)&crt__configthreadlocale},
+    {"_controlfp_s", (void*)&crt__controlfp_s},
+    {"_exit", (void*)&crt__exit},
+    {"_wcmdln", (void*)&g_msvcrt_wcmdln},
 };
   trt_module_register("msvcr80.dll", TRT_ROUTE_BUILTIN, k_vc80_fns,
                       (int)(sizeof(k_vc80_fns) / sizeof(k_vc80_fns[0])));

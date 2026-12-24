@@ -1343,6 +1343,14 @@ void* TRT_GUEST_ABI atl_win_module_extract_create_wnd_data(void* module) {
 }
 
 // Named-fail ATL registration / hosting / persistence surface.
+int atl_notimpl(const char* what);
+// run390 (GTA Vice City Nextgen ATL80 imports by ordinal): the VS2005
+// ATL runtime module was absent entirely. #41/#42 identity is not
+// confirmed offline, so both bind to an honest E_NOTIMPL instead of
+// failing the whole module bind.
+int TRT_GUEST_ABI atl80_ordinal_notimpl(void*, void*, void*) {
+  return atl_notimpl("atl80 ordinal (identity unconfirmed)");
+}
 int atl_notimpl(const char* what) {
   reg_unsupported(what);
   return E_NOTIMPL_;
@@ -4419,5 +4427,11 @@ extern "C" int trt_bridge_register_mfc(void) {
                       (int)(sizeof(k_mfc140u_fns) / sizeof(k_mfc140u_fns[0])));
   trt_module_register("atl140.dll", TRT_ROUTE_BUILTIN, k_atl140_fns,
                       (int)(sizeof(k_atl140_fns) / sizeof(k_atl140_fns[0])));
+  static const trt_named_fn k_atl80_fns[] = {
+      {"#41", (void*)&atl80_ordinal_notimpl},
+      {"#42", (void*)&atl80_ordinal_notimpl},
+  };
+  trt_module_register("atl80.dll", TRT_ROUTE_BUILTIN, k_atl80_fns,
+                      (int)(sizeof(k_atl80_fns) / sizeof(k_atl80_fns[0])));
   return 0;
 }

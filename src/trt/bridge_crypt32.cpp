@@ -5344,6 +5344,16 @@ int TRT_GUEST_ABI crypt_CryptMsgGetParam(void* msg, u32 type, u32 index,
   trt_SetLastError(0x8009200Bu);  // CRYPT_E_INVALID_MSG_TYPE
   return 0;
 }
+// run390 (GTA Vice City Nextgen): no HCRYPTMSG handles exist in this
+// bridge (CryptMsgGetParam already answers CRYPT_E_INVALID_MSG_TYPE),
+// so closing one is an honest invalid-handle failure, never fake success.
+int TRT_GUEST_ABI crypt_CryptMsgClose(void* msg) {
+  (void)msg;
+  log_line("crypt32: CryptMsgClose -> ERROR_INVALID_HANDLE "
+           "(no HCRYPTMSG handles exist here)");
+  trt_SetLastError(6u);  // ERROR_INVALID_HANDLE
+  return 0;
+}
 void* TRT_GUEST_ABI crypt_CryptGetMessageCertificates(
     u32 encoding, void* provider, u32 flags, const u8* blob, u32 cb_blob) {
   (void)encoding; (void)provider; (void)flags; (void)blob; (void)cb_blob;
@@ -5422,6 +5432,7 @@ int trt_bridge_register_crypt32(void) {
       {"CryptVerifyMessageSignature",
        (void*)&crypt_CryptVerifyMessageSignature},
       {"CryptMsgGetParam", (void*)&crypt_CryptMsgGetParam},
+      {"CryptMsgClose", (void*)&crypt_CryptMsgClose},
       {"CryptGetMessageCertificates",
        (void*)&crypt_CryptGetMessageCertificates},
   };

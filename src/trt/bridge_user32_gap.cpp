@@ -2029,6 +2029,21 @@ void* TRT_STDCALL trt_SetCursor(void* hCursor) {
   return prev;
 }
 void* TRT_STDCALL trt_GetCursor(void) { return g_current_cursor; }
+// run390 (GTA Vice City Nextgen): SetSystemCursor replaces a system
+// cursor shape (OCR_* id). Keep the replacement per id for real; the
+// OCR_NORMAL replacement also becomes the current cursor shape.
+static struct { u32 id; void* hcur; } g_system_cursors[16];
+int TRT_STDCALL trt_SetSystemCursor(void* hCursor, u32 id) {
+  if (id < 32512u || id > 32650u) return 0;
+  for (auto& e : g_system_cursors) {
+    if (e.id == id || e.id == 0) { e.id = id; e.hcur = hCursor; break; }
+  }
+  if (id == 32512u) {  // OCR_NORMAL
+    g_current_cursor = hCursor;
+    trt_input_set_cursor_shape(hCursor != nullptr);
+  }
+  return 1;
+}
 int TRT_STDCALL trt_GetCursorInfo(void* pci) {
   if (!pci) return 0;
   struct cursor_info {
@@ -7676,6 +7691,7 @@ static const trt_named_fn k_u32_gap_fns[] = {
   {"GetKeyboardLayoutList", (void*)&trt_GetKeyboardLayoutList},
   {"ActivateKeyboardLayout", (void*)&trt_ActivateKeyboardLayout},
   {"SetCursor", (void*)&trt_SetCursor},
+  {"SetSystemCursor", (void*)&trt_SetSystemCursor},
   {"GetCursor", (void*)&trt_GetCursor},
   {"GetCursorInfo", (void*)&trt_GetCursorInfo},
   {"DestroyCursor", (void*)&trt_DestroyCursor},

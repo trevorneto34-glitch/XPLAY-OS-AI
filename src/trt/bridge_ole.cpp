@@ -2773,6 +2773,15 @@ int TRT_GUEST_ABI ole_OleInitialize(void* reserved) {
   return ole_CoInitializeEx(reserved, COINIT_APARTMENTTHREADED);
 }
 void TRT_GUEST_ABI ole_OleUninitialize(void) { ole_CoUninitialize(); }
+// run390 (GTA Vice City Nextgen os-fallback): OleDraw asks an OLE object
+// to draw itself into an HDC. No embedded-object view rendering exists
+// here, so answer E_NOTIMPL honestly instead of faking a draw.
+int TRT_GUEST_ABI ole_OleDraw(void* unk, u32 aspect, void* hdc,
+                              const void* rect) {
+  (void)aspect; (void)hdc; (void)rect;
+  if (!unk) return (i32)0x80004003;  // E_POINTER
+  return (i32)0x80004001;            // E_NOTIMPL
+}
 
 int TRT_GUEST_ABI ole_RegisterDragDrop(void* hwnd, void* dropTarget) {
   (void)hwnd; (void)dropTarget;
@@ -5284,6 +5293,7 @@ static const trt_named_fn k_ole_classic[] = {
       {"CoFreeUnusedLibraries", (void*)&ole_CoFreeUnusedLibraries},
       {"CoFreeUnusedLibrariesEx", (void*)&ole_CoFreeUnusedLibrariesEx},
       {"OleInitialize", (void*)&ole_OleInitialize},
+      {"OleDraw", (void*)&ole_OleDraw},
       {"OleUninitialize", (void*)&ole_OleUninitialize},
       {"CoCreateFreeThreadedMarshaler",
        (void*)&ole_CoCreateFreeThreadedMarshaler},

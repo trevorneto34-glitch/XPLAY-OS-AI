@@ -5421,6 +5421,14 @@ extern "C" int TRT_GUEST_ABI trt_GetGeoInfoW(unsigned geo, unsigned type,
     (void)geo; (void)type; (void)data; (void)data_size; (void)lang;
     return 0;
 }
+extern "C" int TRT_GUEST_ABI trt_GetGeoInfoA(unsigned geo, unsigned type,
+                                              char* data, int data_size,
+                                              unsigned lang) {
+    // run390 (Thief os-fallback): ANSI twin of the honest GetGeoInfoW
+    // stub above; no geography database exists here, return 0.
+    (void)geo; (void)type; (void)data; (void)data_size; (void)lang;
+    return 0;
+}
 extern "C" unsigned TRT_GUEST_ABI trt_GetUserGeoID(int level) {
     (void)level;
     return 0;  // GEOID_NOT_AVAILABLE
@@ -7423,6 +7431,7 @@ static const trt_named_fn k_gap_fns[] = {
   {"SetThreadStackGuarantee", (void*)&trt_SetThreadStackGuarantee},
   {"GetThreadStackGuarantee", (void*)&trt_GetThreadStackGuarantee},
   {"GetGeoInfoW", (void*)&trt_GetGeoInfoW},
+  {"GetGeoInfoA", (void*)&trt_GetGeoInfoA},
   {"GetUserGeoID", (void*)&trt_GetUserGeoID},
   {"GetDriveTypeA", (void*)&trt_GetDriveTypeA},
   {"GetFullPathNameA", (void*)&trt_GetFullPathNameA},

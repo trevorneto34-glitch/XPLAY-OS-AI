@@ -8682,6 +8682,17 @@ static uint32_t lookup_ptr_mask(x86_context* ctx, const char* module,
         if (sym_eq(symbol, "PrivateExtractIconsW")) P(0x31);
         if (sym_eq(symbol, "SHGetImageList") ||
             sym_eq(symbol, "#727")) P(0x6);
+        if (sym_eq(symbol, "CryptMsgClose")) P(0x1);
+        if (sym_eq(symbol, "OleDraw")) P(0xd);
+        if (sym_eq(symbol, "SetSystemCursor")) P(0x1);
+        if (sym_eq(symbol, "WMCreateReader") ||
+            sym_eq(symbol, "WMCreateSyncReader")) P(0x5);
+        if (sym_eq(symbol, "WMCreateWriter")) P(0x3);
+        if (sym_eq(symbol, "WMCreateProfileManager") ||
+            sym_eq(symbol, "WMCreateWriterFileSink")) P(0x1);
+        if (sym_eq(symbol, "GetGeoInfoA")) P(0x4);
+        if (sym_eq(symbol, "SHRegGetUSValueA") ||
+            sym_eq(symbol, "SHRegGetUSValueW")) P(0xbe);
     }
     if (mod_eq(module, "shlwapi")) {
         if (sym_eq(symbol, "PathFindExtensionA") ||

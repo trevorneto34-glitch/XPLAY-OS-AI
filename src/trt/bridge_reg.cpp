@@ -5935,6 +5935,7 @@ int trt_bridge_register_registry(void) {
       {"RegDeleteValueA", (void*)&trt_RegDeleteValueA},
       {"RegQueryInfoKeyW", (void*)&trt_RegQueryInfoKeyW},
       {"RegCloseKey", (void*)&trt_RegCloseKey},
+      {"CloseKey", (void*)&trt_RegCloseKey},  // run390 Thief import
       {"RegEnumKeyExW", (void*)&trt_RegEnumKeyExW},
       {"RegEnumKeyA", (void*)&trt_RegEnumKeyA},
       {"RegEnumKeyW", (void*)&trt_RegEnumKeyW},
