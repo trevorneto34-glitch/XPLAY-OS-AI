@@ -1,6 +1,6 @@
 // tiramisu/src/host/ui.cpp
-// Native Direct2D / DirectWrite implementation of the Tiramisu Xbox Series X|S
-// Tiramisu dashboard, controllers, settings, and in-game overlays.
+// Native Direct2D / DirectWrite implementation of the XPLAY OS Xbox Series X|S
+// XPLAY OS dashboard, controllers, settings, and in-game overlays.
 #include "ui.h"
 #include <cwchar>
 #include "dashboard_dissolve.h"
@@ -226,14 +226,14 @@ constexpr const wchar_t* k_setting_help[] = {
     L"Sets the render scale used by compatible runtime graphics paths.",
     L"Sets the texture preference used by compatible graphics paths.",
     L"Enables the runtime's FSB5 decoding path.",
-    L"Sends anonymous crash codes and launch outcomes to help improve Tiramisu.",
+    L"Sends anonymous crash codes and launch outcomes to help improve XPLAY OS.",
     L"Chooses the dashboard color theme and background tint. Applies immediately.",
     L"Choose the backdrop behind the menus.",
     L"Adjust the brightness of the theme behind the menus.",
     L"Pause the theme without hiding game artwork.",
     L"Preview effects and save motion presets.",
-    L"Checks GitHub for a newer Tiramisu release at startup and shows what changed.",
-    L"Plays the startup animation when opening Tiramisu.",
+    L"Checks GitHub for a newer XPLAY OS release at startup and shows what changed.",
+    L"Plays the startup animation when opening XPLAY OS.",
     L"Enables TFX spatial upscaling (FSR 1 EASU+RCAS, integer, or RCAS-only) on D3D11 guests.",
     L"Selects TFX scaling path: auto, fsr1, integer (pixel-art), or rcas (native sharpen).",
     L"Sets the internal render resolution override when TFX upscaling is active (720p default).",
@@ -1670,7 +1670,7 @@ void draw_home_screen() {
           draw_shelf_action(l.transfer, L'Y', L"Transfer", g_br_xbox_y, false);
         }
       } else {
-        text_out_line(g_f_hero, x, sy(192), l.width, sy(84), L"Welcome to Tiramisu", g_br_white);
+        text_out_line(g_f_hero, x, sy(192), l.width, sy(84), L"Welcome to XPLAY OS", g_br_white);
         text_out_line(g_f_nav, x, sy(288), l.width, sy(40),
                       L"Transfer a game from your phone or PC, or open Steam to install one.", g_br_sub);
         draw_shelf_action(l.play, L'A', L"Transfer", g_br_xbox_a, true);
@@ -3523,7 +3523,7 @@ void draw_quick_menu() {
 
   // Header
   text_out(g_f_h2, px + sx(28.0f), py + sy(22.0f), pw * 0.55f, sy(34.0f),
-           L"TIRAMISU IN-GAME OVERLAY", g_br_white);
+           L"XPLAY OS IN-GAME OVERLAY", g_br_white);
   wchar_t acct_buf[160];
   if (g_steam_signed_in) {
     swprintf(acct_buf, 160, L"%s (SteamID %llu)  ·  In-Game",
@@ -3692,7 +3692,7 @@ void draw_telemetry_modal() {
   const float text_w = l.pw - 2.0f * pad_x;
 
   text_out(g_f_h2, text_x, l.py + sy(24.0f), text_w, sy(34.0f),
-           L"Welcome to Tiramisu", g_br_white);
+           L"Welcome to XPLAY OS", g_br_white);
   g_ctx->DrawLine({text_x, l.py + sy(66.0f)},
                   {l.px + l.pw - pad_x, l.py + sy(66.0f)},
                   g_br_border, sc(1.0f));
@@ -3703,22 +3703,22 @@ void draw_telemetry_modal() {
     bool is_bullets;
   };
   static constexpr const wchar_t* k_intro =
-      L"Tiramisu is pre-alpha. It runs real PC games on your Xbox by translating "
+      L"XPLAY OS is pre-alpha. It runs real PC games on your Xbox by translating "
       L"Windows as they run \u2014 and it can only learn to run more games by "
       L"seeing exactly where they break.";
   static constexpr modal_section k_sections[] = {
       {L"WHY THIS IS NEEDED",
        L"Every game uses Windows differently, and we can't test them all. When a "
        L"game crashes or won't start on your console, that failure points straight "
-       L"at the piece Tiramisu is missing. Your reports are how those pieces get "
+       L"at the piece XPLAY OS is missing. Your reports are how those pieces get "
        L"found \u2014 and fixed for everyone.",
        false},
       {L"WHAT'S SENT \u2014 ONLY IF YOU OPT IN",
        L"  \u2022  The game name, and how far its launch got\n"
        L"  \u2022  The crash code, where it crashed, and a short backtrace\n"
-       L"  \u2022  Windows, graphics, and audio functions the game needed that Tiramisu doesn't have yet\n"
+       L"  \u2022  Windows, graphics, and audio functions the game needed that XPLAY OS doesn't have yet\n"
        L"  \u2022  Imports and libraries that failed to load, and graphics errors\n"
-       L"  \u2022  Your console model (Series X / S, One X / S, One), OS build, and the Tiramisu settings in use\n"
+       L"  \u2022  Your console model (Series X / S, One X / S, One), OS build, and the XPLAY OS settings in use\n"
        L"  \u2022  How long the game ran, and memory use at the time",
        true},
       {L"WHAT'S NEVER SENT",
@@ -3864,7 +3864,7 @@ void draw_update_modal() {
   const float text_x = l.px + pad_x;
   const float text_w = l.pw - 2.0f * pad_x;
 
-  std::wstring title = L"A new version of Tiramisu is out";
+  std::wstring title = L"A new version of XPLAY OS is out";
   if (!g_update_info.name.empty()) {
     title = utf8_to_wstring(g_update_info.name);
   } else if (!g_update_info.tag.empty()) {
@@ -6315,7 +6315,7 @@ static void draw_overlay() {
   const ULONGLONG secs =
       g_session_start_ms ? (now - g_session_start_ms) / 1000 : 0;
   wchar_t sub[96];
-  swprintf(sub, 96, L"TIRAMISU OVERLAY  -  Session %llu:%02llu", secs / 60,
+  swprintf(sub, 96, L"XPLAY OS OVERLAY  -  Session %llu:%02llu", secs / 60,
            secs % 60);
   text_out(g_f_small, L.px + sx(28.0f), L.py + sy(56.0f), L.pw - sx(56.0f),
            sy(22.0f), sub, g_br_accent);
@@ -6376,7 +6376,7 @@ static void draw_overlay() {
 
   if (g_overlay.page == overlay_page::root) {
     static const wchar_t* k_labels[overlay_state::k_root_items] = {
-        L"Resume", L"Switch Game", L"Steam", L"TFX", L"Tiramisu Home"};
+        L"Resume", L"Switch Game", L"Steam", L"TFX", L"XPLAY OS Home"};
     for (int i = 0; i < overlay_state::k_root_items; ++i)
       draw_row(i, k_labels[i], g_overlay.root_sel == i,
                i == 1 || i == 2 || i == 3);
