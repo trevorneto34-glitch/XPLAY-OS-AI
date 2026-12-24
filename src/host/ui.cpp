@@ -775,12 +775,12 @@ void draw_surface(float x, float y, float w, float h, float rad = 12.0f,
   // Flat, restrained SteamOS-style panels: square geometry, subtle contrast,
   // no glossy mobile-card sheen. The caller's hitboxes and content stay intact.
   const float r = sc(std::min(rad, 5.0f));
-  fill_rrect(x, y, w, h, r, focused ? g_br_glass2 : g_br_glass);
-  if (focused) stroke_rrect(x, y, w, h, r, g_br_accent, sc(2));
+  fill_rrect(x, y, w, h, r, focused ? g_br_stm_panel_hi : g_br_glass);
+  if (focused) stroke_rrect(x, y, w, h, r, g_br_stm_blue_hi, sc(2));
 }
 
 void draw_primary_control(float x, float y, float w, float h) {
-  fill_rrect(x, y, w, h, std::min(sc(8.0f), h * .5f), g_br_accent);
+  fill_rrect(x, y, w, h, std::min(sc(6.0f), h * .5f), g_br_stm_blue);
 }
 
 // Crisp Xbox Controller face button badge (ONLY drawn when controller active!)
@@ -1278,7 +1278,7 @@ void draw_top_navigation() {
       const float glow_x = selected_x + sx(4.0f);
       const float glow_y = nl.nav_y + sy(4.0f);
       const float glow_h = nl.nav_h - sy(8.0f);
-      fill_rrect(glow_x, glow_y, cell_w - sx(8.0f), glow_h, sc(6.0f), g_br_accent);
+      fill_rrect(glow_x, glow_y, cell_w - sx(8.0f), glow_h, sc(5.0f), g_br_stm_blue);
       for (int i = 0; i < UI_TAB_COUNT; ++i) {
         const float x = nl.nav_x + i * cell_w;
         const bool active = (target_tab == i);
@@ -1287,7 +1287,7 @@ void draw_top_navigation() {
           fill_rrect(x + sx(4.0f), nl.nav_y + sy(4.0f), cell_w - sx(8.0f),
                      nl.nav_h - sy(8.0f), sc(6.0f), g_br_pill_bg);
         text_out_line(g_f_nav, x, nl.nav_y, cell_w, nl.nav_h, labels[i],
-                      active ? g_br_ink : (hovered ? g_br_white : g_br_sub),
+                      active ? g_br_stm_white : (hovered ? g_br_white : g_br_sub),
                       DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
       }
     }
@@ -1627,129 +1627,158 @@ void draw_home_screen() {
   const auto* game = shown >= 0 && shown < total ? &g_games[shown] : nullptr;
   const float t = std::min(g_intro_t, g_tab_t);
 
-  // XPLAY OS identity: a clean, wide console dashboard rather than a mobile-style
-  // stack of rounded cards. The game shelf remains backed by the real local library.
-  {
-    anim_scope reveal(t, .0f, .26f, 0, sy(10));
-    if (reveal.visible) {
-      text_out_line(g_f_small, x, sy(112), sx(520), sy(28),
-                    L"XPLAY OS  /  GAMING MODE", g_br_accent,
-                    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
-      text_out_line(g_f_hero, x, sy(144), sx(920), sy(82),
-                    L"Welcome to XPLAY OS", g_br_white,
-                    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
-      text_out_line(g_f_body, x, sy(232), sx(1120), sy(42),
-                    L"Transfer a game from your phone or PC, or explore and install games in one place.",
-                    g_br_sub, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+  // Steam Deck / Big Picture hero: artwork is full-bleed on the right,
+  // while title and actions remain left-aligned and controller-readable.
+  if (game) {
+    ID2D1Bitmap* hero = get_hero_bitmap(game->key_utf8);
+    if (!hero) hero = get_cover_bitmap(game->key_utf8);
+    if (hero) {
+      const float hx = sx(500.0f), hy = sy(104.0f);
+      const float hw = std::max(sx(320.0f), g_w - hx - sx(36.0f));
+      const float hh = sy(360.0f);
+      draw_clipped_cover(hero, hx, hy, hw, hh, sc(5.0f), 0.90f);
+      const D2D1_GRADIENT_STOP fade[3] = {
+          {0.0f, D2D1::ColorF(0.025f, 0.035f, 0.055f, 0.98f)},
+          {0.48f, D2D1::ColorF(0.025f, 0.035f, 0.055f, 0.66f)},
+          {1.0f, D2D1::ColorF(0.025f, 0.035f, 0.055f, 0.04f)}};
+      if (auto* b = position_gradient(g_ambient_scrim, fade,
+                                      {hx, hy}, {hx + hw, hy}))
+        g_ctx->FillRectangle(D2D1::RectF(hx, hy, hx + hw, hy + hh), b);
+    }
+  }
 
-      // Live console stats: installed games and the storage figures supplied by
-      // the existing Xbox storage telemetry; no placeholder values are shown.
-      wchar_t used[96]{}, free_space[96]{};
+  {
+    anim_scope reveal(t, 0.0f, 0.28f, 0, sy(12));
+    if (reveal.visible) {
+      text_out_line(g_f_small, x, sy(116), sx(520), sy(24),
+                    L"XPLAY OS  /  GAMING MODE", g_br_stm_blue_hi,
+                    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+      if (game) {
+        const std::wstring title = game->name;
+        IDWriteTextFormat* title_fmt = title.size() > 18 ? g_f_hero_md : g_f_hero;
+        text_out_line(title_fmt, x, sy(154), sx(600), sy(104), title.c_str(),
+                      g_br_white, DWRITE_TEXT_ALIGNMENT_LEADING,
+                      DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+        std::wstring source = game->is_external
+            ? (game->source_badge.empty() ? L"EXTERNAL GAME" : game->source_badge)
+            : L"XBOX INTERNAL STORAGE";
+        if (!game->engine_type.empty()) source += L"   ·   " + game->engine_type;
+        text_out_line(g_f_small, x, sy(264), sx(590), sy(28), source.c_str(),
+                      g_br_sub, DWRITE_TEXT_ALIGNMENT_LEADING,
+                      DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+        if (!g_verdict_line.empty() && shown == g_selected) {
+          text_out_line(g_f_small, x, sy(296), sx(590), sy(28),
+                        g_verdict_line.c_str(), g_br_stm_blue_hi,
+                        DWRITE_TEXT_ALIGNMENT_LEADING,
+                        DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+        }
+      } else {
+        text_out_line(g_f_hero, x, sy(154), sx(600), sy(84),
+                      L"Your games. Your console.", g_br_white,
+                      DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+        text_out_line(g_f_body, x, sy(246), sx(560), sy(52),
+                      L"Your XPLAY OS library is ready. Add games from your files or browse Steam.",
+                      g_br_sub, DWRITE_TEXT_ALIGNMENT_LEADING,
+                      DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+      }
+
+      // Live values only: never invent storage capacity or installed games.
+      wchar_t used[72]{}, free_space[72]{};
       if (g_storage_total_gb > .1) {
-        swprintf(used, 96, L"%.1f GB used", g_storage_used_gb);
-        swprintf(free_space, 96, L"%.1f GB free",
+        swprintf(used, 72, L"%.1f GB USED", g_storage_used_gb);
+        swprintf(free_space, 72, L"%.1f GB FREE",
                  std::max(0.0, g_storage_total_gb - g_storage_used_gb));
       } else {
-        wcscpy(used, L"Storage unavailable");
-        wcscpy(free_space, L" ");
+        wcscpy(used, L"STORAGE UNAVAILABLE");
+        wcscpy(free_space, L"");
       }
-      const std::wstring game_count = std::to_wstring(total) +
+      const std::wstring count = std::to_wstring(total) +
           (total == 1 ? L" INSTALLED GAME" : L" INSTALLED GAMES");
-      text_out_line(g_f_nav, x, sy(300), sx(360), sy(38), game_count.c_str(),
-                    g_br_white, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
-      text_out_line(g_f_small, x + sx(380), sy(300), sx(250), sy(38), used,
-                    g_br_sub, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
-      text_out_line(g_f_small, x + sx(640), sy(300), sx(250), sy(38), free_space,
-                    g_br_accent, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+      text_out_line(g_f_small, x, sy(338), sx(260), sy(24), count.c_str(),
+                    g_br_white, DWRITE_TEXT_ALIGNMENT_LEADING,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+      text_out_line(g_f_small, x + sx(270), sy(338), sx(190), sy(24), used,
+                    g_br_sub, DWRITE_TEXT_ALIGNMENT_LEADING,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+      text_out_line(g_f_small, x + sx(466), sy(338), sx(180), sy(24), free_space,
+                    g_br_stm_blue_hi, DWRITE_TEXT_ALIGNMENT_LEADING,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
 
       if (game) {
-        const std::wstring selected_line = L"SELECTED  /  " + game->name;
-        text_out_line(g_f_small, x, sy(346), sx(760), sy(30), selected_line.c_str(),
-                      g_br_dim, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
         draw_shelf_action(l.play, L'A',
-            (game->is_external && !game->win32_readable) ? L"Install selected" : L"Play selected",
+            (game->is_external && !game->win32_readable)
+                ? L"Install selected" : L"Play selected",
             g_br_xbox_a, true);
         draw_shelf_action(l.executables, L'X', L"Switch exe", g_br_xbox_x, false);
       } else {
-        text_out_line(g_f_small, x, sy(346), sx(600), sy(30),
-                      L"READY WHEN YOU ARE  /  Browse the PC game catalogue",
-                      g_br_dim, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
-        draw_shelf_action(l.play, L'A', L"Explore Steam", g_br_xbox_a, true);
+        draw_shelf_action(l.play, L'A', L"Open Steam", g_br_xbox_a, true);
       }
       draw_shelf_action(l.transfer, L'Y', L"Scan USBs", g_br_xbox_y, false);
     }
   }
 
-  // The two existing destinations are preserved: Library opens the current
-  // installed-game manager; Files opens the existing transfer/tools screen.
+  // A wide, horizontal Continue Playing rail, using real installed-game art.
   const auto& header = l.library;
   const auto& storage = l.storage;
-  motion_heading(x, header.y + sy(6), header.w, sy(36), L"My Library");
+  motion_heading(x, header.y + sy(4), header.w, sy(34),
+                 total ? L"Continue Playing" : L"Your Library");
   if (header.hover())
-    fill_rrect(x, header.y + sy(44), sx(180), sy(3), sc(1), g_br_accent);
-  const std::wstring files_label = L"FILES & TRANSFER  /  " +
+    fill_rrect(x, header.y + sy(42), sx(210), sy(3), sc(1), g_br_stm_blue);
+  const std::wstring files_label = L"FILES  /  " +
       std::to_wstring(g_usb_volumes.size()) +
       (g_usb_volumes.size() == 1 ? L" USB DRIVE" : L" USB DRIVES");
-  text_out_line(g_f_body, storage.x, storage.y, storage.w, storage.h,
-                files_label.c_str(), storage.hover() ? g_br_accent : g_br_sub,
+  text_out_line(g_f_small, storage.x, storage.y, storage.w, storage.h,
+                files_label.c_str(), storage.hover() ? g_br_stm_blue_hi : g_br_dim,
                 DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
 
   const int first = l.start(total);
   if (!total) {
-    text_out_line(g_f_h2, x, sy(568), l.width, sy(48),
-                  L"Your library is ready for its first game", g_br_white);
-    text_out_line(g_f_body, x, sy(616), l.width, sy(32),
-                  L"Browse Steam or add a game from your own files.", g_br_sub);
-  } else {
-    text_out_line(g_f_small, x, sy(508), sx(420), sy(24),
-                  L"CONTINUE PLAYING", g_br_dim,
-                  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+    text_out_line(g_f_h2, x, sy(568), l.width, sy(44),
+                  L"No installed games yet", g_br_white);
+    text_out_line(g_f_body, x, sy(612), l.width, sy(30),
+                  L"Open Steam or add a game from your own files to get started.",
+                  g_br_sub);
   }
   for (int slot = 0; slot < 4 && first + slot < total; ++slot) {
     const int i = first + slot;
-    const auto& game_card = g_games[i];
+    const auto& item = g_games[i];
     auto box = l.tile(slot);
-    const bool selected = i == shown, hot = box.hover();
-    const float focus = ease_out_quart(g_hero_xfade_t);
-    const float lift = motion::reduced() ? 0.f : selected ? sy(4) * focus : hot ? sy(2) : 0.f;
+    const bool selected = i == shown;
+    const bool hot = box.hover();
+    const float lift = motion::reduced() ? 0.f : (selected ? sy(4) : hot ? sy(2) : 0.f);
     box.y -= lift;
-    const auto [cx,cy,w,h] = box;
-    anim_scope card_reveal(t, .04f + slot * (motion::enabled(motion::stagger) ? .04f : .016f),
-                           .22f, 0, sy(16), .98f, cx + w * .5f, cy + h * .5f);
+    const auto [cx, cy, w, h] = box;
+    anim_scope card_reveal(t, .04f + slot * .035f, .24f, 0, sy(14),
+                           .985f, cx + w * .5f, cy + h * .5f);
     if (!card_reveal.visible) continue;
-    motion_transform tilt(card_tilt(cx,cy,w,h,selected || hot));
-    if (auto* cover = get_cover_bitmap(game_card.key_utf8)) {
-      draw_clipped_cover(cover,cx,cy,w,h,sc(4),1,false,selected || hot);
+    if (auto* art = get_cover_bitmap(item.key_utf8)) {
+      draw_clipped_cover(art, cx, cy, w, h, sc(4), 1.0f, true, selected || hot);
     } else {
-      fill_rrect(cx,cy,w,h,sc(4),g_br_glass2);
-      text_out_line(g_f_h2,cx + sx(16),cy,w - sx(32),h,game_card.name.c_str(),
-                    g_br_white,DWRITE_TEXT_ALIGNMENT_CENTER,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+      fill_rrect(cx, cy, w, h, sc(4), g_br_glass2);
+      text_out_line(g_f_h2, cx + sx(14), cy, w - sx(28), h,
+                    item.name.c_str(), g_br_white,
+                    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     }
-    if (selected && confirmed_here(cx,cy,w,h))
-      fill_rrect(cx,cy,w,h,sc(4),g_br_pill_bg);
-    card_light(cx,cy,w,h,selected || hot);
     if (selected || hot) {
-      stroke_rrect(cx-sc(3),cy-sc(3),w+sc(6),h+sc(6),sc(6),
-                   selected ? g_br_accent : g_br_white,sc(3));
-      text_out_line(g_f_body,cx,sy(714),w,sy(32),game_card.name.c_str(),
-                    g_br_white,DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER,true);
+      stroke_rrect(cx - sc(3), cy - sc(3), w + sc(6), h + sc(6), sc(5),
+                   selected ? g_br_stm_blue_hi : g_br_white, sc(selected ? 2.4f : 1.4f));
+      text_out_line(g_f_small, cx, sy(714), w, sy(30), item.name.c_str(),
+                    g_br_white, DWRITE_TEXT_ALIGNMENT_LEADING,
+                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
     }
   }
 
-  // USB status is visible without forcing the user into the transfer screen.
-  if (!g_usb_volumes.empty()) {
-    std::wstring usb_line = L"CONNECTED USB  /  ";
+  std::wstring usb_line = L"USB  /  ";
+  if (g_usb_volumes.empty()) usb_line += L"No external drive detected";
+  else {
     for (size_t i = 0; i < g_usb_volumes.size() && i < 3; ++i) {
-      if (i) usb_line += L"     ·     ";
+      if (i) usb_line += L"    ·    ";
       usb_line += g_usb_volumes[i];
     }
-    text_out_line(g_f_small, x, sy(760), l.width, sy(28), usb_line.c_str(),
-                  g_br_sub, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
-  } else {
-    text_out_line(g_f_small, x, sy(760), l.width, sy(28),
-                  L"MY USB DISKS  /  No USB drive detected",
-                  g_br_dim, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
   }
+  text_out_line(g_f_small, x, sy(760), l.width, sy(26), usb_line.c_str(),
+                g_usb_volumes.empty() ? g_br_dim : g_br_stm_blue_hi,
+                DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
 
   if (!launch_failure_card_on_screen()) {
     if (total) draw_controller_footer({{L'<', L"Browse games"}, {L'L', L"Switch tab"}});
