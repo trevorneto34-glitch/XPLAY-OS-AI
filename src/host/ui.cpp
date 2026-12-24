@@ -1658,6 +1658,24 @@ void draw_shelf_action(dashboard_box box, wchar_t key, const wchar_t* label,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
 }
 
+std::vector<steam_store_item> home_discovery_items() {
+  ensure_store_category_loaded(1, false);
+  ensure_store_category_loaded(2, false);
+  std::vector<steam_store_item> items;
+  std::lock_guard<std::mutex> lock(g_store_mu);
+  for (int category = 0; category < 3; ++category) {
+    for (const auto& item : g_store_cats[category].items) {
+      if (!item.app_id) continue;
+      const bool duplicate = std::any_of(items.begin(), items.end(),
+          [&](const steam_store_item& existing) { return existing.app_id == item.app_id; });
+      if (!duplicate) items.push_back(item);
+      if (items.size() >= 12) break;
+    }
+    if (items.size() >= 12) break;
+  }
+  return items;
+}
+
 void draw_home_screen() {
   // Home discovery reuses the same public Steam Store feed as the Steam tab.
   // Fetching is asynchronous and cached by ensure_store_category_loaded().
@@ -1762,24 +1780,13 @@ void draw_home_screen() {
 
   // Home is a real discovery catalogue: merge Steam featured, top-selling
   // and new-release feeds, deduplicated by app id. Store requests stay async.
-  ensure_store_category_loaded(1, false);
-  ensure_store_category_loaded(2, false);
-  std::vector<steam_store_item> discovery;
+  std::vector<steam_store_item> discovery = home_discovery_items();
   bool discovery_loading = false;
   {
     std::lock_guard<std::mutex> lock(g_store_mu);
-    for (int category = 0; category < 3; ++category) {
-      const auto& feed = g_store_cats[category];
-      discovery_loading = discovery_loading || feed.loading || !feed.loaded;
-      for (const auto& item : feed.items) {
-        if (!item.app_id) continue;
-        const bool duplicate = std::any_of(discovery.begin(), discovery.end(),
-            [&](const steam_store_item& existing) { return existing.app_id == item.app_id; });
-        if (!duplicate) discovery.push_back(item);
-        if (discovery.size() >= 12) break;
-      }
-      if (discovery.size() >= 12) break;
-    }
+    for (int category = 0; category < 3; ++category)
+      discovery_loading = discovery_loading || g_store_cats[category].loading ||
+                          !g_store_cats[category].loaded;
   }
 
   const float content_x = sx(48.0f);
@@ -6007,6 +6014,35 @@ ui_click ui_hit_test(int x, int y) {
   const float full_w = cols.full_w;
 
   if (g_screen == UI_SHELF) {
+    const float home_x = sx(48.0f);
+    const float home_w = g_w - sx(96.0f);
+    const float home_heading_y = sy(452.0f);
+    const dashboard_box home_search{g_w - sx(48.0f) - sx(220.0f),
+                                    home_heading_y + sy(1.0f), sx(220.0f), sy(38.0f)};
+    if (hits(home_search.x, home_search.y, home_search.w, home_search.h)) {
+      open_steam_panel(steam_search_row);
+      return {ui_click_type::tab, UI_STEAM};
+    }
+    const auto featured = home_discovery_items();
+    const float card_gap_x = sx(14.0f), card_gap_y = sy(12.0f);
+    const float card_w = (home_w - 3.0f * card_gap_x) / 4.0f;
+    const float card_h = sy(94.0f);
+    const float cards_y = sy(500.0f);
+    for (int i = 0; i < static_cast<int>(featured.size()) && i < 12; ++i) {
+      const int col = i % 4, row = i / 4;
+      const float cx = home_x + col * (card_w + card_gap_x);
+      const float cy = cards_y + row * (card_h + card_gap_y);
+      if (hits(cx, cy, card_w, card_h)) {
+        g_steam_panel = steam_panel::none;
+        g_steam_focus = steam_focus_zone::content;
+        g_steam_section = steam_section::store;
+        g_store_row = i;
+        auto item = featured[i];
+        sync_store_item_with_library(item);
+        open_steam_detail_from_store(item);
+        return {ui_click_type::tab, UI_STEAM};
+      }
+    }
     const shelf_layout l;
     auto inside = [&](dashboard_box b) { return hits(b.x,b.y,b.w,b.h); };
     if (inside(l.library)) return {ui_click_type::tab, UI_LIBRARY};
