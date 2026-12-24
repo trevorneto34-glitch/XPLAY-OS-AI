@@ -4783,6 +4783,7 @@ struct tiramisu_host
         break;
       case longan::ui_click_type::tab:
         if (g_setup_active) break;
+        longan::ui_sfx_tab();
         g_screen = static_cast<longan::ui_screen>(hit.index);
         longan::ui_set_screen(g_screen);
         if (g_screen == longan::UI_SETTINGS) {
@@ -5819,6 +5820,7 @@ struct tiramisu_host
         // RB/LB cycle dashboard screens (Home -> Library -> Steam -> Tools -> Settings)
         // on the launcher; keyboard: Tab / Shift+Tab.
         auto on_screen_enter = [&](longan::ui_screen s) {
+          if (g_screen != s) longan::ui_sfx_tab();
           g_screen = s;
           longan::ui_set_screen(g_screen);
           if (g_screen == longan::UI_SETTINGS) {
@@ -6158,6 +6160,12 @@ struct tiramisu_host
         const bool step_rt = nav_steps.right;
         (void)d_up; (void)d_dn; (void)d_lt; (void)d_rt;
 
+        if ((step_up || step_dn || step_lt || step_rt) &&
+            !g_guest_running.load() && !text_typing &&
+            !longan::boot_anim_is_active())
+          longan::ui_sfx_move();
+        if (want_go && !a_btn && !g_guest_running.load()) longan::ui_sfx_confirm();
+        if (want_back && !b_btn && !g_guest_running.load()) longan::ui_sfx_back();
         if (want_go && !a_btn && !g_guest_running.load() && !longan::ui_feedback_visible())
           longan::ui_motion_confirm(-1, -1);
         if (longan::boot_anim_is_active()) {

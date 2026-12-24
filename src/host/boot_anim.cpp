@@ -1,205 +1,124 @@
-// tiramisu/src/host/boot_anim.cpp
-// Self-contained HD boot animation player for Xbox Series X|S UWP.
+// XPLAY OS original procedural startup animation.
+// Deliberately independent from packaged Tiramisu animation assets.
 #include "boot_anim.h"
-#include "audio.h"
 #include "host_log.h"
-#include "vendor/stb_image.h"
 
 #include <windows.h>
 
 #include <algorithm>
-#include <atomic>
-#include <cstdio>
-#include <cstring>
+#include <cmath>
+#include <cstdint>
 #include <mutex>
 #include <vector>
 
 namespace longan {
-
 namespace {
-
-constexpr uint64_t k_boot_voice_id = 0x544952414D495355ULL;
+constexpr unsigned k_width = 960;
+constexpr unsigned k_height = 540;
+constexpr uint32_t k_fps = 24;
+constexpr uint32_t k_frames = 84; // 3.5 seconds
 
 struct anim_state {
   bool active = false;
-  uint32_t fps = 24;
   uint32_t frame_count = 0;
-  uint32_t width = 0;
-  uint32_t height = 0;
-  uint32_t audio_rate = 0;
-  uint32_t audio_channels = 0;
-  uint32_t audio_bytes = 0;
-
-  std::vector<uint8_t> raw;
-  std::vector<uint32_t> frame_off;
-  std::vector<uint32_t> frame_len;
-  uint32_t audio_off = 0;
-  uint32_t audio_sent = 0;
-
+  uint32_t fps = k_fps;
   ULONGLONG start_ms = 0;
   int64_t decoded_idx = -1;
   std::vector<uint8_t> bgra;
-  unsigned dec_w = 0;
-  unsigned dec_h = 0;
   uint64_t frame_ver = 0;
+  unsigned width = k_width;
+  unsigned height = k_height;
 };
 
 std::mutex g_mu;
 anim_state g_anim;
 
-uint32_t rd_u32(const uint8_t* p) {
-  uint32_t v = 0;
-  memcpy(&v, p, 4);
-  return v;
-}
-
 void release_locked() {
   g_anim.active = false;
-  g_anim.raw.clear();
-  g_anim.raw.shrink_to_fit();
-  g_anim.frame_off.clear();
-  g_anim.frame_off.shrink_to_fit();
-  g_anim.frame_len.clear();
-  g_anim.frame_len.shrink_to_fit();
   g_anim.bgra.clear();
   g_anim.bgra.shrink_to_fit();
   g_anim.decoded_idx = -1;
 }
 
-bool decode_frame_locked(uint32_t idx) {
-  if (idx >= g_anim.frame_count) return false;
-  const uint32_t off = g_anim.frame_off[idx];
-  const uint32_t len = g_anim.frame_len[idx];
-  if (off + len > g_anim.raw.size() || len < 16) return false;
-
-  int w = 0, h = 0, ch = 0;
-  unsigned char* rgba =
-      stbi_load_from_memory(g_anim.raw.data() + off, (int)len, &w, &h, &ch, 4);
-  if (!rgba || w <= 0 || h <= 0) {
-    if (rgba) stbi_image_free(rgba);
-    return false;
-  }
-  const size_t n = (size_t)w * (size_t)h;
-  g_anim.bgra.resize(n * 4);
-  uint8_t* dst = g_anim.bgra.data();
-  for (size_t i = 0; i < n; ++i) {
-    dst[i * 4 + 0] = rgba[i * 4 + 2];
-    dst[i * 4 + 1] = rgba[i * 4 + 1];
-    dst[i * 4 + 2] = rgba[i * 4 + 0];
-    dst[i * 4 + 3] = 255;
-  }
-  stbi_image_free(rgba);
-  g_anim.dec_w = (unsigned)w;
-  g_anim.dec_h = (unsigned)h;
-  g_anim.decoded_idx = (int64_t)idx;
-  g_anim.frame_ver++;
-  return true;
+void put_glow_pixel(uint8_t* p, float amount, float r, float g, float b) {
+  p[0] = static_cast<uint8_t>(std::min(255.0f, p[0] + b * amount));
+  p[1] = static_cast<uint8_t>(std::min(255.0f, p[1] + g * amount));
+  p[2] = static_cast<uint8_t>(std::min(255.0f, p[2] + r * amount));
 }
 
-void pump_audio_locked(double elapsed_sec) {
-  if (g_anim.audio_bytes == 0 || g_anim.audio_rate == 0 ||
-      g_anim.audio_channels == 0)
-    return;
-  if (g_anim.audio_sent >= g_anim.audio_bytes) return;
-  const uint32_t frame_bytes = g_anim.audio_channels * 2u;
-  // Keep ~350ms buffered ahead of playback cursor inside XAudio2 FIFO
-  const double target_sec = elapsed_sec + 0.35;
-  uint32_t want = (uint32_t)(target_sec * (double)g_anim.audio_rate) * frame_bytes;
-  if (want > g_anim.audio_bytes) want = g_anim.audio_bytes;
-  if (want <= g_anim.audio_sent) return;
+void render_frame_locked(uint32_t frame) {
+  const float t = static_cast<float>(frame) / static_cast<float>(k_fps);
+  const float pulse = 0.5f + 0.5f * std::sin(t * 3.6f);
+  g_anim.bgra.resize(static_cast<size_t>(k_width) * k_height * 4u);
+  for (unsigned y = 0; y < k_height; ++y) {
+    const float ny = (static_cast<float>(y) - k_height * 0.5f) / (k_height * 0.5f);
+    for (unsigned x = 0; x < k_width; ++x) {
+      const float nx = (static_cast<float>(x) - k_width * 0.5f) / (k_width * 0.5f);
+      const float radial = std::exp(-(nx * nx * 2.8f + ny * ny * 5.2f));
+      const float edge = 1.0f - std::min(1.0f, std::sqrt(nx * nx + ny * ny) * 0.72f);
+      const size_t at = (static_cast<size_t>(y) * k_width + x) * 4u;
+      uint8_t* p = g_anim.bgra.data() + at;
+      p[0] = static_cast<uint8_t>(12.0f + 17.0f * radial + 5.0f * edge);
+      p[1] = static_cast<uint8_t>(5.0f + 7.0f * radial);
+      p[2] = static_cast<uint8_t>(9.0f + 25.0f * radial);
+      p[3] = 255;
 
-  uint32_t chunk = want - g_anim.audio_sent;
-  // Cap per-call submission to 0.5s so XAudio2's 2s FIFO never drops
-  const uint32_t max_chunk = (g_anim.audio_rate / 2u) * frame_bytes;
-  if (chunk > max_chunk) chunk = max_chunk;
-  chunk = (chunk / frame_bytes) * frame_bytes;
-  if (chunk == 0) return;
+      // A luminous violet X monogram, with a soft cyan inner edge.
+      const float lx = (static_cast<float>(x) - 480.0f) / 104.0f;
+      const float ly = (static_cast<float>(y) - 258.0f) / 104.0f;
+      const float d1 = std::fabs(ly - lx);
+      const float d2 = std::fabs(ly + lx);
+      const bool inside = std::fabs(lx) < 1.0f && std::fabs(ly) < 1.0f;
+      if (inside && (d1 < 0.115f || d2 < 0.115f)) {
+        const float core = (d1 < 0.045f || d2 < 0.045f) ? 1.0f : 0.55f;
+        put_glow_pixel(p, core * (0.78f + pulse * 0.22f),
+                       190.0f, 74.0f, 255.0f);
+      }
+      const float rr = std::sqrt(lx * lx + ly * ly);
+      if (std::fabs(rr - 1.24f) < 0.018f)
+        put_glow_pixel(p, 0.45f + pulse * 0.25f, 80.0f, 34.0f, 255.0f);
+      if (std::fabs(rr - 1.34f) < 0.008f)
+        put_glow_pixel(p, 0.25f, 35.0f, 220.0f, 245.0f);
+    }
+  }
 
-  const uint32_t src_off = g_anim.audio_off + g_anim.audio_sent;
-  if (src_off + chunk > g_anim.raw.size()) return;
-  audio_play_pcm_chunk(k_boot_voice_id, g_anim.raw.data() + src_off, chunk,
-                       g_anim.audio_rate, g_anim.audio_channels, 2u, 0.92f);
-  g_anim.audio_sent += chunk;
+  // Deterministic floating particles: smooth motion, no random allocations.
+  for (unsigned i = 0; i < 54; ++i) {
+    const float seed = static_cast<float>(i) * 1.61803f;
+    const float px = 480.0f + std::sin(seed + t * (0.20f + (i % 5) * 0.035f)) *
+                                 (170.0f + (i % 7) * 42.0f);
+    const float py = 270.0f + std::cos(seed * 1.37f + t * 0.31f) *
+                                 (90.0f + (i % 9) * 24.0f);
+    const int radius = 1 + static_cast<int>(i % 3);
+    const int cx = static_cast<int>(px), cy = static_cast<int>(py);
+    for (int oy = -radius; oy <= radius; ++oy) {
+      for (int ox = -radius; ox <= radius; ++ox) {
+        if (ox * ox + oy * oy > radius * radius) continue;
+        const int x = cx + ox, y = cy + oy;
+        if (x < 0 || y < 0 || x >= static_cast<int>(k_width) ||
+            y >= static_cast<int>(k_height)) continue;
+        uint8_t* p = g_anim.bgra.data() +
+            (static_cast<size_t>(y) * k_width + static_cast<unsigned>(x)) * 4u;
+        put_glow_pixel(p, 0.42f, 155.0f, 75.0f, 255.0f);
+      }
+    }
+  }
+  g_anim.decoded_idx = frame;
+  ++g_anim.frame_ver;
 }
-
 } // namespace
 
-bool boot_anim_start(const std::string& tanim_path) {
-  FILE* f = fopen(tanim_path.c_str(), "rb");
-  if (!f) {
-    log_line(("boot_anim: not found at " + tanim_path).c_str());
-    return false;
-  }
-  fseek(f, 0, SEEK_END);
-  const long sz = ftell(f);
-  fseek(f, 0, SEEK_SET);
-  if (sz < 64 || sz > 64 * 1024 * 1024) {
-    fclose(f);
-    log_line("boot_anim: invalid file size");
-    return false;
-  }
-  std::vector<uint8_t> buf((size_t)sz);
-  const size_t got = fread(buf.data(), 1, (size_t)sz, f);
-  fclose(f);
-  if (got < 32 || memcmp(buf.data(), "TANM", 4) != 0) {
-    log_line("boot_anim: bad magic");
-    return false;
-  }
-
-  const uint32_t fps = std::max(1u, rd_u32(buf.data() + 4));
-  const uint32_t nframes = rd_u32(buf.data() + 8);
-  const uint32_t w = rd_u32(buf.data() + 12);
-  const uint32_t h = rd_u32(buf.data() + 16);
-  const uint32_t arate = rd_u32(buf.data() + 20);
-  const uint32_t ach = rd_u32(buf.data() + 24);
-  const uint32_t abytes = rd_u32(buf.data() + 28);
-  const size_t table_end = 32u + (size_t)nframes * 4u;
-  if (nframes == 0 || nframes > 2400 || table_end > got) {
-    log_line("boot_anim: invalid header");
-    return false;
-  }
-
-  std::vector<uint32_t> foff(nframes), flen(nframes);
-  size_t cur = table_end;
-  for (uint32_t i = 0; i < nframes; ++i) {
-    const uint32_t l = rd_u32(buf.data() + 32u + i * 4u);
-    if (cur + l > got) {
-      log_line("boot_anim: truncated frame table");
-      return false;
-    }
-    foff[i] = (uint32_t)cur;
-    flen[i] = l;
-    cur += l;
-  }
-  const uint32_t aoff = (uint32_t)cur;
-  const uint32_t clamped_abytes =
-      (cur + abytes <= got) ? abytes : (uint32_t)(got - cur);
-
+bool boot_anim_start(const std::string& unused_legacy_path) {
+  (void)unused_legacy_path;
   std::lock_guard<std::mutex> lk(g_mu);
   g_anim.active = true;
-  g_anim.fps = fps;
-  g_anim.frame_count = nframes;
-  g_anim.width = w;
-  g_anim.height = h;
-  g_anim.audio_rate = arate;
-  g_anim.audio_channels = ach;
-  g_anim.audio_bytes = clamped_abytes;
-  g_anim.raw = std::move(buf);
-  g_anim.frame_off = std::move(foff);
-  g_anim.frame_len = std::move(flen);
-  g_anim.audio_off = aoff;
-  g_anim.audio_sent = 0;
+  g_anim.fps = k_fps;
+  g_anim.frame_count = k_frames;
   g_anim.start_ms = GetTickCount64();
   g_anim.decoded_idx = -1;
   g_anim.frame_ver = 0;
-  decode_frame_locked(0);
-  pump_audio_locked(0.0);
-
-  char msg[160];
-  snprintf(msg, sizeof(msg),
-           "boot_anim: started %ux%u @ %u fps (%u frames, audio=%u bytes)",
-           w, h, fps, nframes, clamped_abytes);
-  log_line(msg);
+  render_frame_locked(0);
+  log_line("XPLAY OS: original cinematic startup sequence started");
   return true;
 }
 
@@ -209,13 +128,10 @@ bool boot_anim_is_active() {
 }
 
 void boot_anim_skip() {
-  {
-    std::lock_guard<std::mutex> lk(g_mu);
-    if (!g_anim.active) return;
-    release_locked();
-  }
-  audio_stop_voice(k_boot_voice_id);
-  log_line("boot_anim: stopped");
+  std::lock_guard<std::mutex> lk(g_mu);
+  if (!g_anim.active) return;
+  release_locked();
+  log_line("XPLAY OS: startup sequence skipped");
 }
 
 bool boot_anim_get_frame(uint64_t uploaded_frame_id,
@@ -224,37 +140,23 @@ bool boot_anim_get_frame(uint64_t uploaded_frame_id,
                          float* out_opacity) {
   std::lock_guard<std::mutex> lk(g_mu);
   if (!g_anim.active) return false;
-
-  const double elapsed_sec =
-      (double)(GetTickCount64() - g_anim.start_ms) * 0.001;
-  const double total_sec = (double)g_anim.frame_count / (double)g_anim.fps;
-  const double fade_sec = 0.45;
-  if (elapsed_sec >= total_sec + 0.05) {
+  const double elapsed = static_cast<double>(GetTickCount64() - g_anim.start_ms) * 0.001;
+  const double total = static_cast<double>(g_anim.frame_count) / g_anim.fps;
+  if (elapsed >= total + 0.05) {
     release_locked();
     return false;
   }
-
-  pump_audio_locked(elapsed_sec);
-
-  uint32_t idx = (uint32_t)(elapsed_sec * (double)g_anim.fps);
+  uint32_t idx = static_cast<uint32_t>(elapsed * g_anim.fps);
   if (idx >= g_anim.frame_count) idx = g_anim.frame_count - 1;
-  if ((int64_t)idx != g_anim.decoded_idx) {
-    decode_frame_locked(idx);
-  }
-  if (g_anim.bgra.empty()) return false;
-
-  float op = 1.0f;
-  const double rem = total_sec - elapsed_sec;
-  if (rem < fade_sec) {
-    op = (float)std::clamp(rem / fade_sec, 0.0, 1.0);
-  }
-
-  if (out_opacity) *out_opacity = op;
-  if (out_w) *out_w = g_anim.dec_w;
-  if (out_h) *out_h = g_anim.dec_h;
+  if (static_cast<int64_t>(idx) != g_anim.decoded_idx) render_frame_locked(idx);
+  const double remain = total - elapsed;
+  const float opacity = remain < 0.45
+      ? static_cast<float>(std::clamp(remain / 0.45, 0.0, 1.0)) : 1.0f;
+  if (out_opacity) *out_opacity = opacity;
+  if (out_w) *out_w = k_width;
+  if (out_h) *out_h = k_height;
   if (out_frame_id) *out_frame_id = g_anim.frame_ver;
   if (out_bgra && uploaded_frame_id != g_anim.frame_ver) *out_bgra = g_anim.bgra;
   return true;
 }
-
 } // namespace longan
