@@ -1,0 +1,228 @@
+name: XPLAY OS Native UWP MSIX Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - integration/xplay-os-native-shell
+    paths:
+      - '.github/workflows/xplay-native-msix.yml'
+      - 'tools/**'
+      - 'src/**'
+      - 'third_party/**'
+      - 'package/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xplay-native-msix-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  native-msix:
+    name: Build native UWP host and XPLAY OS MSIX
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      WINEPREFIX: /home/runner/.cache/uwp-crossbuild/wine32
+      WINEARCH: win32
+      UWP_SDK_VERSION: 10.0.22621.0
+      UWP_XWIN_ROOT: /home/runner/.cache/uwp-crossbuild/xwin
+      UWP_SDK_ROOT: /home/runner/.cache/uwp-crossbuild/sdk
+      UWP_SDK_WORK: /home/runner/.cache/uwp-crossbuild/work
+      UWP_CROSSBUILD: /home/runner/uwp-crossbuild
+      MONO_UWP_CACHE: /home/runner/.cache/tiramisu/mono-uwp
+      TRT_JOBS: 2
+
+    steps:
+      - name: Checkout XPLAY OS with source submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Linux, Mono, Wine and packaging dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential cmake ninja-build git git-lfs curl wget p7zip-full \
+            python3 python3-pil pkg-config libssl-dev zlib1g-dev libxml2-dev \
+            libcurl4-openssl-dev libicu-dev uuid-dev libarchive-dev \
+            clang-19 llvm-19 lld-19 \
+            mono-devel mono-utils libsdl2-dev \
+            wine wine32:i386 winetricks xvfb cabextract msitools \
+            osslsigncode binutils
+          sudo git lfs install --system
+
+      - name: Configure LLVM 19 for the offline regression gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/.local/bin"
+          ln -sf /usr/lib/llvm-19/bin/clang "$HOME/.local/bin/clang"
+          ln -sf /usr/lib/llvm-19/bin/clang++ "$HOME/.local/bin/clang++"
+          clang --version
+          clang++ --version
+
+      - name: Initialize isolated 32-bit Wine and install MSXML6
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$(dirname "$WINEPREFIX")"
+          xvfb-run -a wineboot --init
+          wine --version
+          mkdir -p "$HOME/.cache/wine"
+          mono_msi_url="https://dl.winehq.org/wine/wine-mono/9.0.0/wine-mono-9.0.0-x86.msi"
+          curl --fail --location --retry 3 "$mono_msi_url" -o "$HOME/.cache/wine/wine-mono-9.0.0-x86.msi"
+          WINEDEBUG=-all wine msiexec /i "$HOME/.cache/wine/wine-mono-9.0.0-x86.msi" /qn
+          WINEDEBUG=-all wineboot -u
+          xvfb-run -a winetricks -q msxml6
+          wine reg query 'HKCU\Software\Wine\DllOverrides' | tee wine-msxml6-registry.txt
+          grep -qi msxml6 wine-msxml6-registry.txt
+
+      - name: Install LLVM 22 for the UWP compiler and linker
+        shell: bash
+        run: |
+          set -euo pipefail
+          wget -q https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 22
+          sudo apt-get install -y clang-22 lld-22 llvm-22 llvm-22-tools
+          mkdir -p "$HOME/.local/bin"
+          for tool in clang-cl lld-link llvm-readobj llvm-dlltool llvm-lib llvm-ar llvm-nm; do
+            candidate="/usr/bin/${tool}-22"
+            if [[ -x "$candidate" ]]; then
+              ln -sf "$candidate" "$HOME/.local/bin/$tool"
+            fi
+          done
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          clang-cl --version
+          lld-link --version
+          llvm-nm --version
+
+      - name: Install pinned xwin 0.9.0 and splat Windows SDK headers
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo install xwin --version 0.9.0 --locked
+          xwin --version
+          mkdir -p "$HOME/.cache/uwp-crossbuild"
+          xwin --accept-license --arch x86_64 --sdk-version 10.0.22621 \
+            --cache-dir "$HOME/.cache/uwp-crossbuild/xwin-download" \
+            splat --output "$UWP_XWIN_ROOT"
+          test -d "$UWP_XWIN_ROOT/sdk/include"
+          test -d "$UWP_XWIN_ROOT/crt/include"
+
+      - name: Fetch pinned UWP helper and normalize C++ WinRT headers
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone https://github.com/gianlucamazza/uwp-crossbuild.git "$UWP_CROSSBUILD"
+          git -C "$UWP_CROSSBUILD" checkout c11db254a4acd96f714a32ea7872303966894582
+          "$UWP_CROSSBUILD/scripts/fix-header-case.sh" \
+            "$UWP_XWIN_ROOT/sdk/include/cppwinrt/winrt" --canonical
+          test -f "$UWP_CROSSBUILD/scripts/build.sh"
+          echo "Pinned uwp-crossbuild: $(git -C "$UWP_CROSSBUILD" rev-parse HEAD)"
+
+      - name: Fetch Windows SDK tools and UCRT into the matching SDK root
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x "$UWP_CROSSBUILD/scripts/fetch-sdk.sh"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("/home/runner/uwp-crossbuild/scripts/fetch-sdk.sh")
+          s = p.read_text()
+          start = s.index('\trm -rf "$STAGE"\n')
+          end_marker = '\tcp -a "$STAGE/Windows Kits" "$SDK_ROOT/"'
+          end = s.index(end_marker, start) + len(end_marker)
+          replacement = '''\trm -rf "$STAGE"
+          \tmkdir -p "$STAGE"
+          \tlog="$WORK/msi-extract-${msi// /_}.log"
+          \tmsiextract --directory "$STAGE" "$WORK/layout/Installers/$msi" >"$log" 2>&1 ||
+          \t\tdie "msiextract failed for $msi
+          $(tail -40 "$log")
+            full log: $log"
+          \tkits_dir="$(find "$STAGE" -type d -name 'Windows Kits' -print -quit)"
+          \t[[ -n "$kits_dir" ]] || die "msiextract did not produce a Windows Kits directory for $msi
+            extracted files:
+          $(find "$STAGE" -maxdepth 5 -print | head -100)
+            full log: $log"
+          \tcp -a "$kits_dir" "$SDK_ROOT/"'''
+          p.write_text(s[:start] + replacement + s[end:])
+          PY
+          sed -i 's/WINEDEBUG=-all wine "$WORK\/sdksetup.exe"/WINEDEBUG=+process wine "$WORK\/sdksetup.exe"/' "$UWP_CROSSBUILD/scripts/fetch-sdk.sh"
+          set +e
+          xvfb-run -a --server-args="-screen 0 1280x1024x24" \
+            "$UWP_CROSSBUILD/scripts/fetch-sdk.sh" 2>&1 | tee fetch-sdk.log
+          sdk_status=${PIPESTATUS[0]}
+          set -e
+          exit "$sdk_status"
+
+      - name: Validate complete UWP toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/usr/lib/llvm-19/bin:$PATH"
+          "$UWP_CROSSBUILD/scripts/check-deps.sh" | tee uwp-dependencies.txt
+          test -f "$UWP_SDK_ROOT/Windows Kits/10/bin/$UWP_SDK_VERSION/x64/midlrt.exe" -o \
+               -f "$UWP_SDK_ROOT/Windows Kits/10/bin/$UWP_SDK_VERSION/x86/midlrt.exe"
+          test -f "$UWP_SDK_ROOT/cppwinrt/bin/cppwinrt.exe"
+          command -v mcs
+          command -v monodis
+          command -v makemsix
+
+      - name: Build native UWP host and embedded Mono runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/usr/lib/llvm-19/bin:$PATH"
+          export LD_LIBRARY_PATH="$HOME/msix-packaging/.vs/lib:${LD_LIBRARY_PATH:-}"
+          bash tools/build-host.sh out/xplay-native
+
+      - name: Build and sign the XPLAY OS MSIX
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/usr/lib/llvm-19/bin:$PATH"
+          export LD_LIBRARY_PATH="$HOME/msix-packaging/.vs/lib:${LD_LIBRARY_PATH:-}"
+          bash tools/pack.sh out/xplay-native
+
+      - name: Audit final package contents and PE identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s out/xplay-native/XPLAY-OS.msix
+          test -s out/xplay-native/xplay-dev.cer
+          rm -rf out/xplay-native/final-audit
+          makemsix unpack -p out/xplay-native/XPLAY-OS.msix -d out/xplay-native/final-audit -ac
+          grep -q 'Name="XPLAYOS"' out/xplay-native/final-audit/AppxManifest.xml
+          grep -q 'Publisher="CN=CloudPlayX"' out/xplay-native/final-audit/AppxManifest.xml
+          grep -q 'Executable="tiramisu.exe"' out/xplay-native/final-audit/AppxManifest.xml
+          test -s out/xplay-native/final-audit/tiramisu.exe
+          file out/xplay-native/final-audit/tiramisu.exe
+          objdump -p out/xplay-native/final-audit/tiramisu.exe | grep -q 'DLL characteristics'
+          echo "XPLAY OS native MSIX package audit passed."
+
+      - name: Upload native MSIX and build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xplay-os-native-msix
+          path: |
+            out/xplay-native/XPLAY-OS.msix
+            out/xplay-native/xplay-dev.cer
+            out/xplay-native/obj/
+            fetch-sdk.log
+            uwp-dependencies.txt
+            wine-msxml6-registry.txt
+          if-no-files-found: ignore
+          retention-days: 14
