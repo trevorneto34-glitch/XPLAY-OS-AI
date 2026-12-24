@@ -28,9 +28,6 @@ Tiramisu is the operating system around them.
 >
 > **Honest status:** 9 games have rendered on console, 3 are playable (RACCOIN, Celeste, Cuphead). v0.2.71.0 itself is not console-tested yet — wider coverage means games should get further, only running them proves it. No boot claims are made from patches alone.
 
-![Tiramisu home — Celeste, animated](docs/images/celeste-home.gif)
-<sub>Home screen, animated. Below: the full console dashboard.</sub>
-
 ![Tiramisu console dashboard — Home, Library, Find games, game detail, Quick menu, Settings](docs/images/dashboard-ui.jpg)
 
 <table>
