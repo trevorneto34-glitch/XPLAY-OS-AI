@@ -3556,6 +3556,43 @@ static void test_wineport_crt() {
     check(resolve_fn<void*>("msvcr120.dll", sym) != nullptr, sym);
   check(resolve_fn<void*>("ntdll.dll", "VerSetConditionMask") != nullptr,
         "ntdll VerSetConditionMask");
+  // run384: CreateIcon (egui-test sole missing import) + LoadAccelerators
+  // (severedchains sole missing_api) must resolve with exact ABI arity.
+  {
+    using CreateIconFn = void* (TRT_GUEST_ABI*)(void*, int, int, u8, u8,
+                                                 const u8*, const u8*);
+    auto create_icon = resolve_fn<CreateIconFn>("user32.dll", "CreateIcon");
+    auto get_icon_info = resolve_fn<int(TRT_GUEST_ABI*)(void*, void*)>(
+        "user32.dll", "GetIconInfo");
+    auto destroy_icon = resolve_fn<int(TRT_GUEST_ABI*)(void*)>(
+        "user32.dll", "DestroyIcon");
+    static const u8 k_bits[64] = {};
+    void* icon = create_icon ? create_icon(nullptr, 16, 24, 1, 32,
+                                           k_bits, k_bits) : nullptr;
+    struct { i32 f_icon; u32 x_hot; u32 y_hot; u32 pad;
+             void* mask; void* color; } info{};
+    check(icon && get_icon_info && get_icon_info(icon, &info) &&
+          info.x_hot == 8 && info.y_hot == 12,
+          "run384 CreateIcon allocates pool icon with requested size");
+    check(icon && destroy_icon && destroy_icon(icon) == 1,
+          "run384 DestroyIcon frees CreateIcon handle");
+    check(create_icon && !create_icon(nullptr, -1, 16, 1, 32,
+                                     k_bits, k_bits),
+          "run384 CreateIcon rejects negative width");
+    check(trt_abi_arg_count("user32", "CreateIcon") == 7 &&
+          trt_abi_arg_count("user32", "LoadAcceleratorsA") == 2 &&
+          trt_abi_arg_count("user32", "LoadAcceleratorsW") == 2,
+          "run384 CreateIcon/LoadAccelerators ABI arity");
+    using LoadAccelFn = void* (TRT_GUEST_ABI*)(void*, const void*);
+    auto load_accel_a = resolve_fn<LoadAccelFn>("user32.dll",
+                                                "LoadAcceleratorsA");
+    auto load_accel_w = resolve_fn<LoadAccelFn>("user32.dll",
+                                                "LoadAcceleratorsW");
+    check(load_accel_a && load_accel_w &&
+          !load_accel_a(nullptr, (const void*)(uintptr_t)4242) &&
+          !load_accel_w(nullptr, nullptr),
+          "run384 LoadAccelerators missing resource returns nullptr");
+  }
 
   // ---- PE32: trap-lane dispatch on a guest context ----
   x86_context ctx{};

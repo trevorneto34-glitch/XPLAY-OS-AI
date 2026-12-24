@@ -2125,6 +2125,26 @@ void* TRT_STDCALL trt_CreateIconIndirect(void* piconinfo) {
   (void)piconinfo;
   return (void*)(uintptr_t)0x00030002ULL;
 }
+// CreateIcon (telemetry run384, egui-test: sole missing import
+// user32.dll!CreateIcon, 5 bad launches): validate the geometry the way
+// Windows does and allocate from the shared icon pool, so the handle is a
+// real record GetIconInfo/DestroyIcon already understand. The AND/XOR bit
+// planes are the caller's; the pool records size only (same as
+// CreateIconFromResourceEx), it never dereferences guest bits here.
+void* TRT_STDCALL trt_CreateIcon(void* inst, int width, int height,
+                                 u8 planes, u8 bits_pixel,
+                                 const u8* and_bits, const u8* xor_bits) {
+  (void)inst; (void)and_bits; (void)xor_bits;
+  if (width < 0 || height < 0 || width > 1024 || height > 1024 ||
+      planes > 32 || bits_pixel > 32) {
+    trt_SetLastError(87);  // ERROR_INVALID_PARAMETER
+    return nullptr;
+  }
+  void* icon = trt_user32_icon_alloc(width ? width : 32,
+                                     height ? height : 32);
+  if (!icon) trt_SetLastError(8);  // ERROR_NOT_ENOUGH_MEMORY
+  return icon;
+}
 void* TRT_STDCALL trt_CopyIcon(void* hIcon) {
   return hIcon ? hIcon : (void*)(uintptr_t)0x00030001ULL;
 }
@@ -6591,8 +6611,49 @@ int TRT_STDCALL trt_ChangeMenuW(void* hMenu, u32 cmd, const u16* txt, u32 ins, u
   if (fl & 0x0080u) return trt_ModifyMenuW(hMenu, cmd, fl & ~0x0080u, ins, txt);
   return trt_InsertMenuW(hMenu, cmd, fl, ins, txt);
 }
-void* TRT_STDCALL trt_LoadAcceleratorsA(void* hInst, const char* name) { (void)hInst; (void)name; trt_SetLastError(1814); return nullptr; }
-void* TRT_STDCALL trt_LoadAcceleratorsW(void* hInst, const u16* name) { (void)hInst; (void)name; trt_SetLastError(1814); return nullptr; }
+// LoadAccelerators (telemetry run384, severedchains 12 bad + OrgView in the
+// Doukutsu pattern: sole missing_api USER32 LoadAcceleratorsA os-fallback).
+// RT_ACCELERATOR entries are 8 bytes: BYTE fVirt, BYTE pad, WORD key,
+// WORD cmd, WORD pad; the last entry has fVirt's high bit (0x80) set.
+// Build the same accel_table CreateAcceleratorTable returns so
+// TranslateAccelerator/CopyAcceleratorTable/DestroyAcceleratorTable work
+// on the loaded table. A missing resource stays nullptr/1814.
+void* TRT_STDCALL trt_LoadAcceleratorsW(void* hInst, const u16* name) {
+  if (!name) { trt_SetLastError(87); return nullptr; }
+  void* hsrc = trt_FindResourceW(hInst, name, (const u16*)(uintptr_t)9);
+  if (!hsrc) { trt_SetLastError(1814); return nullptr; }
+  const u32 bytes = trt_SizeofResource(hInst, hsrc);
+  void* hglob = trt_LoadResource(hInst, hsrc);
+  const u8* data = (const u8*)trt_LockResource(hglob);
+  if (!data || bytes < 8) { trt_SetLastError(1813); return nullptr; }
+  auto* table = new accel_table();
+  table->magic = 0x31434341u;  // 'ACC1'
+  const u32 avail = bytes / 8;
+  for (u32 i = 0; i < avail && table->entries.size() < 4096; ++i) {
+    const u8* e = data + i * 8;
+    accel_entry entry;
+    entry.fvirt = (u8)(e[0] & 0x7F);
+    memcpy(&entry.key, e + 2, 2);
+    memcpy(&entry.cmd, e + 4, 2);
+    table->entries.push_back(entry);
+    if (e[0] & 0x80) break;  // last-entry marker
+  }
+  if (table->entries.empty()) {
+    delete table;
+    trt_SetLastError(1813);
+    return nullptr;
+  }
+  return table;
+}
+void* TRT_STDCALL trt_LoadAcceleratorsA(void* hInst, const char* name) {
+  if (((uintptr_t)name >> 16) == 0)
+    return trt_LoadAcceleratorsW(hInst, (const u16*)name);
+  u16 w[256];
+  u32 i = 0;
+  while (name[i] && i < 255) { w[i] = (u8)name[i]; ++i; }
+  w[i] = 0;
+  return trt_LoadAcceleratorsW(hInst, w);
+}
 int TRT_STDCALL trt_TranslateAccelerator(void* hwnd, void* hAcc, void* lpMsg) { return trt_TranslateAcceleratorA(hwnd, hAcc, lpMsg); }
 u64 TRT_STDCALL trt_SetCoalescableTimer(void* hwnd, u64 id, u32 ms, void* cb, u32 tol) { (void)tol; return trt_SetTimer(hwnd, id, ms, cb); }
 u64 TRT_STDCALL trt_SetSystemTimer(void* hwnd, u64 id, u32 ms, void* cb) { return trt_SetTimer(hwnd, id, ms, cb); }
@@ -7505,6 +7566,7 @@ static const trt_named_fn k_u32_gap_fns[] = {
   {"LoadBitmapW", (void*)&trt_LoadBitmapW},
   {"LoadBitmapA", (void*)&trt_LoadBitmapA},
   {"ExitWindowsEx", (void*)&trt_ExitWindowsEx},
+  {"CreateIcon", (void*)&trt_CreateIcon},
   {"CreateIconIndirect", (void*)&trt_CreateIconIndirect},
   {"CopyIcon", (void*)&trt_CopyIcon},
   {"DrawIconEx", (void*)&trt_DrawIconEx},

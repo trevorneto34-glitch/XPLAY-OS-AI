@@ -594,6 +594,8 @@ PINNED_MOD: dict[tuple[str, str], tuple[str, int, int, str]] = {
     ("odbc32", "#271"): ("stdcall", 8, 0, "wine odbc32.spec SQLDrivers"),
     ("odbc32", "#273"): ("stdcall", 5, 0, "wine odbc32.spec SQLSetDescField"),
     ("odbc32", "#276"): ("stdcall", 4, 0, "wine odbc32.spec SQLSetStmtAttr"),
+    ("user32", "CreateIcon"): (
+        "stdcall", 7, 0x60, "winuser.h CreateIcon(HINSTANCE,int,int,BYTE,BYTE,const BYTE*,const BYTE*)"),
     ("imagehlp", "ImageEnumerateCertificates"): (
         "stdcall", 5, 0, "imagehlp.h ImageEnumerateCertificates(HANDLE, WORD, PDWORD, PDWORD, DWORD)"),
     ("imagehlp", "ImageGetCertificateHeader"): (

@@ -8544,6 +8544,9 @@ static uint32_t lookup_ptr_mask(x86_context* ctx, const char* module,
         if (sym_eq(symbol, "GetDlgItemInt")) P(0x4);
         if (sym_eq(symbol, "CreateAcceleratorTableA") ||
             sym_eq(symbol, "CreateAcceleratorTableW")) P(0x1);
+        if (sym_eq(symbol, "LoadAcceleratorsA") ||
+            sym_eq(symbol, "LoadAcceleratorsW")) P(0x2);
+        if (sym_eq(symbol, "CreateIcon")) P(0x60);
         if (sym_eq(symbol, "TranslateAcceleratorA") ||
             sym_eq(symbol, "TranslateAcceleratorW")) P(0x4);
         if (sym_eq(symbol, "wsprintfA") || sym_eq(symbol, "wsprintfW")) P(0x3);
