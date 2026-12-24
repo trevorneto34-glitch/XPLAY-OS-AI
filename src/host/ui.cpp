@@ -1760,131 +1760,107 @@ void draw_home_screen() {
     }
   }
 
-  // Home discovery uses real Steam Store entries and cached Steam artwork.
-  // This is a visual preview only; the full selectable catalogue remains in Steam.
+  // Home is a real discovery catalogue: merge Steam featured, top-selling
+  // and new-release feeds, deduplicated by app id. Store requests stay async.
+  ensure_store_category_loaded(1, false);
+  ensure_store_category_loaded(2, false);
+  std::vector<steam_store_item> discovery;
+  bool discovery_loading = false;
   {
-    std::vector<steam_store_item> picks;
-    bool loading = false;
-    {
-      std::lock_guard<std::mutex> lock(g_store_mu);
-      const auto& featured = g_store_cats[0];
-      loading = featured.loading;
-      const size_t count = std::min<size_t>(3, featured.items.size());
-      picks.assign(featured.items.begin(), featured.items.begin() + count);
-    }
-    const float px = sx(660.0f), py = sy(408.0f);
-    const float pw = std::max(sx(260.0f), g_w - px - sx(48.0f));
-    text_out_line(g_f_small, px, py, pw, sy(22.0f),
-                  L"STEAM  /  DISCOVER", g_br_stm_blue_hi,
-                  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
-    if (picks.empty()) {
-      text_out_line(g_f_small, px, py + sy(24.0f), pw, sy(28.0f),
-                    loading ? L"Loading featured games..." : L"Open Steam to explore the store",
-                    g_br_sub, DWRITE_TEXT_ALIGNMENT_LEADING,
-                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
-    } else {
-      const float gap = sx(10.0f);
-      const float cell = (pw - gap * 2.0f) / 3.0f;
-      const float cy = py + sy(26.0f);
-      const float ch = sy(56.0f);
-      for (size_t i = 0; i < picks.size(); ++i) {
-        const auto& item = picks[i];
-        queue_steam_item_art(item.app_id, item.title, {}, false);
-        const float cx = px + i * (cell + gap);
-        fill_rrect(cx, cy, cell, ch, sc(12.0f), g_br_stm_panel);
-        stroke_rrect(cx, cy, cell, ch, sc(12.0f), g_br_stm_border, sc(1.2f));
-        draw_top_specular_rim(cx, cy, cell, sc(12.0f), 0.22f);
-        const float art_x = cx + sx(5.0f), art_y = cy + sy(5.0f);
-        const float art_w = std::min(sx(72.0f), cell * .40f);
-        const float art_h = ch - sy(10.0f);
-        ID2D1Bitmap* art = item.app_id > 0
-            ? get_cover_bitmap("steam_" + std::to_string(item.app_id)) : nullptr;
-        if (art) {
-          draw_clipped_cover(art, art_x, art_y, art_w, art_h, sc(3.0f), 1.0f, false);
-        } else {
-          fill_rrect(art_x, art_y, art_w, art_h, sc(3.0f), g_br_stm_track);
-        }
-        const float tx = art_x + art_w + sx(7.0f);
-        const float tw = std::max(sx(36.0f), cx + cell - tx - sx(5.0f));
-        const std::wstring title = utf8_to_wstring(item.title);
-        text_out_line(g_f_small, tx, cy + sy(4.0f), tw, sy(27.0f), title.c_str(),
-                      g_br_stm_white, DWRITE_TEXT_ALIGNMENT_LEADING,
-                      DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
-        const std::wstring price = utf8_to_wstring(
-            item.price_str.empty() ? "View on Steam" : item.price_str);
-        text_out_line(g_f_small, tx, cy + sy(29.0f), tw, sy(20.0f), price.c_str(),
-                      item.discounted ? g_br_stm_green_txt : g_br_stm_blue_hi,
-                      DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+    std::lock_guard<std::mutex> lock(g_store_mu);
+    for (int category = 0; category < 3; ++category) {
+      const auto& feed = g_store_cats[category];
+      discovery_loading = discovery_loading || feed.loading || !feed.loaded;
+      for (const auto& item : feed.items) {
+        if (!item.app_id) continue;
+        const bool duplicate = std::any_of(discovery.begin(), discovery.end(),
+            [&](const steam_store_item& existing) { return existing.app_id == item.app_id; });
+        if (!duplicate) discovery.push_back(item);
+        if (discovery.size() >= 12) break;
       }
+      if (discovery.size() >= 12) break;
     }
   }
 
-  // A wide, horizontal Continue Playing rail, using real installed-game art.
-  const auto& header = l.library;
-  const auto& storage = l.storage;
-  motion_heading(x, header.y + sy(4), sx(560.0f), sy(34),
-                 total ? L"Continue Playing" : L"Your Library");
-  if (header.hover())
-    fill_rrect(x, header.y + sy(42), sx(210), sy(3), sc(1), g_br_stm_blue);
-  const std::wstring files_label = L"FILES  /  " +
-      std::to_wstring(g_usb_volumes.size()) +
-      (g_usb_volumes.size() == 1 ? L" USB DRIVE" : L" USB DRIVES");
-  text_out_line(g_f_small, storage.x, storage.y, storage.w, storage.h,
-                files_label.c_str(), storage.hover() ? g_br_stm_blue_hi : g_br_dim,
-                DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
-
-  const int first = l.start(total);
-  if (!total) {
-    text_out_line(g_f_h2, x, sy(568), l.width, sy(44),
-                  L"No installed games yet", g_br_white);
-    text_out_line(g_f_body, x, sy(612), l.width, sy(30),
-                  L"Open Steam or add a game from your own files to get started.",
-                  g_br_sub);
-  }
-  for (int slot = 0; slot < 4 && first + slot < total; ++slot) {
-    const int i = first + slot;
-    const auto& item = g_games[i];
-    auto box = l.tile(slot);
-    const bool selected = i == shown;
-    const bool hot = box.hover();
-    const float lift = motion::reduced() ? 0.f : (selected ? sy(4) : hot ? sy(2) : 0.f);
-    box.y -= lift;
-    const auto [cx, cy, w, h] = box;
-    anim_scope card_reveal(t, .04f + slot * .035f, .24f, 0, sy(14),
-                           .985f, cx + w * .5f, cy + h * .5f);
-    if (!card_reveal.visible) continue;
-    if (auto* art = get_cover_bitmap(item.key_utf8)) {
-      draw_clipped_cover(art, cx, cy, w, h, sc(4), 1.0f, true, selected || hot);
-    } else {
-      fill_rrect(cx, cy, w, h, sc(4), g_br_glass2);
-      text_out_line(g_f_h2, cx + sx(14), cy, w - sx(28), h,
-                    item.name.c_str(), g_br_white,
-                    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    }
-    if (selected || hot) {
-      stroke_rrect(cx - sc(3), cy - sc(3), w + sc(6), h + sc(6), sc(5),
-                   selected ? g_br_stm_blue_hi : g_br_white, sc(selected ? 2.4f : 1.4f));
-      text_out_line(g_f_small, cx, sy(714), w, sy(30), item.name.c_str(),
-                    g_br_white, DWRITE_TEXT_ALIGNMENT_LEADING,
-                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
-    }
-  }
-
-  std::wstring usb_line = L"USB  /  ";
-  if (g_usb_volumes.empty()) usb_line += L"No external drive detected";
-  else {
-    for (size_t i = 0; i < g_usb_volumes.size() && i < 3; ++i) {
-      if (i) usb_line += L"    ·    ";
-      usb_line += g_usb_volumes[i];
-    }
-  }
-  text_out_line(g_f_small, x, sy(760), l.width, sy(26), usb_line.c_str(),
-                g_usb_volumes.empty() ? g_br_dim : g_br_stm_blue_hi,
+  const float content_x = sx(48.0f);
+  const float content_w = g_w - sx(96.0f);
+  const float heading_y = sy(452.0f);
+  text_out_line(g_f_h2, content_x, heading_y, sx(520.0f), sy(34.0f),
+                L"Discover games", g_br_white,
+                DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+  text_out_line(g_f_small, content_x + sx(250.0f), heading_y, sx(480.0f), sy(34.0f),
+                L"STEAM STORE  /  FEATURED  /  POPULAR", g_br_stm_blue_hi,
                 DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
 
+  const dashboard_box search_box{g_w - sx(48.0f) - sx(220.0f),
+                                 heading_y + sy(1.0f), sx(220.0f), sy(38.0f)};
+  fill_rrect(search_box.x, search_box.y, search_box.w, search_box.h, sc(10.0f), g_br_stm_panel_hi);
+  stroke_rrect(search_box.x, search_box.y, search_box.w, search_box.h, sc(10.0f), g_br_stm_blue_hi, sc(1.4f));
+  draw_section_icon(4, search_box.x + sx(22.0f), search_box.y + search_box.h * .5f,
+                    g_br_stm_blue_hi, 18.0f);
+  text_out_line(g_f_nav, search_box.x + sx(42.0f), search_box.y,
+                search_box.w - sx(54.0f), search_box.h, L"Search games",
+                g_br_stm_white, DWRITE_TEXT_ALIGNMENT_CENTER,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+
+  const int discover_cols = 4;
+  const float card_gap_x = sx(14.0f), card_gap_y = sy(12.0f);
+  const float card_w = (content_w - (discover_cols - 1) * card_gap_x) / discover_cols;
+  const float card_h = sy(94.0f);
+  const float cards_y = sy(500.0f);
+  if (discovery.empty()) {
+    const wchar_t* message = discovery_loading ? L"Loading games from Steam..." : L"Steam discovery is unavailable right now";
+    text_out_line(g_f_body, content_x, cards_y, content_w, sy(48.0f), message,
+                  g_br_sub, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+  }
+  for (int i = 0; i < static_cast<int>(discovery.size()) && i < 12; ++i) {
+    const auto& item = discovery[i];
+    const int col = i % discover_cols, row = i / discover_cols;
+    const float cx = content_x + col * (card_w + card_gap_x);
+    const float cy = cards_y + row * (card_h + card_gap_y);
+    const bool hot = ptr_in(cx, cy, card_w, card_h);
+    fill_rrect(cx, cy, card_w, card_h, sc(11.0f), hot ? g_br_stm_panel_hi : g_br_stm_panel);
+    stroke_rrect(cx, cy, card_w, card_h, sc(11.0f), hot ? g_br_stm_blue_hi : g_br_stm_border, sc(hot ? 2.0f : 1.0f));
+    queue_steam_item_art(item.app_id, item.title, {}, false);
+    const float art_x = cx + sx(6.0f), art_y = cy + sy(6.0f);
+    const float art_w = sx(132.0f), art_h = card_h - sy(12.0f);
+    ID2D1Bitmap* art = get_cover_bitmap("steam_" + std::to_string(item.app_id));
+    if (art) draw_clipped_cover(art, art_x, art_y, art_w, art_h, sc(7.0f), 1.0f, false);
+    else fill_rrect(art_x, art_y, art_w, art_h, sc(7.0f), g_br_stm_track);
+    const float tx = art_x + art_w + sx(12.0f);
+    const float tw = std::max(sx(48.0f), cx + card_w - tx - sx(10.0f));
+    const std::wstring title = utf8_to_wstring(item.title);
+    text_out_line(g_f_nav, tx, cy + sy(12.0f), tw, sy(38.0f), title.c_str(),
+                  g_br_stm_white, DWRITE_TEXT_ALIGNMENT_LEADING,
+                  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+    const std::wstring price = utf8_to_wstring(item.price_str.empty() ? "View on Steam" : item.price_str);
+    text_out_line(g_f_small, tx, cy + sy(52.0f), tw, sy(26.0f), price.c_str(),
+                  item.discounted ? g_br_stm_green_txt : g_br_stm_blue_hi,
+                  DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+  }
+
+  // Keep the user's installed games visible as a compact row beneath discovery.
+  const float installed_y = sy(824.0f);
+  motion_heading(content_x, installed_y, sx(520.0f), sy(30.0f),
+                 total ? L"Your installed games" : L"Your library");
+  const int installed_count = std::min(6, total);
+  const float installed_gap = sx(12.0f);
+  const float installed_w = (content_w - (installed_count > 0 ? (installed_count - 1) * installed_gap : 0)) /
+                            std::max(1, installed_count);
+  for (int i = 0; i < installed_count; ++i) {
+    const auto& installed = g_games[i];
+    const float cx = content_x + i * (installed_w + installed_gap);
+    const float cy = installed_y + sy(38.0f);
+    fill_rrect(cx, cy, installed_w, sy(62.0f), sc(8.0f), g_br_glass2);
+    if (auto* art = get_cover_bitmap(installed.key_utf8))
+      draw_clipped_cover(art, cx + sx(4.0f), cy + sy(4.0f), sx(76.0f), sy(54.0f), sc(5.0f), 1.0f, false);
+    text_out_line(g_f_small, cx + sx(88.0f), cy, installed_w - sx(96.0f), sy(62.0f),
+                  installed.name.c_str(), g_br_white, DWRITE_TEXT_ALIGNMENT_LEADING,
+                  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+  }
+
   if (!launch_failure_card_on_screen()) {
-    if (total) draw_controller_footer({{L'<', L"Browse games"}, {L'L', L"Switch tab"}});
-    else draw_controller_footer({{L'L', L"Switch tab"}});
+    draw_controller_footer({{L'A', L"Open game"}, {L'X', L"Search games"}, {L'L', L"Switch tab"}});
   }
 }
 // ============================================================================
