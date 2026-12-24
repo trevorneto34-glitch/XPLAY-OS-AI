@@ -1351,6 +1351,14 @@ i32  TRT_GUEST_ABI crt_rand(void) {
   g_rand_seed = g_rand_seed * 214013u + 2531011u;
   return (i32)((g_rand_seed >> 16) & 0x7FFFu);
 }
+// run391 (OnyxSchool): rand_s is a real CSPRNG fill (shared
+// trt_csprng_fill), EINVAL on a null out pointer.
+extern "C" void trt_csprng_fill(u8* out, u32 len);
+static i32 TRT_GUEST_ABI crt_rand_s(u32* out) {
+  if (!out) { set_errno_from_host(EINVAL); return EINVAL; }
+  trt_csprng_fill((u8*)out, 4);
+  return 0;
+}
 
 typedef i32 (TRT_GUEST_ABI* pfn_cmp)(const void*, const void*);
 
@@ -4505,6 +4513,7 @@ const trt_named_fn k_msvcrt_fns[] = {
     {"_nextafter",         (void*)&crt__nextafter},
     {"srand",              (void*)&crt_srand},
     {"rand",               (void*)&crt_rand},
+    {"rand_s",             (void*)&crt_rand_s},
     {"qsort",              (void*)&crt_qsort},
     {"bsearch",            (void*)&crt_bsearch},
     // File / FD / Dir / Printf
@@ -5710,13 +5719,338 @@ static void TRT_GUEST_ABI gxx_unwind_resume(void* exc) {
   gxx_throw_terminate("_Unwind_Resume");
 }
 
+// ---- run391: OnyxSchool remainder -------------------------------------
+// libstdc++ iostream/locale entry points. Guest object layouts for
+// basic_ios/basic_filebuf are NOT guessed: no member offset in guest
+// memory is written. Instead each stream object the guest constructs
+// gets real state in a side table keyed by its address -- an actual
+// crt FILE* for filebufs (opened through the VFS fopen), an actual
+// growable byte buffer for stringbufs, and real iostate bits. The
+// named entry points below operate on that state for real; inline
+// guest accesses to libstdc++ members (rdstate() etc.) still cannot
+// see it, so the OnyxSchool pattern is NOT claimed fixed.
+struct gxx_stream {
+  void* self = nullptr;
+  void* file = nullptr;      // crt FILE* (guest handle) when open
+  i32 state = 0;             // iostate bits: bad=1 eof=2 fail=4
+  i32 mode = 0;              // ios::openmode bits as passed
+  char* buf = nullptr;       // stringbuf backing store
+  u64 buf_len = 0;
+  u64 buf_cap = 0;
+  u64 read_pos = 0;
+  bool is_stringbuf = false;
+};
+static gxx_stream g_gxx_streams[64];
+static gxx_stream* gxx_stream_for(void* self, bool create) {
+  if (!self) return nullptr;
+  for (auto& s : g_gxx_streams)
+    if (s.self == self) return &s;
+  if (!create) return nullptr;
+  for (auto& s : g_gxx_streams)
+    if (!s.self) { s = gxx_stream{}; s.self = self; return &s; }
+  return nullptr;
+}
+static void gxx_stream_release(gxx_stream* s) {
+  if (!s) return;
+  if (s->file) { crt_fclose(s->file); s->file = nullptr; }
+  if (s->buf) { crt_free(s->buf); s->buf = nullptr; }
+  s->buf_len = s->buf_cap = s->read_pos = 0;
+  s->state = 0;
+  s->self = nullptr;
+}
+static bool gxx_buf_append(gxx_stream* s, const char* p, u64 n) {
+  if (s->buf_len + n + 1 > s->buf_cap) {
+    u64 cap = s->buf_cap ? s->buf_cap * 2 : 64;
+    while (cap < s->buf_len + n + 1) cap *= 2;
+    char* np = (char*)crt_malloc(cap);
+    if (!np) return false;
+    if (s->buf_len) memcpy(np, s->buf, (size_t)s->buf_len);
+    if (s->buf) crt_free(s->buf);
+    s->buf = np;
+    s->buf_cap = cap;
+  }
+  if (n) memcpy(s->buf + s->buf_len, p, (size_t)n);
+  s->buf_len += n;
+  s->buf[s->buf_len] = 0;
+  return true;
+}
+// Write path shared by ostream entry points: real file write, real
+// stringbuf append, or honest failbit when no sink is open.
+static void gxx_stream_write(gxx_stream* s, const char* p, u64 n) {
+  if (!s) return;
+  if (s->file) {
+    if (n && crt_fwrite(p, 1, n, s->file) != n) s->state |= 1;  // badbit
+  } else if (s->is_stringbuf) {
+    if (!gxx_buf_append(s, p, n)) s->state |= 1;
+  } else {
+    s->state |= 4;  // failbit: no open sink
+  }
+}
+// Read one whitespace-delimited token / line from the real sink.
+// Returns bytes stored (excluding the NUL we append).
+static u64 gxx_stream_read_token(gxx_stream* s, char* out, u64 cap,
+                                 bool whole_line, char delim) {
+  u64 stored = 0;
+  if (!s || !out || cap == 0) return 0;
+  auto next_char = [&]() -> int {
+    if (s->file) return crt_fgetc(s->file);
+    if (s->is_stringbuf && s->read_pos < s->buf_len)
+      return (u8)s->buf[s->read_pos++];
+    return -1;
+  };
+  int c = next_char();
+  if (!whole_line)
+    while (c == ' ' || c == '\t' || c == '\n' || c == '\r') c = next_char();
+  bool any = false;
+  while (c >= 0) {
+    any = true;
+    if (whole_line ? (c == delim) : (c == ' ' || c == '\t' || c == '\n' ||
+                                      c == '\r'))
+      break;
+    if (stored + 1 < cap) out[stored++] = (char)c;
+    c = next_char();
+  }
+  out[stored] = 0;
+  if (c < 0) s->state |= 2;        // eofbit
+  if (!any || stored == 0) {
+    if (!whole_line || !any) s->state |= 4;  // failbit: nothing extracted
+  }
+  return stored;
+}
+
+// locale: the guest copy-ctor is inline and bumps _M_impl->_M_refcount,
+// so hand it a real zeroed impl block with refcount 1 at offset 0.
+struct gxx_locale_impl { i32 refcount; i32 pad; void* slots[14]; };
+static void TRT_GUEST_ABI gxx_locale_ctor(void* self) {
+  if (!self) return;
+  auto* impl = (gxx_locale_impl*)crt_malloc(sizeof(gxx_locale_impl));
+  if (!impl) { *(void**)self = nullptr; return; }
+  memset(impl, 0, sizeof(*impl));
+  impl->refcount = 1;
+  *(void**)self = impl;
+}
+static void TRT_GUEST_ABI gxx_locale_dtor(void* self) {
+  if (!self) return;
+  auto* impl = *(gxx_locale_impl**)self;
+  if (impl && --impl->refcount <= 0) crt_free(impl);
+  *(void**)self = nullptr;
+}
+// ctype<char>::_M_widen_init: no widen table is fabricated; the facet
+// keeps its zeroed state and widen() falls back to identity in guest
+// inline code when _M_widen_ok is false. Nothing to initialise here.
+static void TRT_GUEST_ABI gxx_ctype_widen_init(const void* self) {
+  (void)self;
+}
+// ios_base / basic_ios lifecycle + state.
+static void TRT_GUEST_ABI gxx_ios_base_ctor(void* self) {
+  gxx_stream_for(self, true);
+}
+static void TRT_GUEST_ABI gxx_ios_base_dtor(void* self) {
+  gxx_stream_release(gxx_stream_for(self, false));
+}
+static void TRT_GUEST_ABI gxx_basic_ios_init(void* self, void* streambuf) {
+  // The streambuf subobject may carry the open file; adopt its state
+  // so ostream/istream entry points (keyed by the ios address the
+  // guest passes, which for ifstream/ofstream is the same object)
+  // reach the real sink. Distinct addresses share by pointer copy.
+  gxx_stream* s = gxx_stream_for(self, true);
+  gxx_stream* sb = gxx_stream_for(streambuf, false);
+  if (s && sb && sb != s) {
+    // Transfer ownership: both dtors release their side entry, so
+    // the FILE* must live in exactly one of them (no double fclose).
+    if (!s->file) { s->file = sb->file; sb->file = nullptr; }
+    if (!s->is_stringbuf && sb->is_stringbuf) {
+      s->is_stringbuf = true;
+      if (sb->buf) gxx_buf_append(s, sb->buf, sb->buf_len);
+    }
+  }
+  if (s) s->state = 0;
+}
+static void TRT_GUEST_ABI gxx_basic_ios_clear(void* self, i32 state) {
+  gxx_stream* s = gxx_stream_for(self, true);
+  if (!s) return;
+  s->state = state;
+  if (state != 0 && !s->file && !s->is_stringbuf) s->state |= 4;
+}
+// basic_filebuf / __basic_file.
+static void TRT_GUEST_ABI gxx_filebuf_ctor(void* self) {
+  gxx_stream_for(self, true);
+}
+static void TRT_GUEST_ABI gxx_filebuf_dtor(void* self) {
+  gxx_stream_release(gxx_stream_for(self, false));
+}
+static void* TRT_GUEST_ABI gxx_filebuf_open(void* self, const char* path,
+                                            i32 mode) {
+  gxx_stream* s = gxx_stream_for(self, true);
+  if (!s || !path) return nullptr;
+  if (s->file) { crt_fclose(s->file); s->file = nullptr; }
+  // ios::openmode: app=1 binary=4 in=8 out=16 trunc=32 ate=2
+  char m[4] = {0, 0, 0, 0};
+  int i = 0;
+  if ((mode & 8) && (mode & 16)) m[i++] = (mode & 32) ? 'w' : 'r';
+  else if (mode & 1) m[i++] = 'a';
+  else if (mode & 16) m[i++] = 'w';
+  else m[i++] = 'r';
+  if ((mode & 8) && (mode & 16)) m[i++] = '+';
+  if (mode & 4) m[i++] = 'b';
+  s->file = crt_fopen(path, m);
+  s->mode = mode;
+  if (!s->file) { s->state |= 4; return nullptr; }
+  s->state = 0;
+  return self;
+}
+static void* TRT_GUEST_ABI gxx_filebuf_close(void* self) {
+  gxx_stream* s = gxx_stream_for(self, false);
+  if (!s || !s->file) return nullptr;
+  int rc = crt_fclose(s->file);
+  s->file = nullptr;
+  return rc == 0 ? self : nullptr;
+}
+// ifstream/ofstream/stringstream dtors: release side state. Their
+// ctors are guest-inline apart from the filebuf/basic_ios pieces
+// above, except ifstream(const char*, openmode) which is exported.
+static void TRT_GUEST_ABI gxx_ifstream_ctor(void* self, const char* path,
+                                            i32 mode) {
+  gxx_stream* s = gxx_stream_for(self, true);
+  if (s && path) gxx_filebuf_open(self, path, mode | 8);
+}
+static void TRT_GUEST_ABI gxx_stream_dtor(void* self) {
+  gxx_stream_release(gxx_stream_for(self, false));
+}
+// basic_stringbuf::_M_sync(p, len, cap): adopt the guest string bytes
+// as the buffer content (real copy), report success.
+static i32 TRT_GUEST_ABI gxx_stringbuf_sync(void* self, char* p, u64 len,
+                                            u64 cap) {
+  (void)cap;
+  gxx_stream* s = gxx_stream_for(self, true);
+  if (!s) return -1;
+  s->is_stringbuf = true;
+  s->buf_len = 0;
+  s->read_pos = 0;
+  if (p && len && !gxx_buf_append(s, p, len)) return -1;
+  return 0;
+}
+// ostream entry points.
+static void* TRT_GUEST_ABI gxx_ostream_write(void* self, const char* p,
+                                             i64 n) {
+  if (n > 0) gxx_stream_write(gxx_stream_for(self, true), p, (u64)n);
+  return self;
+}
+static void* TRT_GUEST_ABI gxx_ostream_insert_streambuf(void* self,
+                                                        void* sb) {
+  gxx_stream* s = gxx_stream_for(self, true);
+  gxx_stream* src = gxx_stream_for(sb, false);
+  if (s && src && src->is_stringbuf && src->buf)
+    gxx_stream_write(s, src->buf, src->buf_len);
+  else if (s)
+    s->state |= 4;
+  return self;
+}
+static void* TRT_GUEST_ABI gxx_ostream_insert_int(void* self, i32 v) {
+  char tmp[32];
+  int n = snprintf(tmp, sizeof(tmp), "%d", v);
+  if (n > 0) gxx_stream_write(gxx_stream_for(self, true), tmp, (u64)n);
+  return self;
+}
+static void* TRT_GUEST_ABI gxx_ostream_insert_bool(void* self, bool v) {
+  gxx_stream_write(gxx_stream_for(self, true), v ? "1" : "0", 1);
+  return self;
+}
+static void* TRT_GUEST_ABI gxx_ostream_insert_double(void* self, double v) {
+  char tmp[64];
+  int n = snprintf(tmp, sizeof(tmp), "%g", v);
+  if (n > 0) gxx_stream_write(gxx_stream_for(self, true), tmp, (u64)n);
+  return self;
+}
+static void* TRT_GUEST_ABI gxx_ostream_insert_chars(void* self,
+                                                    const char* p, i64 n) {
+  if (n > 0 && p) gxx_stream_write(gxx_stream_for(self, true), p, (u64)n);
+  return self;
+}
+// istream operator>>(int&) and std::getline.
+static void* TRT_GUEST_ABI gxx_istream_extract_int(void* self, i32* out) {
+  gxx_stream* s = gxx_stream_for(self, true);
+  char tmp[64];
+  if (s && out && gxx_stream_read_token(s, tmp, sizeof(tmp), false, 0) > 0) {
+    char* end = nullptr;
+    long v = strtol(tmp, &end, 0);
+    if (end == tmp) s->state |= 4;  // failbit: no digits extracted
+    else *out = (i32)v;
+  } else if (s) {
+    s->state |= 4;
+  }
+  return self;
+}
+static void* TRT_GUEST_ABI gxx_getline(void* is, gxx_string* out, char delim) {
+  gxx_stream* s = gxx_stream_for(is, true);
+  if (!s || !out) return is;
+  // Extract into a scratch buffer, then assign through the real
+  // basic_string mutators so the guest string layout stays correct.
+  char* scratch = (char*)crt_malloc(65536);
+  if (!scratch) { s->state |= 1; return is; }
+  u64 n = gxx_stream_read_token(s, scratch, 65536, true, delim);
+  out->len = 0;
+  if (out->ptr) out->ptr[0] = 0;
+  if (n) gxx_string_m_append(out, scratch, n);
+  crt_free(scratch);
+  return is;
+}
+// Vtable / construction-vtable data. Slots point at the real entry
+// points above (dtor, overflow-append, sync) or honest EOF/-1
+// returns; the guest sets its vptr from these, so a virtual call
+// lands in working code instead of a null slot.
+static i32 TRT_GUEST_ABI gxx_vt_eof(void* self) {
+  (void)self;
+  return -1;
+}
+static i32 TRT_GUEST_ABI gxx_vt_overflow(void* self, i32 c) {
+  gxx_stream* s = gxx_stream_for(self, true);
+  if (!s) return -1;
+  if (c >= 0) {
+    char ch = (char)c;
+    gxx_stream_write(s, &ch, 1);
+    if (s->state & 5) return -1;
+  } else if (s->file) {
+    crt_fflush(s->file);
+  }
+  return c;
+}
+static i32 TRT_GUEST_ABI gxx_vt_sync(void* self) {
+  gxx_stream* s = gxx_stream_for(self, false);
+  if (s && s->file) return crt_fflush(s->file) == 0 ? 0 : -1;
+  return 0;
+}
+static void* const g_gxx_stringbuf_vtbl[] = {
+    nullptr, nullptr,  // offset-to-top, RTTI (never read by guest code)
+    (void*)&gxx_stream_dtor, (void*)&gxx_stream_dtor,
+    (void*)&gxx_vt_overflow, (void*)&gxx_vt_eof,   // overflow, pbackfail
+    (void*)&gxx_vt_eof, (void*)&gxx_vt_eof,        // showmanyc, xsgetn
+    (void*)&gxx_vt_eof, (void*)&gxx_vt_eof,        // underflow, uflow
+    (void*)&gxx_vt_eof, (void*)&gxx_vt_eof,        // xsputn, seekoff
+    (void*)&gxx_vt_eof, (void*)&gxx_vt_eof,        // seekpos, setbuf
+    (void*)&gxx_vt_sync, (void*)&gxx_vt_eof,       // sync, imbue
+};
+static void* const g_gxx_ifstream_vtt[] = {
+    (void*)(g_gxx_stringbuf_vtbl + 2), (void*)(g_gxx_stringbuf_vtbl + 2),
+    (void*)(g_gxx_stringbuf_vtbl + 2), (void*)(g_gxx_stringbuf_vtbl + 2),
+};
+static void* const g_gxx_ofstream_vtt[] = {
+    (void*)(g_gxx_stringbuf_vtbl + 2), (void*)(g_gxx_stringbuf_vtbl + 2),
+    (void*)(g_gxx_stringbuf_vtbl + 2), (void*)(g_gxx_stringbuf_vtbl + 2),
+};
+static void* const g_gxx_stringstream_vtt[] = {
+    (void*)(g_gxx_stringbuf_vtbl + 2), (void*)(g_gxx_stringbuf_vtbl + 2),
+    (void*)(g_gxx_stringbuf_vtbl + 2), (void*)(g_gxx_stringbuf_vtbl + 2),
+    (void*)(g_gxx_stringbuf_vtbl + 2),
+};
+
 extern "C" int trt_bridge_register_msvcrt(void) {
   trt_set_ucrt_open_osfhandle((void*)&trt_ucrt_open_osfhandle);
   trt_module_register("msvcrt.dll", TRT_ROUTE_BUILTIN, k_msvcrt_fns,
                       (int)(sizeof(k_msvcrt_fns) / sizeof(k_msvcrt_fns[0])));
-  // run389: MinGW C++ runtime modules (OnyxSchool). Only the
-  // basic_string core + throw/unwind terminators are registered;
-  // stream/locale/vtable surface remains unregistered on purpose.
+  // run389/391: MinGW C++ runtime modules (OnyxSchool): basic_string
+  // core, throw/unwind terminators, and the stream/locale/filebuf
+  // entry points over side-table state (guest layouts not guessed).
   static const trt_named_fn k_libstdcxx[] = {
     {"_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_createERyy",
      (void*)&gxx_string_create},
@@ -5750,6 +6084,54 @@ extern "C" int trt_bridge_register_msvcrt(void) {
      (void*)&gxx_throw_invalid_argument},
     {"_ZSt24__throw_out_of_range_fmtPKcz",
      (void*)&gxx_throw_out_of_range_fmt},
+    // run391: stream/locale/filebuf remainder (side-table state).
+    {"_ZNKSt5ctypeIcE13_M_widen_initEv", (void*)&gxx_ctype_widen_init},
+    {"_ZNSt6localeC1Ev", (void*)&gxx_locale_ctor},
+    {"_ZNSt6localeD1Ev", (void*)&gxx_locale_dtor},
+    {"_ZNSt8ios_baseC2Ev", (void*)&gxx_ios_base_ctor},
+    {"_ZNSt8ios_baseD2Ev", (void*)&gxx_ios_base_dtor},
+    {"_ZNSt9basic_iosIcSt11char_traitsIcEE4initEPSt15basic_streambufIcS1_E",
+     (void*)&gxx_basic_ios_init},
+    {"_ZNSt9basic_iosIcSt11char_traitsIcEE5clearESt12_Ios_Iostate",
+     (void*)&gxx_basic_ios_clear},
+    {"_ZNSt12__basic_fileIcED1Ev", (void*)&gxx_stream_dtor},
+    {"_ZNSt13basic_filebufIcSt11char_traitsIcEEC1Ev",
+     (void*)&gxx_filebuf_ctor},
+    {"_ZNSt13basic_filebufIcSt11char_traitsIcEED1Ev",
+     (void*)&gxx_filebuf_dtor},
+    {"_ZNSt13basic_filebufIcSt11char_traitsIcEE4openEPKcSt13_Ios_Openmode",
+     (void*)&gxx_filebuf_open},
+    {"_ZNSt13basic_filebufIcSt11char_traitsIcEE5closeEv",
+     (void*)&gxx_filebuf_close},
+    {"_ZNSt14basic_ifstreamIcSt11char_traitsIcEEC1EPKcSt13_Ios_Openmode",
+     (void*)&gxx_ifstream_ctor},
+    {"_ZNSt14basic_ifstreamIcSt11char_traitsIcEED1Ev",
+     (void*)&gxx_stream_dtor},
+    {"_ZNSt14basic_ofstreamIcSt11char_traitsIcEED1Ev",
+     (void*)&gxx_stream_dtor},
+    {"_ZNSt7__cxx1115basic_stringbufIcSt11char_traitsIcESaIcEE7_M_syncEPcyy",
+     (void*)&gxx_stringbuf_sync},
+    {"_ZNSt7__cxx1118basic_stringstreamIcSt11char_traitsIcESaIcEED1Ev",
+     (void*)&gxx_stream_dtor},
+    {"_ZNSo5writeEPKcx", (void*)&gxx_ostream_write},
+    {"_ZNSolsEPSt15basic_streambufIcSt11char_traitsIcEE",
+     (void*)&gxx_ostream_insert_streambuf},
+    {"_ZNSolsEi", (void*)&gxx_ostream_insert_int},
+    {"_ZNSo9_M_insertIbEERSoT_", (void*)&gxx_ostream_insert_bool},
+    {"_ZNSo9_M_insertIdEERSoT_", (void*)&gxx_ostream_insert_double},
+    {"_ZSt16__ostream_insertIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_ES6_PKS3_x",
+     (void*)&gxx_ostream_insert_chars},
+    {"_ZNSirsERi", (void*)&gxx_istream_extract_int},
+    {"_ZSt7getlineIcSt11char_traitsIcESaIcEERSt13basic_istreamIT_T0_ES7_RNSt7__cxx1112basic_stringIS4_S5_T1_EES4_",
+     (void*)&gxx_getline},
+    {"_ZTVNSt7__cxx1115basic_stringbufIcSt11char_traitsIcESaIcEEE",
+     (void*)g_gxx_stringbuf_vtbl},
+    {"_ZTTSt14basic_ifstreamIcSt11char_traitsIcEE",
+     (void*)g_gxx_ifstream_vtt},
+    {"_ZTTSt14basic_ofstreamIcSt11char_traitsIcEE",
+     (void*)g_gxx_ofstream_vtt},
+    {"_ZTTNSt7__cxx1118basic_stringstreamIcSt11char_traitsIcESaIcEEE",
+     (void*)g_gxx_stringstream_vtt},
   };
   trt_module_register("libstdc++-6.dll", TRT_ROUTE_BUILTIN, k_libstdcxx,
                       (int)(sizeof(k_libstdcxx) / sizeof(k_libstdcxx[0])));

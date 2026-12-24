@@ -15011,6 +15011,99 @@ static void test_run390_gta_and_thief_surface(void) {
         "run390: advapi32 CloseKey resolves to RegCloseKey");
 }
 
+static void test_run391_onyx_libstdcxx_streams(void) {
+  printf("[test_run391] OnyxSchool libstdc++ streams + rand_s\n");
+  using RandSFn = i32(TRT_GUEST_ABI*)(u32*);
+  auto rand_s_fn = resolve_fn<RandSFn>("msvcrt.dll", "rand_s");
+  u32 rv = 0;
+  check(rand_s_fn && rand_s_fn(&rv) == 0 && rand_s_fn(nullptr) != 0,
+        "run391: msvcrt rand_s fills via CSPRNG, EINVAL on null");
+  const char* k_mod = "libstdc++-6.dll";
+  // locale impl block: refcount starts at 1, dtor frees at 0.
+  using LocaleFn = void(TRT_GUEST_ABI*)(void*);
+  auto locale_ctor = resolve_fn<LocaleFn>(k_mod, "_ZNSt6localeC1Ev");
+  auto locale_dtor = resolve_fn<LocaleFn>(k_mod, "_ZNSt6localeD1Ev");
+  void* loc = nullptr;
+  if (locale_ctor) locale_ctor(&loc);
+  check(loc && *(i32*)loc == 1, "run391: locale ctor impl refcount=1");
+  if (locale_dtor) locale_dtor(&loc);
+  check(loc == nullptr, "run391: locale dtor releases impl");
+  // stringbuf sync + ostream write/insert into it, then getline out.
+  static char fake_stream[64];
+  static char fake_ios[64];
+  memset(fake_stream, 0, sizeof(fake_stream));
+  memset(fake_ios, 0, sizeof(fake_ios));
+  using SyncFn = i32(TRT_GUEST_ABI*)(void*, char*, u64, u64);
+  auto sync_fn = resolve_fn<SyncFn>(
+      k_mod,
+      "_ZNSt7__cxx1115basic_stringbufIcSt11char_traitsIcESaIcEE7_M_syncEPcyy");
+  char seed[] = "hello 42\nsecond line\n";
+  check(sync_fn && sync_fn(fake_stream, seed, strlen(seed), 64) == 0,
+        "run391: stringbuf _M_sync adopts bytes");
+  using InitFn = void(TRT_GUEST_ABI*)(void*, void*);
+  auto init_fn = resolve_fn<InitFn>(
+      k_mod,
+      "_ZNSt9basic_iosIcSt11char_traitsIcEE4initEPSt15basic_streambufIcS1_E");
+  if (init_fn) init_fn(fake_ios, fake_stream);
+  using ExtractIntFn = void*(TRT_GUEST_ABI*)(void*, i32*);
+  auto extract_int = resolve_fn<ExtractIntFn>(k_mod, "_ZNSirsERi");
+  // "hello" is not an int: extraction must fail honestly, not invent.
+  i32 iv = 777;
+  check(extract_int && extract_int(fake_ios, &iv) == fake_ios,
+        "run391: istream operator>>(int) returns stream");
+  struct GxxStr { char* ptr; u64 len; union { char buf[16]; u64 cap; }; };
+  GxxStr line{};
+  line.ptr = line.buf;
+  line.len = 0;
+  line.buf[0] = 0;
+  using GetlineFn = void*(TRT_GUEST_ABI*)(void*, GxxStr*, char);
+  auto getline_fn = resolve_fn<GetlineFn>(
+      k_mod,
+      "_ZSt7getlineIcSt11char_traitsIcESaIcEERSt13basic_istreamIT_T0_ES7_"
+      "RNSt7__cxx1112basic_stringIS4_S5_T1_EES4_");
+  check(getline_fn && getline_fn(fake_ios, &line, '\n') == fake_ios &&
+            line.len > 0,
+        "run391: std::getline extracts a real line");
+  // ostream write/insert resolve + vtable data resolves.
+  const char* names[] = {
+      "_ZNKSt5ctypeIcE13_M_widen_initEv", "_ZNSt8ios_baseC2Ev",
+      "_ZNSt8ios_baseD2Ev",
+      "_ZNSt9basic_iosIcSt11char_traitsIcEE5clearESt12_Ios_Iostate",
+      "_ZNSt12__basic_fileIcED1Ev",
+      "_ZNSt13basic_filebufIcSt11char_traitsIcEEC1Ev",
+      "_ZNSt13basic_filebufIcSt11char_traitsIcEED1Ev",
+      "_ZNSt13basic_filebufIcSt11char_traitsIcEE4openEPKcSt13_Ios_Openmode",
+      "_ZNSt13basic_filebufIcSt11char_traitsIcEE5closeEv",
+      "_ZNSt14basic_ifstreamIcSt11char_traitsIcEEC1EPKcSt13_Ios_Openmode",
+      "_ZNSt14basic_ifstreamIcSt11char_traitsIcEED1Ev",
+      "_ZNSt14basic_ofstreamIcSt11char_traitsIcEED1Ev",
+      "_ZNSt7__cxx1118basic_stringstreamIcSt11char_traitsIcESaIcEED1Ev",
+      "_ZNSo5writeEPKcx",
+      "_ZNSolsEPSt15basic_streambufIcSt11char_traitsIcEE", "_ZNSolsEi",
+      "_ZNSo9_M_insertIbEERSoT_", "_ZNSo9_M_insertIdEERSoT_",
+      ("_ZSt16__ostream_insertIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_"
+       "ES6_PKS3_x"),
+      "_ZTVNSt7__cxx1115basic_stringbufIcSt11char_traitsIcESaIcEEE",
+      "_ZTTSt14basic_ifstreamIcSt11char_traitsIcEE",
+      "_ZTTSt14basic_ofstreamIcSt11char_traitsIcEE",
+      "_ZTTNSt7__cxx1118basic_stringstreamIcSt11char_traitsIcESaIcEEE",
+  };
+  bool all = true;
+  for (const char* n : names)
+    all = all && trt_resolve_export(k_mod, n, 0) != nullptr;
+  check(all, "run391: libstdc++ stream/locale/vtable surface resolves");
+  // filebuf open of a missing file fails honestly (nullptr).
+  using OpenFn = void*(TRT_GUEST_ABI*)(void*, const char*, i32);
+  auto open_fn = resolve_fn<OpenFn>(
+      k_mod,
+      "_ZNSt13basic_filebufIcSt11char_traitsIcEE4openEPKcSt13_Ios_Openmode");
+  static char fake_fb[64];
+  memset(fake_fb, 0, sizeof(fake_fb));
+  check(open_fn &&
+            open_fn(fake_fb, "Z:\\tiramisu-run391-nope.txt", 8) == nullptr,
+        "run391: filebuf open missing file -> nullptr");
+}
+
 static void test_run389_wallpaper727_and_onyx_libstdcxx(void) {
   printf("[test_run389] SHGetImageList #727 + OnyxSchool libstdc++ core\n");
   using ShGetImageListFn = i32(TRT_GUEST_ABI*)(int, const void*, void**);
@@ -15646,6 +15739,7 @@ int main(int argc, char** argv) {
   test_run388_wallpaper_and_tlou_fault_surface();
   test_run389_wallpaper727_and_onyx_libstdcxx();
   test_run390_gta_and_thief_surface();
+  test_run391_onyx_libstdcxx_streams();
   test_wine_crt_posix_msix_lane3();
 
   printf("RESULT: %zu passed, %zu failed\n", g_pass, g_fail);
