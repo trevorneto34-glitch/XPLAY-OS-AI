@@ -1,10 +1,12 @@
-# Tiramisu dashboard preview
+# XPLAY OS dashboard preview
 
-This is the standalone dashboard design recovered from the saved Tiramisu
-project export. It includes the controller navigation, library, settings,
-and game and mod views from that export. Preview actions change sample
-data in the browser. The app's live console controls are served by the
-Tiramisu UWP host.
+This is a standalone visual preview of the XPLAY OS controller-first dashboard.
+It uses sample data in the browser and is not connected to the live Xbox host;
+actions in this preview only change local sample state.
+
+The production Xbox Dev Mode application is the native XPLAY OS host under
+`src/host`. The Tiramisu-derived runtime remains an internal compatibility
+engine and is not the product's visual identity.
 
 Run the preview locally with Node.js 22.12 or newer.
 
