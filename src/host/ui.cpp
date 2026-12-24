@@ -1,6 +1,6 @@
-// tiramisu/src/host/ui.cpp
-// Native Direct2D / DirectWrite implementation of the Tiramisu Xbox Series X|S
-// Tiramisu dashboard, controllers, settings, and in-game overlays.
+// XPLAY OS native console shell.
+// Direct2D / DirectWrite presentation layer for the XPLAY OS dashboard,
+// controller navigation, game library, storefronts, tools and overlays.
 #include "ui.h"
 #include <cwchar>
 #include "dashboard_dissolve.h"
@@ -89,7 +89,7 @@ ID2D1SolidColorBrush* g_br_danger = nullptr;    // #E5484D cached danger accent
 ID2D1SolidColorBrush* g_br_focus_glow = nullptr;// rgba(230,222,219,0.24) cached focus ring glow
 ID2D1SolidColorBrush* g_br_modal_dim = nullptr; // rgba(5,6,10,0.74) cached modal scrim
 
-// Steam's Room hardcoded palette (ignores dashboard color theme)
+// XPLAY OS shell palette (independent from the legacy dashboard theme)
 ID2D1SolidColorBrush* g_br_stm_panel = nullptr;     // rgba(23,32,46,0.92)
 ID2D1SolidColorBrush* g_br_stm_panel_hi = nullptr;  // rgba(32,45,64,0.96)
 ID2D1SolidColorBrush* g_br_stm_border = nullptr;    // rgba(102,192,244,0.25)
@@ -105,34 +105,19 @@ ID2D1SolidColorBrush* g_br_stm_scrim = nullptr;     // rgba(10,16,23,0.76)
 ID2D1SolidColorBrush* g_br_stm_track = nullptr;     // rgba(15,23,34,0.85)
 ID2D1SolidColorBrush* g_br_stm_danger = nullptr;    // #d94a4a
 
-// Live theme state (updated by ui_apply_theme_if_dirty)
-int g_applied_theme = -1;
+// The XPLAY OS shell owns its palette. Legacy theme presets no longer recolor
+// the dashboard; the settings/runtime layer remains available independently.
+int g_applied_theme = 1;
 int g_applied_bg_style = -1;
 int g_applied_bg_brightness = -1;
 void ui_apply_theme_if_dirty() {
-  const int preset = motion::theme_index(trt_settings_theme_preset());
-  const int style = trt_settings_bg_style();
-  const int bright = trt_settings_bg_brightness();
-  if (preset == g_applied_theme && style == g_applied_bg_style &&
-      bright == g_applied_bg_brightness) {
-    return;
-  }
-  const trt_theme_def& th = trt_theme_at(preset);
-  if (g_br_accent) {
-    g_br_accent->SetColor(D2D1::ColorF(th.accent[0], th.accent[1], th.accent[2], 1.0f));
-  }
-  if (g_br_accent2) {
-    g_br_accent2->SetColor(D2D1::ColorF(th.accent2[0], th.accent2[1], th.accent2[2], 1.0f));
-  }
-  if (g_br_glass) {
-    g_br_glass->SetColor(D2D1::ColorF(th.glass[0], th.glass[1], th.glass[2], 0.97f));
-  }
-  if (g_br_glass2) {
-    g_br_glass2->SetColor(D2D1::ColorF(th.glass2[0], th.glass2[1], th.glass2[2], 1.0f));
-  }
-  g_applied_theme = preset;
-  g_applied_bg_style = style;
-  g_applied_bg_brightness = bright;
+  if (g_applied_bg_style == 2 && g_applied_bg_brightness == 2) return;
+  if (g_br_accent) g_br_accent->SetColor(D2D1::ColorF(0.16f, 0.72f, 1.0f, 1.0f));
+  if (g_br_accent2) g_br_accent2->SetColor(D2D1::ColorF(0.48f, 0.36f, 1.0f, 1.0f));
+  if (g_br_glass) g_br_glass->SetColor(D2D1::ColorF(0.035f, 0.052f, 0.082f, 0.97f));
+  if (g_br_glass2) g_br_glass2->SetColor(D2D1::ColorF(0.065f, 0.092f, 0.14f, 1.0f));
+  g_applied_bg_style = 2;
+  g_applied_bg_brightness = 2;
 }
 
 // Typography
@@ -770,8 +755,7 @@ void draw_top_specular_rim(float x, float y, float w, float rad, float alpha = 0
 
 void draw_surface(float x, float y, float w, float h, float rad = 12.0f,
                   bool focused = false) {
-  // XPLAY OS console surface: quiet graphite fill, precise edge and a restrained
-  // neon focus treatment. Geometry is shared with hit-testing and is unchanged.
+  // XPLAY OS layered console surface. Geometry remains aligned with existing hitboxes.
   const float r = sc(std::min(rad, 5.0f));
   fill_rrect(x, y, w, h, r, focused ? g_br_stm_panel_hi : g_br_stm_panel);
   stroke_rrect(x, y, w, h, r,
@@ -918,20 +902,20 @@ void draw_clipped_cover(ID2D1Bitmap* bmp, float x, float y, float w, float h, fl
   geom->Release();
 }
 
-// Keep Steam's blue accent on a matte canvas.
+// Every top-level screen starts from the same XPLAY OS midnight canvas.
 void draw_steam_background() {
-  g_ctx->Clear(D2D1::ColorF(0x101114));
+  g_ctx->Clear(D2D1::ColorF(0x080D18));
 }
 
-// Subtle scrim over the optional procedural background.
+// Restrained XPLAY OS ambient lighting; no inherited animated dashboard wallpaper.
 void draw_ambient_background() {
-  if (motion::session.current().effect == motion::classic && trt_settings_bg_style() == 2) return;
+  g_ctx->Clear(D2D1::ColorF(0x080D18));
   const D2D1_GRADIENT_STOP st[3] = {
-      {0.0f, D2D1::ColorF(.03f,.035f,.05f,.74f)},
-      {.55f, D2D1::ColorF(.03f,.035f,.05f,.55f)},
-      {1.0f, D2D1::ColorF(.03f,.035f,.05f,0.f)}};
-  if (auto* brush = position_gradient(g_ambient_scrim, st, {0, 0}, {0, sy(120.0f)}))
-    g_ctx->FillRectangle(D2D1::RectF(0, 0, g_w, sy(120.0f)), brush);
+      {0.0f, D2D1::ColorF(0.035f, 0.10f, 0.19f, 0.58f)},
+      {0.52f, D2D1::ColorF(0.025f, 0.055f, 0.11f, 0.30f)},
+      {1.0f, D2D1::ColorF(0.025f, 0.035f, 0.07f, 0.0f)}};
+  if (auto* brush = position_gradient(g_ambient_scrim, st, {0, 0}, {g_w, sy(420.0f)}))
+    g_ctx->FillRectangle(D2D1::RectF(0, 0, g_w, sy(420.0f)), brush);
 }
 
 // Cache a unit-size outline so resizing and theme changes only affect the draw.
@@ -5559,14 +5543,14 @@ int32_t ui_init(unsigned width, unsigned height, void* d2d_factory_v,
     if (SUCCEEDED(hr)) hr = g_ctx->CreateSolidColorBrush(color, brush);
   };
 
-  create_brush(D2D1::ColorF(.961f,.961f,.969f), &g_br_white);
-  create_brush(D2D1::ColorF(0.843f, 0.925f, 0.659f, 1.0f), &g_br_accent);
-  create_brush(D2D1::ColorF(0.704f, 0.797f, 0.541f, 1.0f), &g_br_accent2);
-  create_brush(D2D1::ColorF(.063f,.067f,.078f), &g_br_ink);
-  create_brush(D2D1::ColorF(.849f,.849f,.87f), &g_br_sub);
-  create_brush(D2D1::ColorF(.685f,.685f,.725f), &g_br_dim);
-  create_brush(D2D1::ColorF(0.110f, 0.118f, 0.149f, 0.86f), &g_br_glass);
-  create_brush(D2D1::ColorF(0.165f, 0.176f, 0.220f, 0.92f), &g_br_glass2);
+  create_brush(D2D1::ColorF(0.96f, 0.98f, 1.0f, 1.0f), &g_br_white);
+  create_brush(D2D1::ColorF(0.16f, 0.72f, 1.0f, 1.0f), &g_br_accent);
+  create_brush(D2D1::ColorF(0.48f, 0.36f, 1.0f, 1.0f), &g_br_accent2);
+  create_brush(D2D1::ColorF(0.025f, 0.035f, 0.060f, 1.0f), &g_br_ink);
+  create_brush(D2D1::ColorF(0.78f, 0.84f, 0.93f, 1.0f), &g_br_sub);
+  create_brush(D2D1::ColorF(0.43f, 0.52f, 0.66f, 1.0f), &g_br_dim);
+  create_brush(D2D1::ColorF(0.035f, 0.052f, 0.082f, 0.96f), &g_br_glass);
+  create_brush(D2D1::ColorF(0.065f, 0.092f, 0.14f, 0.98f), &g_br_glass2);
   create_brush(D2D1::ColorF(1.f,1.f,1.f,.14f), &g_br_border);
   create_brush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.38f), &g_br_border_hi);
   create_brush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.10f), &g_br_pill_bg);
@@ -5581,15 +5565,15 @@ int32_t ui_init(unsigned width, unsigned height, void* d2d_factory_v,
   create_brush(D2D1::ColorF(0.900f, 0.870f, 0.860f, 0.24f), &g_br_focus_glow);
   create_brush(D2D1::ColorF(0.024f, 0.027f, 0.043f, 0.74f), &g_br_modal_dim);
 
-  // Steam's Room hardcoded palette (never overridden by theme presets)
+  // XPLAY OS panel palette (never overridden by user theme presets)
   create_brush(D2D1::ColorF(0.110f, 0.125f, 0.102f, 1.0f), &g_br_stm_panel);
   create_brush(D2D1::ColorF(0.141f, 0.161f, 0.137f, 1.0f), &g_br_stm_panel_hi);
-  create_brush(D2D1::ColorF(102.0f / 255.0f, 192.0f / 255.0f, 244.0f / 255.0f, 0.25f), &g_br_stm_border);
-  create_brush(D2D1::ColorF(26.0f / 255.0f, 159.0f / 255.0f, 1.0f, 1.0f), &g_br_stm_blue);
-  create_brush(D2D1::ColorF(102.0f / 255.0f, 192.0f / 255.0f, 244.0f / 255.0f, 1.0f), &g_br_stm_blue_hi);
-  create_brush(D2D1::ColorF(26.0f / 255.0f, 159.0f / 255.0f, 1.0f, 0.18f), &g_br_stm_blue_dim);
-  create_brush(D2D1::ColorF(76.0f / 255.0f, 107.0f / 255.0f, 34.0f / 255.0f, 1.0f), &g_br_stm_green_bg);
-  create_brush(D2D1::ColorF(164.0f / 255.0f, 208.0f / 255.0f, 7.0f / 255.0f, 1.0f), &g_br_stm_green_txt);
+  create_brush(D2D1::ColorF(0.16f, 0.72f, 1.0f, 0.25f), &g_br_stm_border);
+  create_brush(D2D1::ColorF(0.08f, 0.48f, 0.92f, 1.0f), &g_br_stm_blue);
+  create_brush(D2D1::ColorF(0.24f, 0.78f, 1.0f, 1.0f), &g_br_stm_blue_hi);
+  create_brush(D2D1::ColorF(0.08f, 0.48f, 0.92f, 0.18f), &g_br_stm_blue_dim);
+  create_brush(D2D1::ColorF(0.12f, 0.25f, 0.32f, 1.0f), &g_br_stm_green_bg);
+  create_brush(D2D1::ColorF(0.32f, 0.86f, 0.92f, 1.0f), &g_br_stm_green_txt);
   create_brush(D2D1::ColorF(0.298f, 0.851f, 0.392f, 1.0f), &g_br_stm_online);
   create_brush(D2D1::ColorF(143.0f / 255.0f, 152.0f / 255.0f, 160.0f / 255.0f, 1.0f), &g_br_stm_gray);
   create_brush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f), &g_br_stm_white);
