@@ -241,3 +241,5 @@ jobs:
             wine-msxml6-registry.txt
           if-no-files-found: ignore
           retention-days: 14
+
+# Re-run the full native MSIX pipeline on the corrected integration head.
