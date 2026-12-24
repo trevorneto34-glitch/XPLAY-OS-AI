@@ -233,7 +233,7 @@ jobs:
           # Wine Mono above only supplies .NET compatibility inside Wine; it does
           # not install the native Linux mcs executable required by this script.
           sudo apt-get update
-          sudo apt-get install -y mono-devel
+          sudo apt-get install -y mono-devel mono-utils
           command -v mcs
           mcs --version
           bash third_party/build-fna-stack.sh
