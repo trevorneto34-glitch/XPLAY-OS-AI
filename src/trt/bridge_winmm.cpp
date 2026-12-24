@@ -425,6 +425,20 @@ u32 TRT_GUEST_ABI trt_waveOutGetDevCapsA(u64 dev, void* caps, u32 size) {
 
 u32 TRT_GUEST_ABI trt_joyGetNumDevs(void) { return 0; }
 
+// Run 376: Sven Co-op (svends.exe) names the winmm mixer set + waveOutGetID
+// as os-fallback. There is no legacy mixer device behind the console audio
+// path, so the mixer answers "no device" exactly like midiIn does above --
+// engines probe mixerGetNumDevs and fall back when it is 0. waveOutGetID is
+// real: the one waveOut device is id 0.
+u32 TRT_GUEST_ABI trt_mixerGetNumDevs(void) { return 0; }
+u32 TRT_GUEST_ABI trt_mixerNoDevice(void) { return 6; }  // MMSYSERR_NODRIVER
+u32 TRT_GUEST_ABI trt_waveOutGetID(u64 hwo, u32* dev) {
+  if (hwo != kWaveOutHandle && hwo != 0) return 5;  // MMSYSERR_INVALHANDLE
+  if (dev) *dev = 0;
+  return 0;
+}
+
+
 u32 TRT_GUEST_ABI trt_joyGetPos(u32 uJoyID, void* pji) {
   (void)uJoyID;
   if (!pji) return 11 /* MMSYSERR_INVALPARAM */;
@@ -2302,6 +2316,20 @@ int trt_bridge_register_winmm(void) {
       {"midiInGetDevCapsW", (void*)&trt_midiInGetDevCapsA},
       {"midiInGetErrorTextA", (void*)&trt_midiInGetErrorTextA},
       {"joyGetNumDevs", (void*)&trt_joyGetNumDevs},
+      {"mixerGetNumDevs", (void*)&trt_mixerGetNumDevs},
+      {"mixerOpen", (void*)&trt_mixerNoDevice},
+      {"mixerClose", (void*)&trt_mixerNoDevice},
+      {"mixerGetDevCapsA", (void*)&trt_mixerNoDevice},
+      {"mixerGetDevCapsW", (void*)&trt_mixerNoDevice},
+      {"mixerGetLineInfoA", (void*)&trt_mixerNoDevice},
+      {"mixerGetLineInfoW", (void*)&trt_mixerNoDevice},
+      {"mixerGetLineControlsA", (void*)&trt_mixerNoDevice},
+      {"mixerGetLineControlsW", (void*)&trt_mixerNoDevice},
+      {"mixerGetControlDetailsA", (void*)&trt_mixerNoDevice},
+      {"mixerGetControlDetailsW", (void*)&trt_mixerNoDevice},
+      {"mixerSetControlDetails", (void*)&trt_mixerNoDevice},
+      {"mixerMessage", (void*)&trt_mixerNoDevice},
+      {"waveOutGetID", (void*)&trt_waveOutGetID},
       {"joyGetPos", (void*)&trt_joyGetPos},
       {"joyGetPosEx", (void*)&trt_joyGetPosEx},
       {"joyGetDevCapsA", (void*)&trt_joyGetDevCapsA},

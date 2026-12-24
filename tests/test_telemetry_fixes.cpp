@@ -13668,6 +13668,73 @@ static void test_sweep3_patterns(void) {
           "msvcp120 PE32 _Lockit ctor resolves");
   }
 
+
+  // Run 376: msvcp90.dll (VS2008) - Novetus + Dont Starve Together.
+  {
+    trt_bridge_register_msvcp90();
+    const char* names[] = {
+      "??0?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@XZ",
+      "??0?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@PBD@Z",
+      "?append@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAEAAV12@PBD@Z",
+      "?erase@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAEAAV12@II@Z",
+      "?find@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QBEIPBDII@Z",
+      "??0?$basic_ostringstream@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@H@Z",
+      "?sputn@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QAEHPBDH@Z",
+      "?_Lock@_Mutex@std@@QAEXXZ",
+      "?max@?$numeric_limits@K@std@@SAKXZ",
+      "?_BADOFF@std@@3JB",
+    };
+    bool all = true;
+    for (const char* n : names)
+      all = all && trt_resolve_export("msvcp90.dll", n, 0) != nullptr;
+    check(all, "msvcp90 core imports resolve");
+    using ctor_t = void* (TRT_GUEST_ABI*)(void*, const char*);
+    using append_t = void* (TRT_GUEST_ABI*)(void*, const char*);
+    using cstr_t = const char* (TRT_GUEST_ABI*)(const void*);
+    using dtor_t = void (TRT_GUEST_ABI*)(void*);
+    auto p_ctor = (ctor_t)trt_resolve_export("msvcp90.dll",
+        "??0?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@PBD@Z", 0);
+    auto p_append = (append_t)trt_resolve_export("msvcp90.dll",
+        "?append@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAEAAV12@PBD@Z", 0);
+    auto p_cstr = (cstr_t)trt_resolve_export("msvcp90.dll",
+        "?c_str@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QBEPBDXZ", 0);
+    auto p_dtor = (dtor_t)trt_resolve_export("msvcp90.dll",
+        "??1?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@XZ", 0);
+    if (p_ctor && p_append && p_cstr && p_dtor) {
+      alignas(8) u8 obj[64] = {};
+      p_ctor(obj, "dont_starve_");
+      p_append(obj, "together_0123456789");
+      const char* s = p_cstr(obj);
+      check(s && strcmp(s, "dont_starve_together_0123456789") == 0,
+            "msvcp90 basic_string append crosses SSO boundary");
+      p_dtor(obj);
+    }
+    // ostringstream << int << string, then str()
+    using oss_ctor_t = void* (TRT_GUEST_ABI*)(void*, int);
+    using put_int_t = void* (TRT_GUEST_ABI*)(void*, int);
+    using oss_str_t = void* (TRT_GUEST_ABI*)(void*, void*);
+    auto p_oss = (oss_ctor_t)trt_resolve_export("msvcp90.dll",
+        "??0?$basic_ostringstream@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@H@Z", 0);
+    auto p_put = (put_int_t)trt_resolve_export("msvcp90.dll",
+        "??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV01@H@Z", 0);
+    auto p_str = (oss_str_t)trt_resolve_export("msvcp90.dll",
+        "?str@?$basic_ostringstream@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QBE?AV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@2@XZ", 0);
+    if (p_oss && p_put && p_cstr && p_str && p_dtor) {
+      alignas(8) u8 oss[128] = {};
+      alignas(8) u8 out[64] = {};
+      p_oss(oss, 0);
+      p_put(oss, 376);
+      p_str(oss, out);
+      const char* s = p_cstr(out);
+      check(s && strcmp(s, "376") == 0, "msvcp90 ostringstream str() round-trips");
+      p_dtor(out);
+    }
+    check(trt_resolve_export("winmm.dll", "mixerGetNumDevs", 0) != nullptr &&
+          trt_resolve_export("winmm.dll", "mixerOpen", 0) != nullptr &&
+          trt_resolve_export("winmm.dll", "waveOutGetID", 0) != nullptr,
+          "winmm mixer set + waveOutGetID resolve (Sven Co-op)");
+  }
+
   // 3. uxtheme.dll SetThemeAppProperties / GetThemeAppProperties (FNAF 1/4/Fnac)
   {
     void* p_set = trt_resolve_export("uxtheme.dll", "SetThemeAppProperties", 0);
