@@ -120,7 +120,7 @@ struct host_settings {
   bool mods_enabled = true;            // master toggle for mod overlays
 
   // ---- theme & background ----
-  int theme_preset = 9;                // 0..9, index into the theme table (Neon by default)
+  int theme_preset = 0;                // 0..9, index into the theme table (Champagne by default)
   int bg_style = 0;                    // 0=Waves, 1=Gradient, 2=Solid, 3=Aurora, 4=Starfield, 5=Particles, 6=Plasma, 7=Neon Grid
   int bg_brightness = 100;             // 50..100 percent
   int title_background = 2;            // 0=theme only, 1=short banner, 2=full screen
