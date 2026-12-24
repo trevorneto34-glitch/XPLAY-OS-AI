@@ -8680,6 +8680,8 @@ static uint32_t lookup_ptr_mask(x86_context* ctx, const char* module,
             sym_eq(symbol, "SHGetPathFromIDListW")) P(0x3);
         if (sym_eq(symbol, "SHGetSpecialFolderLocation")) P(0x4);
         if (sym_eq(symbol, "PrivateExtractIconsW")) P(0x31);
+        if (sym_eq(symbol, "SHGetImageList") ||
+            sym_eq(symbol, "#727")) P(0x6);
     }
     if (mod_eq(module, "shlwapi")) {
         if (sym_eq(symbol, "PathFindExtensionA") ||

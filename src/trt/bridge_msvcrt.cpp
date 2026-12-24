@@ -3138,6 +3138,22 @@ static crt_ioinfo_init g_ioinfo_init;
 // not changed -- guest code reading it back sees its own writes).
 static u32 g_fp_control = 0x0008001fu;  // all exceptions masked
 static u32 TRT_GUEST_ABI crt__clearfp(void) { return 0; }
+// run389: _fpreset reinitializes the FP package to its default
+// state (all exceptions masked, round-to-nearest, 64-bit precision
+// control word as stored by crt__controlfp).
+static void TRT_GUEST_ABI crt__fpreset(void) {
+  g_fp_control = 0x0008001fu;
+}
+// run389: _strrev reverses a NUL-terminated string in place and
+// returns it (OnyxSchool msvcrt surface).
+static char* TRT_GUEST_ABI crt__strrev(char* s) {
+  if (!s) return nullptr;
+  size_t n = strlen(s);
+  for (size_t i = 0; i < n / 2; ++i) {
+    char t = s[i]; s[i] = s[n - 1 - i]; s[n - 1 - i] = t;
+  }
+  return s;
+}
 static u32 TRT_GUEST_ABI crt__statusfp(void) { return 0; }
 static u32 TRT_GUEST_ABI crt__controlfp(u32 newval, u32 mask) {
   if (mask) g_fp_control = (g_fp_control & ~mask) | (newval & mask);
@@ -4687,6 +4703,8 @@ const trt_named_fn k_msvcrt_fns[] = {
     {"__winitenv",         (void*)&g_msvcrt_winitenv},
     {"_wenviron",          (void*)&g_msvcrt_wenviron},
     {"_clearfp",           (void*)&crt__clearfp},
+    {"_fpreset",           (void*)&crt__fpreset},
+    {"_strrev",            (void*)&crt__strrev},
     {"_statusfp",          (void*)&crt__statusfp},
     {"_controlfp",         (void*)&crt__controlfp},
     {"_control87",         (void*)&crt__controlfp},
@@ -5523,10 +5541,222 @@ static i32 g_crt_s3_adjust_fdiv = 0;
 
 static void* TRT_GUEST_ABI crt___RTDynamicCast(void* inptr, i32 vf_delta, void* src_type,
                                                void* target_type, i32 is_reference);
+
+// ---- run389: libstdc++-6 / libgcc (OnyxSchool MinGW surface) ------------
+// std::__cxx11::basic_string<char> real layout: { char* _M_p;
+// size_t _M_string_length; union { char _M_buf[16];
+// size_t _M_allocated_capacity; }; } with SSO capacity 15. The core
+// mutators below implement that layout for real over crt_malloc, so a
+// MinGW guest's strings behave exactly as libstdc++ would leave them.
+struct gxx_string {
+  char* ptr;
+  u64 len;
+  union { char buf[16]; u64 cap; };
+};
+static bool gxx_is_local(const gxx_string* s) {
+  return s->ptr == s->buf;
+}
+static u64 gxx_capacity(const gxx_string* s) {
+  return gxx_is_local(s) ? 15 : s->cap;
+}
+static void gxx_ensure(gxx_string* s, u64 need) {
+  if (need <= gxx_capacity(s)) return;
+  u64 cap = gxx_capacity(s) * 2;
+  if (cap < need) cap = need;
+  char* np = (char*)crt_malloc(cap + 1);
+  if (!np) {  // std::bad_alloc has no EH runtime to land in
+    trt_core_log("libstdc++: basic_string allocation failed -> abort");
+    crt_abort();
+  }
+  memcpy(np, s->ptr, (size_t)s->len + 1);
+  if (!gxx_is_local(s)) crt_free(s->ptr);
+  s->ptr = np;
+  s->cap = cap;
+}
+// _M_create(capacity&, old_capacity): allocate capacity+1, growing
+// the request the way libstdc++ does (at least double when growing).
+static char* TRT_GUEST_ABI gxx_string_create(gxx_string* s, u64* capacity,
+                                             u64 old_capacity) {
+  (void)s;
+  u64 want = capacity ? *capacity : 0;
+  if (want > old_capacity && want < old_capacity * 2)
+    want = old_capacity * 2;
+  char* np = (char*)crt_malloc(want + 1);
+  if (!np) {
+    trt_core_log("libstdc++: _M_create allocation failed -> abort");
+    crt_abort();
+  }
+  if (capacity) *capacity = want;
+  return np;
+}
+static void TRT_GUEST_ABI gxx_string_dispose(gxx_string* s) {
+  if (s && !gxx_is_local(s)) crt_free(s->ptr);
+}
+static void TRT_GUEST_ABI gxx_string_move_ctor(gxx_string* s,
+                                               gxx_string* other) {
+  *s = *other;
+  if (gxx_is_local(other)) s->ptr = s->buf;
+  other->ptr = other->buf;
+  other->len = 0;
+  other->buf[0] = 0;
+}
+static gxx_string* TRT_GUEST_ABI gxx_string_assign(gxx_string* s,
+                                                   const gxx_string* other) {
+  if (s != other) {
+    gxx_ensure(s, other->len);
+    memcpy(s->ptr, other->ptr, (size_t)other->len + 1);
+    s->len = other->len;
+  }
+  return s;
+}
+static gxx_string* TRT_GUEST_ABI gxx_string_m_append(gxx_string* s,
+                                                     const char* p, u64 n) {
+  if (!p) n = 0;
+  gxx_ensure(s, s->len + n);
+  if (n) memcpy(s->ptr + s->len, p, (size_t)n);
+  s->len += n;
+  s->ptr[s->len] = 0;
+  return s;
+}
+static gxx_string* TRT_GUEST_ABI gxx_string_append(gxx_string* s,
+                                                   const char* p) {
+  return gxx_string_m_append(s, p, p ? strlen(p) : 0);
+}
+static gxx_string* TRT_GUEST_ABI gxx_string_m_replace(gxx_string* s, u64 pos,
+                                                      u64 len1, const char* p,
+                                                      u64 len2) {
+  if (pos > s->len) pos = s->len;
+  if (len1 > s->len - pos) len1 = s->len - pos;
+  const u64 new_len = s->len - len1 + len2;
+  gxx_ensure(s, new_len);
+  memmove(s->ptr + pos + len2, s->ptr + pos + len1,
+          (size_t)(s->len - pos - len1) + 1);
+  if (len2 && p) memcpy(s->ptr + pos, p, (size_t)len2);
+  s->len = new_len;
+  s->ptr[s->len] = 0;
+  return s;
+}
+static gxx_string* TRT_GUEST_ABI gxx_string_m_erase(gxx_string* s, u64 pos,
+                                                    u64 n) {
+  if (pos > s->len) pos = s->len;
+  if (n > s->len - pos) n = s->len - pos;
+  memmove(s->ptr + pos, s->ptr + pos + n,
+          (size_t)(s->len - pos - n) + 1);
+  s->len -= n;
+  return s;
+}
+static void TRT_GUEST_ABI gxx_string_resize(gxx_string* s, u64 n, char c) {
+  if (n > s->len) {
+    gxx_ensure(s, n);
+    memset(s->ptr + s->len, c, (size_t)(n - s->len));
+  }
+  s->len = n;
+  s->ptr[n] = 0;
+}
+static void TRT_GUEST_ABI gxx_string_reserve(gxx_string* s, u64 n) {
+  gxx_ensure(s, n);
+}
+static u64 TRT_GUEST_ABI gxx_string_find(const gxx_string* s, const char* p,
+                                         u64 pos, u64 n) {
+  if (!p || pos > s->len || n > s->len - pos) return ~0ull;
+  for (u64 i = pos; i + n <= s->len; ++i)
+    if (memcmp(s->ptr + i, p, (size_t)n) == 0) return i;
+  return ~0ull;
+}
+static u64 TRT_GUEST_ABI gxx_string_rfind(const gxx_string* s, const char* p,
+                                          u64 pos, u64 n) {
+  if (!p || n > s->len) return ~0ull;
+  u64 i = s->len - n;
+  if (pos < i) i = pos;
+  for (;;) {
+    if (memcmp(s->ptr + i, p, (size_t)n) == 0) return i;
+    if (i == 0) return ~0ull;
+    --i;
+  }
+}
+// __throw_* / _Unwind_Resume: there is no Itanium EH runtime to catch
+// or resume into, so continuing would corrupt the guest. Terminate
+// with the reason in the log, exactly like an uncaught exception.
+static void TRT_GUEST_ABI gxx_throw_terminate(const char* what) {
+  char line[192];
+  snprintf(line, sizeof(line), "libstdc++: %s -> abort (no EH runtime)",
+           what ? what : "__throw");
+  trt_core_log(line);
+  crt_abort();
+}
+static void TRT_GUEST_ABI gxx_throw_bad_cast(void) {
+  gxx_throw_terminate("__throw_bad_cast");
+}
+static void TRT_GUEST_ABI gxx_throw_logic_error(const char* m) {
+  gxx_throw_terminate(m ? m : "__throw_logic_error");
+}
+static void TRT_GUEST_ABI gxx_throw_length_error(const char* m) {
+  gxx_throw_terminate(m ? m : "__throw_length_error");
+}
+static void TRT_GUEST_ABI gxx_throw_out_of_range(const char* m) {
+  gxx_throw_terminate(m ? m : "__throw_out_of_range");
+}
+static void TRT_GUEST_ABI gxx_throw_invalid_argument(const char* m) {
+  gxx_throw_terminate(m ? m : "__throw_invalid_argument");
+}
+static void TRT_GUEST_ABI gxx_throw_out_of_range_fmt(const char* fmt, ...) {
+  (void)fmt;
+  gxx_throw_terminate("__throw_out_of_range_fmt");
+}
+static void TRT_GUEST_ABI gxx_unwind_resume(void* exc) {
+  (void)exc;
+  gxx_throw_terminate("_Unwind_Resume");
+}
+
 extern "C" int trt_bridge_register_msvcrt(void) {
   trt_set_ucrt_open_osfhandle((void*)&trt_ucrt_open_osfhandle);
   trt_module_register("msvcrt.dll", TRT_ROUTE_BUILTIN, k_msvcrt_fns,
                       (int)(sizeof(k_msvcrt_fns) / sizeof(k_msvcrt_fns[0])));
+  // run389: MinGW C++ runtime modules (OnyxSchool). Only the
+  // basic_string core + throw/unwind terminators are registered;
+  // stream/locale/vtable surface remains unregistered on purpose.
+  static const trt_named_fn k_libstdcxx[] = {
+    {"_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_createERyy",
+     (void*)&gxx_string_create},
+    {"_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE10_M_disposeEv",
+     (void*)&gxx_string_dispose},
+    {"_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1EOS4_",
+     (void*)&gxx_string_move_ctor},
+    {"_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_assignERKS4_",
+     (void*)&gxx_string_assign},
+    {"_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6appendEPKc",
+     (void*)&gxx_string_append},
+    {"_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_appendEPKcy",
+     (void*)&gxx_string_m_append},
+    {"_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE10_M_replaceEyyPKcy",
+     (void*)&gxx_string_m_replace},
+    {"_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE8_M_eraseEyy",
+     (void*)&gxx_string_m_erase},
+    {"_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6resizeEyc",
+     (void*)&gxx_string_resize},
+    {"_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7reserveEy",
+     (void*)&gxx_string_reserve},
+    {"_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4findEPKcyy",
+     (void*)&gxx_string_find},
+    {"_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE5rfindEPKcyy",
+     (void*)&gxx_string_rfind},
+    {"_ZSt16__throw_bad_castv", (void*)&gxx_throw_bad_cast},
+    {"_ZSt19__throw_logic_errorPKc", (void*)&gxx_throw_logic_error},
+    {"_ZSt20__throw_length_errorPKc", (void*)&gxx_throw_length_error},
+    {"_ZSt20__throw_out_of_rangePKc", (void*)&gxx_throw_out_of_range},
+    {"_ZSt24__throw_invalid_argumentPKc",
+     (void*)&gxx_throw_invalid_argument},
+    {"_ZSt24__throw_out_of_range_fmtPKcz",
+     (void*)&gxx_throw_out_of_range_fmt},
+  };
+  trt_module_register("libstdc++-6.dll", TRT_ROUTE_BUILTIN, k_libstdcxx,
+                      (int)(sizeof(k_libstdcxx) / sizeof(k_libstdcxx[0])));
+  static const trt_named_fn k_libgcc[] = {
+    {"_Unwind_Resume", (void*)&gxx_unwind_resume},
+  };
+  trt_module_register("libgcc_s_seh-1.dll", TRT_ROUTE_BUILTIN, k_libgcc,
+                      (int)(sizeof(k_libgcc) / sizeof(k_libgcc[0])));
+
   // VC10's ABI-independent data and initialization surface for PE64.
   // Keep the allocator family together. Do not alias FILE, object layout,
   // C++ exception or exported data symbols to a different CRT generation.

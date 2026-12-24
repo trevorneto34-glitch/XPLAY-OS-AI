@@ -14942,6 +14942,132 @@ static void test_run387_tlou_mf_and_portal_surface(void) {
   }
 }
 
+static void test_run389_wallpaper727_and_onyx_libstdcxx(void) {
+  printf("[test_run389] SHGetImageList #727 + OnyxSchool libstdc++ core\n");
+  using ShGetImageListFn = i32(TRT_GUEST_ABI*)(int, const void*, void**);
+  auto get_image_list =
+      resolve_fn<ShGetImageListFn>("shell32.dll", "SHGetImageList");
+  auto get_image_list_ord =
+      resolve_fn<ShGetImageListFn>("shell32.dll", "#727");
+  check(get_image_list && get_image_list_ord &&
+            get_image_list == get_image_list_ord,
+        "run389: shell32 SHGetImageList resolves by name and #727");
+  void* ppv = (void*)0xBAD;
+  check(get_image_list &&
+            get_image_list(0, nullptr, &ppv) == (i32)0x80004001 &&
+            ppv == nullptr,
+        "run389: SHGetImageList honest E_NOTIMPL, ppv nulled");
+  check(get_image_list &&
+            get_image_list(0, nullptr, nullptr) == (i32)0x80004003,
+        "run389: SHGetImageList null ppv E_POINTER");
+
+  using StrrevFn = char*(TRT_GUEST_ABI*)(char*);
+  auto strrev_fn = resolve_fn<StrrevFn>("msvcrt.dll", "_strrev");
+  char rev_buf[] = "abcdef";
+  check(strrev_fn && strrev_fn(rev_buf) == rev_buf &&
+            strcmp(rev_buf, "fedcba") == 0 && strrev_fn(nullptr) == nullptr,
+        "run389: msvcrt _strrev reverses in place");
+  check(trt_resolve_export("msvcrt.dll", "_fpreset", 0) != nullptr,
+        "run389: msvcrt _fpreset resolves");
+
+  // __cxx11 basic_string layout exercised end to end.
+  struct GxxStr { char* ptr; u64 len; union { char buf[16]; u64 cap; }; };
+  const char* k_mod = "libstdc++-6.dll";
+  using AppendFn = GxxStr*(TRT_GUEST_ABI*)(GxxStr*, const char*);
+  using MAppendFn = GxxStr*(TRT_GUEST_ABI*)(GxxStr*, const char*, u64);
+  using ResizeFn = void(TRT_GUEST_ABI*)(GxxStr*, u64, char);
+  using EraseFn = GxxStr*(TRT_GUEST_ABI*)(GxxStr*, u64, u64);
+  using ReplaceFn = GxxStr*(TRT_GUEST_ABI*)(GxxStr*, u64, u64, const char*,
+                                            u64);
+  using FindFn = u64(TRT_GUEST_ABI*)(const GxxStr*, const char*, u64, u64);
+  using AssignFn = GxxStr*(TRT_GUEST_ABI*)(GxxStr*, const GxxStr*);
+  using MoveFn = void(TRT_GUEST_ABI*)(GxxStr*, GxxStr*);
+  using DisposeFn = void(TRT_GUEST_ABI*)(GxxStr*);
+  using ReserveFn = void(TRT_GUEST_ABI*)(GxxStr*, u64);
+  using CreateFn = char*(TRT_GUEST_ABI*)(GxxStr*, u64*, u64);
+  const char* k_pfx = "_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE";
+  char sym[160];
+  auto resolve_gxx = [&](const char* suffix) {
+    snprintf(sym, sizeof(sym), "%s%s", k_pfx, suffix);
+    return trt_resolve_export(k_mod, sym, 0);
+  };
+  auto append_fn = (AppendFn)resolve_gxx("6appendEPKc");
+  auto m_append_fn = (MAppendFn)resolve_gxx("9_M_appendEPKcy");
+  auto resize_fn = (ResizeFn)resolve_gxx("6resizeEyc");
+  auto erase_fn = (EraseFn)resolve_gxx("8_M_eraseEyy");
+  auto replace_fn = (ReplaceFn)resolve_gxx("10_M_replaceEyyPKcy");
+  auto assign_fn = (AssignFn)resolve_gxx("9_M_assignERKS4_");
+  auto move_fn = (MoveFn)resolve_gxx("C1EOS4_");
+  auto dispose_fn = (DisposeFn)resolve_gxx("10_M_disposeEv");
+  auto reserve_fn = (ReserveFn)resolve_gxx("7reserveEy");
+  auto create_fn = (CreateFn)resolve_gxx("9_M_createERyy");
+  auto find_fn = (FindFn)trt_resolve_export(
+      k_mod,
+      "_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4findEPKcyy", 0);
+  auto rfind_fn = (FindFn)trt_resolve_export(
+      k_mod,
+      "_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE5rfindEPKcyy", 0);
+  check(append_fn && m_append_fn && resize_fn && erase_fn && replace_fn &&
+            assign_fn && move_fn && dispose_fn && reserve_fn && create_fn &&
+            find_fn && rfind_fn,
+        "run389: libstdc++ basic_string core resolves");
+  GxxStr s{};
+  s.ptr = s.buf; s.len = 0; s.buf[0] = 0;
+  check(append_fn && append_fn(&s, "hello") == &s && s.len == 5 &&
+            s.ptr == s.buf && strcmp(s.ptr, "hello") == 0,
+        "run389: basic_string SSO append stays local");
+  check(m_append_fn && m_append_fn(&s, " world, this is long", 20) &&
+            s.len == 25 && s.ptr != s.buf && s.cap >= 25 &&
+            strcmp(s.ptr, "hello world, this is long") == 0,
+        "run389: basic_string heap append grows past SSO");
+  check(find_fn && find_fn(&s, "world", 0, 5) == 6 &&
+            find_fn(&s, "nope", 0, 4) == ~0ull &&
+            rfind_fn && rfind_fn(&s, "l", 25, 1) == 21,
+        "run389: basic_string find/rfind");
+  check(replace_fn && replace_fn(&s, 6, 5, "there", 5) &&
+            strcmp(s.ptr, "hello there, this is long") == 0,
+        "run389: basic_string _M_replace");
+  check(erase_fn && erase_fn(&s, 4, 21) && s.len == 4 &&
+            strcmp(s.ptr, "hell") == 0,
+        "run389: basic_string _M_erase");
+  check(resize_fn && (resize_fn(&s, 8, 'o'), s.len == 8 &&
+                      strcmp(s.ptr, "helloooo") == 0),
+        "run389: basic_string resize fills");
+  GxxStr t{};
+  t.ptr = t.buf; t.len = 0; t.buf[0] = 0;
+  check(assign_fn && assign_fn(&t, &s) == &t &&
+            strcmp(t.ptr, "helloooo") == 0 && t.ptr == t.buf,
+        "run389: basic_string _M_assign copies into SSO");
+  GxxStr u{};
+  check(move_fn && (move_fn(&u, &s), u.len == 8 &&
+                    strcmp(u.ptr, "helloooo") == 0 && s.len == 0 &&
+                    s.ptr == s.buf),
+        "run389: basic_string move ctor steals and empties source");
+  u64 want_cap = 40;
+  char* created = create_fn ? create_fn(&u, &want_cap, 15) : nullptr;
+  check(created && want_cap >= 40,
+        "run389: basic_string _M_create allocates requested capacity");
+  if (created) {
+    auto free_fn = resolve_fn<void(TRT_GUEST_ABI*)(void*)>("msvcrt.dll",
+                                                           "free");
+    if (free_fn) free_fn(created);
+  }
+  if (reserve_fn) reserve_fn(&t, 64);
+  check(t.cap >= 64 && strcmp(t.ptr, "helloooo") == 0,
+        "run389: basic_string reserve keeps contents");
+  if (dispose_fn) { dispose_fn(&u); dispose_fn(&t); }
+  check(trt_resolve_export(k_mod, "_ZSt16__throw_bad_castv", 0) &&
+            trt_resolve_export(k_mod, "_ZSt19__throw_logic_errorPKc", 0) &&
+            trt_resolve_export(k_mod, "_ZSt20__throw_length_errorPKc", 0) &&
+            trt_resolve_export(k_mod, "_ZSt20__throw_out_of_rangePKc", 0) &&
+            trt_resolve_export(k_mod,
+                               "_ZSt24__throw_invalid_argumentPKc", 0) &&
+            trt_resolve_export(k_mod,
+                               "_ZSt24__throw_out_of_range_fmtPKcz", 0) &&
+            trt_resolve_export("libgcc_s_seh-1.dll", "_Unwind_Resume", 0),
+        "run389: __throw_*/_Unwind_Resume resolve (terminate, not called)");
+}
+
 static void test_run388_wallpaper_and_tlou_fault_surface(void) {
   printf("[test_run388] Wallpaper named surface + TLOU fault resolves\n");
   // ACL: InitializeAcl -> IsValidAcl true; AddMandatoryAce appends a
@@ -15449,6 +15575,7 @@ int main(int argc, char** argv) {
   test_run374_keyboard_calendar();
   test_run387_tlou_mf_and_portal_surface();
   test_run388_wallpaper_and_tlou_fault_surface();
+  test_run389_wallpaper727_and_onyx_libstdcxx();
   test_wine_crt_posix_msix_lane3();
 
   printf("RESULT: %zu passed, %zu failed\n", g_pass, g_fail);
