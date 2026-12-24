@@ -229,7 +229,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # FNA's UWP layout builder invokes the Mono C# compiler (mcs).
+          # Wine Mono above only supplies .NET compatibility inside Wine; it does
+          # not install the native Linux mcs executable required by this script.
+          sudo apt-get update
+          sudo apt-get install -y mono-devel
           command -v mcs
+          mcs --version
           bash third_party/build-fna-stack.sh
           test -s third_party/fna/out/Microsoft.Xna.Framework.dll
           test -s third_party/fna/out/Microsoft.Xna.Framework.Graphics.dll
