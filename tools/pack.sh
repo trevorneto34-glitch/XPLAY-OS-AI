@@ -35,10 +35,10 @@ if [[ "$spoof" == "1" || "$spoof" == "true" ]]; then
   cert_label="Edge identity (KBM edition)"
 else
   spoof=0
-  pkg_name="Tiramisu"
-  cert_prefix="$out/dev"
-  cert_subj="/CN=TiramisuDev"
-  cert_label="Xan.Tiramisu"
+  pkg_name="XPLAY-OS"
+  cert_prefix="$out/xplay-dev"
+  cert_subj="/CN=CloudPlayX"
+  cert_label="XPLAY OS"
 fi
 
 [[ -x "$out/layout/tiramisu.exe" ]] || { echo "ERROR: run build-host.sh first" >&2; exit 2; }
@@ -131,9 +131,9 @@ if [[ "$spoof" == "1" ]]; then
   python3 tools/edge_spoof.py --check "/tmp/msix-rt.$$/AppxManifest.xml" \
     || { echo "FATAL: packed manifest lost the Edge identity" >&2; exit 4; }
 else
-  grep -q 'Name="Xan.Tiramisu"' "/tmp/msix-rt.$$/AppxManifest.xml" \
+  grep -q 'Name="XPLAYOS"' "/tmp/msix-rt.$$/AppxManifest.xml" \
     || { echo "FATAL: packed manifest lost the public identity" >&2; exit 4; }
-  grep -q 'Publisher="CN=TiramisuDev"' "/tmp/msix-rt.$$/AppxManifest.xml" \
+  grep -q 'Publisher="CN=CloudPlayX"' "/tmp/msix-rt.$$/AppxManifest.xml" \
     || { echo "FATAL: packed manifest lost the public publisher" >&2; exit 4; }
 fi
 [[ -f "/tmp/msix-rt.$$/guest_hello.exe" ]] \
