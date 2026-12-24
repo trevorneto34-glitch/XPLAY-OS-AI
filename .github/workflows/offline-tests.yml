@@ -2,7 +2,7 @@ name: XPLAY OS AI - Offline Tests
 
 on:
   push:
-    branches: [master]
+    branches: [master, integration/xplay-os-shell]
   pull_request:
     branches: [master]
   workflow_dispatch:
