@@ -1113,7 +1113,7 @@ nav_layout get_nav_layout() {
 
   // Fixed island matching the Home right column [right_x, right_x + right_w]
   n.island_x = cols.right_x;
-  n.island_y = n.nav_y;
+  n.island_y = sy(26.0f);  // Status island stays in the top-right header.
   n.island_w = cols.right_w;
   n.island_h = n.nav_h;
   n.end_pad = sx(15.0f);
