@@ -755,22 +755,28 @@ void draw_top_specular_rim(float x, float y, float w, float rad, float alpha = 0
 
 void draw_surface(float x, float y, float w, float h, float rad = 12.0f,
                   bool focused = false) {
-  // XPLAY OS layered console surface. Geometry remains aligned with existing hitboxes.
-  const float r = sc(std::min(rad, 14.0f));
+  // XPLAY OS neon glass surface shared by pages, dialogs and overlays.
+  const float r = sc(std::min(rad, 18.0f));
+  if (focused)
+    stroke_rrect(x - sc(3.0f), y - sc(3.0f), w + sc(6.0f), h + sc(6.0f),
+                 r + sc(3.0f), g_br_stm_blue_hi, sc(3.0f));
   fill_rrect(x, y, w, h, r, focused ? g_br_stm_panel_hi : g_br_stm_panel);
   stroke_rrect(x, y, w, h, r,
                focused ? g_br_stm_blue_hi : g_br_stm_border,
-               focused ? sc(2.0f) : sc(1.0f));
-  if (focused) {
-    fill_rrect(x + sc(2.0f), y + sy(10.0f), sc(3.0f),
-               std::max(sc(8.0f), h - sy(20.0f)), sc(1.5f), g_br_accent);
-  }
+               focused ? sc(2.4f) : sc(1.15f));
+  draw_top_specular_rim(x, y, w, r, focused ? 0.42f : 0.20f);
+  if (focused)
+    fill_rrect(x + sc(3.0f), y + sy(12.0f), sc(4.0f),
+               std::max(sc(8.0f), h - sy(24.0f)), sc(2.0f), g_br_accent);
 }
 
 void draw_primary_control(float x, float y, float w, float h) {
-  const float r = std::min(sc(12.0f), h * .5f);
+  const float r = std::min(sc(14.0f), h * .5f);
+  stroke_rrect(x - sc(2.0f), y - sc(2.0f), w + sc(4.0f), h + sc(4.0f),
+               r + sc(2.0f), g_br_stm_blue_hi, sc(2.0f));
   fill_rrect(x, y, w, h, r, g_br_stm_blue);
-  stroke_rrect(x, y, w, h, r, g_br_stm_blue_hi, sc(1.0f));
+  stroke_rrect(x, y, w, h, r, g_br_stm_blue_hi, sc(1.5f));
+  draw_top_specular_rim(x, y, w, r, 0.48f);
 }
 
 // Crisp Xbox Controller face button badge (ONLY drawn when controller active!)
@@ -1640,11 +1646,11 @@ void draw_home_screen() {
       const float hx = sx(500.0f), hy = sy(104.0f);
       const float hw = std::max(sx(320.0f), g_w - hx - sx(36.0f));
       const float hh = sy(360.0f);
-      draw_clipped_cover(hero, hx, hy, hw, hh, sc(5.0f), 0.90f);
+      draw_clipped_cover(hero, hx, hy, hw, hh, sc(18.0f), 0.96f);
       const D2D1_GRADIENT_STOP fade[3] = {
-          {0.0f, D2D1::ColorF(0.025f, 0.035f, 0.055f, 0.98f)},
-          {0.48f, D2D1::ColorF(0.025f, 0.035f, 0.055f, 0.66f)},
-          {1.0f, D2D1::ColorF(0.025f, 0.035f, 0.055f, 0.04f)}};
+          {0.0f, D2D1::ColorF(0.035f, 0.012f, 0.075f, 0.99f)},
+          {0.48f, D2D1::ColorF(0.035f, 0.012f, 0.075f, 0.72f)},
+          {1.0f, D2D1::ColorF(0.035f, 0.012f, 0.075f, 0.06f)}};
       if (auto* b = position_gradient(g_ambient_scrim, fade,
                                       {hx, hy}, {hx + hw, hy}))
         g_ctx->FillRectangle(D2D1::RectF(hx, hy, hx + hw, hy + hh), b);
@@ -1752,8 +1758,9 @@ void draw_home_screen() {
         const auto& item = picks[i];
         queue_steam_item_art(item.app_id, item.title, {}, false);
         const float cx = px + i * (cell + gap);
-        fill_rrect(cx, cy, cell, ch, sc(4.0f), g_br_stm_panel);
-        stroke_rrect(cx, cy, cell, ch, sc(4.0f), g_br_stm_border, sc(1.0f));
+        fill_rrect(cx, cy, cell, ch, sc(12.0f), g_br_stm_panel);
+        stroke_rrect(cx, cy, cell, ch, sc(12.0f), g_br_stm_border, sc(1.2f));
+        draw_top_specular_rim(cx, cy, cell, sc(12.0f), 0.22f);
         const float art_x = cx + sx(5.0f), art_y = cy + sy(5.0f);
         const float art_w = std::min(sx(72.0f), cell * .40f);
         const float art_h = ch - sy(10.0f);
@@ -6399,7 +6406,8 @@ static void draw_overlay() {
                                               D2D1::Point2F(g_w * 0.5f, g_h * 0.5f)));
 
   draw_surface(L.px, L.py, L.pw, L.ph, 26.0f, false);
-  stroke_rrect(L.px, L.py, L.pw, L.ph, sc(26.0f), g_br_accent, sc(1.6f));
+  stroke_rrect(L.px - sc(3.0f), L.py - sc(3.0f), L.pw + sc(6.0f), L.ph + sc(6.0f), sc(29.0f), g_br_stm_blue_hi, sc(3.0f));
+  stroke_rrect(L.px, L.py, L.pw, L.ph, sc(26.0f), g_br_accent, sc(1.8f));
 
   // Header: game name (left), guest FPS (right), session clock (subline).
   const std::wstring gname =
