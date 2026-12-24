@@ -2169,6 +2169,9 @@ int main(int argc, char** argv) {
             pfn_vkUpdateDescriptorSets(dev, 4, writes, 0, nullptr);
             pfn_vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipes[pipe_idx]);
             pfn_vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_layout, 0, 1, &dsets[di], 0, nullptr);
+            fprintf(stderr, "[tfx_fg_vk] dispatch=%u pipeline=%d groups=%u,%u,%u\\n",
+                    di, pipe_idx, gx, gy, gz);
+            fflush(stderr);
             pfn_vkCmdDispatch(cmd, gx, gy, gz);
             mem_barrier();
           };
@@ -2307,8 +2310,12 @@ int main(int argc, char** argv) {
           pfn_vkEndCommandBuffer(cmd);
 
           VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, 0, nullptr, nullptr, 1, &cmd, 0, nullptr};
+          fprintf(stderr, "[tfx_fg_vk] submit+wait begin dispatches=%u\\n", ds_cursor);
+          fflush(stderr);
           pfn_vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE);
           pfn_vkQueueWaitIdle(queue);
+          fprintf(stderr, "[tfx_fg_vk] submit+wait complete\\n");
+          fflush(stderr);
           out_px.resize(img_bytes);
           memcpy(out_px.data(), stg_out.mapped, img_bytes);
         };
