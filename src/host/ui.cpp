@@ -20,7 +20,6 @@
 #include "steam_client.h"
 #include "telemetry.h"
 #include "webxfer.h"
-#include "tiramisu_mascot.h"
 #include "ui_sfx.h"
 
 #include <algorithm>
@@ -148,7 +147,6 @@ IDWriteTextFormat* g_f_mono = nullptr;    // 13.5pt Consolas
 IDWriteTextFormat* g_f_btn = nullptr;     // 13pt Bold centered
 
 // The top-right logo and game artwork use device-owned bitmaps.
-ID2D1Bitmap* g_logo_bmp = nullptr;
 winrt::com_ptr<ID2D1Bitmap> g_dissolve_atlas;
 struct gpu_cover {
   ID2D1Bitmap* bmp = nullptr;
@@ -5628,10 +5626,6 @@ int32_t ui_init(unsigned width, unsigned height, void* d2d_factory_v,
     return hr;
   }
   ui_apply_theme_if_dirty();
-  const auto logo_properties = D2D1::BitmapProperties(
-      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-  g_ctx->CreateBitmap(D2D1::SizeU(k_mascot_w, k_mascot_h), k_mascot_bgra,
-                      k_mascot_w * 4, logo_properties, &g_logo_bmp);
   const auto ink = g_br_ink->GetColor();
   const auto byte = [](float channel) { return static_cast<uint32_t>(channel * 255 + .5f); };
   const uint32_t bgra = byte(ink.b * ink.a) | (byte(ink.g * ink.a) << 8) |
@@ -5673,7 +5667,6 @@ void ui_shutdown() {
   rel(g_boot_bmp);
   g_boot_frame_ver = 0;
   std::vector<uint8_t>().swap(g_boot_upload);
-  rel(g_logo_bmp);
   g_dissolve_atlas = nullptr;
   g_dashboard_text.clear();
   g_specular_rim = g_cover_scrim = g_ambient_scrim = nullptr;
