@@ -6668,6 +6668,60 @@ static void test_forwarded_ordinal_export(const trt_backend* be) {
         "fwd-ord: zero-ordinal forwarder 'wsock32.#0' is rejected");
 }
 
+static void test_unsorted_export_names(const trt_backend* be) {
+  // Gravity Circuit (run394): luaJIT_BC_* probes against the fused LOVE
+  // exe all missed. Export name tables from fused/toolchain-generated
+  // images are not always strcmp-sorted; find_export must still resolve
+  // every present name (slash names included), and a malformed
+  // AddressOfNames outside the image must fail clean, not host-AV.
+  std::vector<u8> buf;
+  init_minimal_pe64(buf, 0x2000);
+  auto* nt = reinterpret_cast<trt_nt_headers64*>(buf.data() + 0x80);
+  const u32 ed_rva = 0x1000;
+  nt->optional_header.directories[TRT_PE_DIR_EXPORT] = {ed_rva, 0x200};
+  auto wr32 = [&](u32 rva, u32 v) { memcpy(buf.data() + rva, &v, 4); };
+  auto wr16 = [&](u32 rva, u16 v) { memcpy(buf.data() + rva, &v, 2); };
+  const char* names[4] = {"luaJIT_BC_window", "luaJIT_BC_conf",
+                          "luaJIT_BC_demo/demoFlags",
+                          "luaJIT_BC_BUILD_INFORMATION"};
+  wr32(ed_rva + 16, 1);
+  wr32(ed_rva + 20, 4);
+  wr32(ed_rva + 24, 4);
+  wr32(ed_rva + 28, 0x1040);
+  wr32(ed_rva + 32, 0x1050);
+  wr32(ed_rva + 36, 0x1060);
+  for (u32 i = 0; i < 4; ++i) {
+    wr32(0x1040 + i * 4, 0x1300 + i * 0x10);
+    const u32 name_rva = 0x1400 + i * 0x40;
+    memcpy(buf.data() + name_rva, names[i], strlen(names[i]) + 1);
+    wr32(0x1050 + i * 4, name_rva);
+    wr16(0x1060 + i * 2, (u16)i);
+  }
+  trt_resolver rs{};
+  trt_resolver_default(&rs);
+  trt_image* img = nullptr;
+  check(trt_map_pe(be, &rs, buf.data(), buf.size(), &img) == TRT_OK && img,
+        "unsorted-exports: fixture maps");
+  if (!img) return;
+  bool all = true;
+  for (u32 i = 0; i < 4; ++i) {
+    void* fn = trt_pe_find_export(be, trt_runtime_export_resolver(), img,
+                                  names[i], 0);
+    if (fn != (void*)(img->base + 0x1300 + i * 0x10)) all = false;
+  }
+  check(all, "unsorted-exports: every luaJIT_BC_* name resolves despite order");
+  check(trt_pe_find_export(be, trt_runtime_export_resolver(), img,
+                           "luaJIT_BC_absent", 0) == nullptr,
+        "unsorted-exports: absent name still misses cleanly");
+  // Malformed: AddressOfNames pointing outside the image.
+  wr32(ed_rva + 32, 0x7fff0000u);
+  memcpy(img->base + ed_rva + 32, buf.data() + ed_rva + 32, 4);
+  check(trt_pe_find_export(be, trt_runtime_export_resolver(), img,
+                           "luaJIT_BC_conf", 0) == nullptr &&
+            trt_pe_has_export(img, "luaJIT_BC_conf") == 0,
+        "unsorted-exports: out-of-image AddressOfNames rejected, no crash");
+}
+
 static void test_unknown_handle_proc_and_ldr_logs(const trt_backend* be) {
   auto proc = resolve_fn<void*(TRT_STDCALL*)(void*, const char*)>(
       "kernel32.dll", "GetProcAddress");
@@ -15595,6 +15649,7 @@ int main(int argc, char** argv) {
   test_delay_import_handle_binding(&be);
   test_ci_image_binding(&be);
   test_forwarded_ordinal_export(&be);
+  test_unsorted_export_names(&be);
   test_unknown_handle_proc_and_ldr_logs(&be);
   test_e127_exit_diag_and_mono();
   test_undertale_msvcrt_ci();

@@ -1786,9 +1786,15 @@ static int map_pe_for_dll(const trt_backend* be, const trt_resolver* rs,
     base = be->alloc((size_t)size_of_image, 0);
     if (base) logf_be(be, "trt: preferred base unavailable, relocated");
   }
-  if (!base)
-    return fail(&img, be, can_relocate ? TRT_ERR_ALLOC : TRT_ERR_NO_BASE,
-                "VirtualAlloc/map failed");
+  if (!base) {
+    // Class of 09 / DELTARUNE (6 mapfail:NO_BASE records): the bare detail
+    // named no addresses, so telemetry could not say whether the preferred
+    // base was occupied or unusable. Carry pref/size in the detail.
+    char d[128];
+    snprintf(d, sizeof(d), "VirtualAlloc/map failed pref=0x%llx size=0x%llx",
+             (unsigned long long)preferred, (unsigned long long)size_of_image);
+    return fail(&img, be, can_relocate ? TRT_ERR_ALLOC : TRT_ERR_NO_BASE, d);
+  }
   // the image is real committed memory: charge SizeOfImage (commit + VA)
   // to the guest budget; a refusal releases the reservation and fails the
   // load with a named budget error instead of an uncharged image
@@ -1860,8 +1866,15 @@ static int map_pe_for_dll(const trt_backend* be, const trt_resolver* rs,
 
   // ---- 5. relocations (only when loaded off preferred base) ----
   if (delta != 0) {
-    if (!can_relocate)
-      return fail(&img, be, TRT_ERR_NO_BASE, "delta != 0 and no reloc directory");
+    if (!can_relocate) {
+      char d[160];
+      snprintf(d, sizeof(d),
+               "delta != 0 and no reloc directory pref=0x%llx got=0x%llx size=0x%llx",
+               (unsigned long long)preferred,
+               (unsigned long long)(uintptr_t)img.base,
+               (unsigned long long)size_of_image);
+      return fail(&img, be, TRT_ERR_NO_BASE, d);
+    }
     if (!has_relocs) {
       logf_be(be, "trt: dynamic-base image has empty .reloc (0 fixups); relocated");
     } else {
@@ -2457,8 +2470,13 @@ extern "C" int trt_map_pe32(const trt_backend* be, const trt_resolver* rs,
 
   // ---- 5. relocations (only when the guest base differs from preferred) ----
   if (delta32 != 0) {
-    if (!can_relocate)
-      return fail(&img, be, TRT_ERR_NO_BASE, "guest delta != 0 and no reloc directory");
+    if (!can_relocate) {
+      char d[160];
+      snprintf(d, sizeof(d),
+               "guest delta != 0 and no reloc directory pref=0x%x got=0x%x size=0x%llx",
+               preferred32, guest_base, (unsigned long long)size_of_image);
+      return fail(&img, be, TRT_ERR_NO_BASE, d);
+    }
     if (!has_relocs) {
       logf_be(be, "trt: PE32 dynamic-base image has empty .reloc (0 fixups); relocated");
     } else {
