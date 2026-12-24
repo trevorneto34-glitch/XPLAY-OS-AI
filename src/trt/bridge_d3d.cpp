@@ -2265,7 +2265,7 @@ int TRT_GUEST_ABI fake_sc_GetFullscreenDesc(void* self, void* fdesc) {
   auto* desc = static_cast<u32*>(fdesc);
   memset(desc, 0, 5 * sizeof(*desc));
   desc[0] = 60; desc[1] = 1;  // RefreshRate: the only advertised mode
-  desc[4] = 1;  // Windowed = TRUE
+  desc[4] = 1;  // Windowed follows RefreshRate, ScanlineOrdering, and Scaling
   return 0;
 }
 int TRT_GUEST_ABI fake_sc_GetHwnd(void* self, void** hwnd) {
