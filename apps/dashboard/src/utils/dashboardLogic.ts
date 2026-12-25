@@ -1,4 +1,4 @@
-export type NavTabId = 'home' | 'library' | 'mods' | 'tools' | 'settings';
+export type NavTabId = 'home' | 'library' | 'gamesources' | 'mods' | 'tools' | 'settings';
 export type ConsoleProfile = 'Xbox Series X' | 'Xbox Series S';
 export type StorageLocation = 'Internal NVMe (E:\\)' | 'External USB 3.2 (D:\\)';
 
