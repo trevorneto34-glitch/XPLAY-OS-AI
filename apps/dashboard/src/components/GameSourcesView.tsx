@@ -19,12 +19,37 @@ export function GameSourcesView() {
   const [jsonText, setJsonText] = useState(() => JSON.stringify({ version: 1, sources: DEFAULT_SOURCES }, null, 2));
   const [message, setMessage] = useState('As preferências desta prévia ficam salvas neste navegador.');
   const [showEditor, setShowEditor] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const jsonError = useMemo(() => { try { const v = JSON.parse(jsonText); if (!v || !Array.isArray(v.sources)) return 'O JSON precisa conter uma lista "sources".'; return ''; } catch (e) { return e instanceof Error ? e.message : 'JSON inválido'; } }, [jsonText]);
 
   const persist = (next: Source[]) => { setSources(next); try { localStorage.setItem(KEY, JSON.stringify(next)); setMessage('Fontes salvas nesta prévia.'); } catch { setMessage('Não foi possível salvar neste navegador.'); } };
   const toggle = (id: string) => persist(sources.map(s => s.id === id ? { ...s, enabled: !s.enabled } : s));
   const updateUrl = (id: string, url: string) => setSources(current => current.map(s => s.id === id ? { ...s, url } : s));
   const addJson = () => { const id = 'json-' + Date.now(); persist([...sources, { id, name: 'Nova fonte JSON', type: 'json', enabled: false, url: '', description: 'Fonte adicionada pelo usuário' }]); };
+  const syncToConsole = async () => {
+    if (jsonError) { setMessage(jsonError); return; }
+    setSyncing(true);
+    try {
+      const parsed = JSON.parse(jsonText) as { version?: number; sources: Source[] };
+      if (!parsed.sources.every(s => s && typeof s.id === 'string' && typeof s.name === 'string' && ['json','folder','store'].includes(s.type) && typeof s.enabled === 'boolean' && typeof s.url === 'string')) {
+        setMessage('Estrutura inválida: cada fonte precisa de id, name, type, enabled e url.');
+        return;
+      }
+      const response = await fetch('/api/game-sources', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version: parsed.version ?? 1, sources: parsed.sources }),
+      });
+      if (!response.ok) throw new Error(await response.text() || ('HTTP ' + response.status));
+      persist(parsed.sources);
+      setMessage('Configuração enviada ao Xbox e biblioteca atualizada. Apenas fontes folder com caminho local são lidas pelo scanner nativo.');
+    } catch (error) {
+      setMessage('Não foi possível enviar ao Xbox: ' + (error instanceof Error ? error.message : 'falha de conexão'));
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   const importJson = () => {
     if (jsonError) { setMessage(jsonError); return; }
     const parsed = JSON.parse(jsonText) as { sources: Source[] };
@@ -37,7 +62,7 @@ export function GameSourcesView() {
       <div><p className="text-xs font-mono uppercase tracking-widest text-violet-300">XPLAY OS · GAME SOURCES</p><h1 className="text-3xl font-semibold mt-1">Fontes de jogos</h1><p className="text-sm text-white/60 mt-2">Organize catálogos e caminhos de jogos em um só lugar.</p></div>
       <div className="flex gap-2"><button className="control control--icon" onClick={() => setShowEditor(v => !v)}><span>JSON</span></button><button className="control control--primary" onClick={addJson}><Plus size={16}/> Adicionar fonte</button></div>
     </div>
-    <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4 text-sm text-amber-200">Prévia de configuração: ativar uma fonte aqui ainda não conecta Steam/Epic/GOG ao runtime Tiramisu. A integração nativa exige implementar o leitor e o resolvedor de caminhos no host.</div>
+    <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4 text-sm text-amber-200">A sincronização envia este JSON ao Xbox. O scanner nativo lê fontes habilitadas do tipo folder com caminho local; catálogos Steam/Epic/GOG ainda não são conectados ao runtime.</div>
     <div className="grid gap-3 md:grid-cols-2">
       {sources.map(source => <article key={source.id} className="rounded-xl border border-white/10 bg-white/[0.035] p-4 space-y-3">
         <div className="flex items-center justify-between gap-3"><div><h2 className="font-semibold">{source.name}</h2><p className="text-xs text-white/50">{source.type.toUpperCase()} · {source.id}</p></div><button onClick={() => toggle(source.id)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${source.enabled ? 'bg-violet-500 text-white' : 'bg-white/10 text-white/60'}`}>{source.enabled ? 'Ativada' : 'Desativada'}</button></div>
@@ -45,7 +70,7 @@ export function GameSourcesView() {
         <label className="block text-xs text-white/50">URL ou caminho da fonte<input value={source.url} onChange={e => updateUrl(source.id, e.target.value)} placeholder="https://exemplo.com/catalog.json" className="mt-1 w-full rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-sm text-white"/></label>
       </article>)}
     </div>
-    {showEditor && <div className="rounded-xl border border-white/10 bg-black/20 p-4 space-y-3"><div className="flex items-center justify-between"><h2 className="font-semibold">Importar / exportar configuração JSON</h2><button className="text-xs text-white/60" onClick={() => setJsonText(JSON.stringify({version:1,sources},null,2))}><RefreshCw size={14} className="inline mr-1"/>Atualizar editor</button></div><textarea value={jsonText} onChange={e => setJsonText(e.target.value)} rows={12} spellCheck={false} className="w-full rounded-lg border border-white/10 bg-[#080612] p-3 font-mono text-xs text-white"/><p className={jsonError ? 'text-xs text-red-300' : 'text-xs text-white/50'}>{jsonError || 'JSON válido. Importar substitui a lista atual.'}</p><button disabled={!!jsonError} onClick={importJson} className="control control--primary disabled:opacity-40"><Save size={15}/> Importar e salvar</button></div>}
+    {showEditor && <div className="rounded-xl border border-white/10 bg-black/20 p-4 space-y-3"><div className="flex items-center justify-between"><h2 className="font-semibold">Importar / exportar configuração JSON</h2><button className="text-xs text-white/60" onClick={() => setJsonText(JSON.stringify({version:1,sources},null,2))}><RefreshCw size={14} className="inline mr-1"/>Atualizar editor</button></div><textarea value={jsonText} onChange={e => setJsonText(e.target.value)} rows={12} spellCheck={false} className="w-full rounded-lg border border-white/10 bg-[#080612] p-3 font-mono text-xs text-white"/><p className={jsonError ? 'text-xs text-red-300' : 'text-xs text-white/50'}>{jsonError || 'JSON válido. Importar substitui a lista atual.'}</p><button disabled={!!jsonError} onClick={importJson} className="control control--primary disabled:opacity-40"><Save size={15}/> Importar e salvar</button><button disabled={!!jsonError || syncing} onClick={syncToConsole} className="control control--primary disabled:opacity-40"><RefreshCw size={15}/> {syncing ? 'Enviando…' : 'Enviar para Xbox'}</button></div>}
     <p className="text-xs text-white/40">{message}</p>
   </section>;
 }
