@@ -151,6 +151,62 @@ std::string g_dev_games_dir;    // D:\DevelopmentFiles\TiramisuGames
 std::string g_portal_games_dir;
 std::string g_package_games_dir;
 std::string g_network_games_dir;
+
+std::vector<std::string> g_json_game_roots;
+
+// Optional user-managed source list in LocalState\game_sources.json.
+// Only enabled local folder sources are scanned; remote URLs are deliberately
+// ignored here because downloading/catalog discovery is a separate feature.
+void load_json_game_sources() {
+  g_json_game_roots.clear();
+  if (g_local_state.empty()) return;
+  std::ifstream file(g_local_state + "\\game_sources.json", std::ios::binary);
+  if (!file) {
+    longan::log_line("game sources: no game_sources.json; using built-in roots");
+    return;
+  }
+  std::string raw((std::istreambuf_iterator<char>(file)),
+                  std::istreambuf_iterator<char>());
+  try {
+    using namespace winrt::Windows::Data::Json;
+    const JsonObject root = JsonObject::Parse(winrt::to_hstring(raw));
+    const JsonArray sources = root.GetNamedArray(L"sources", JsonArray{});
+    for (const auto& value : sources) {
+      if (value.ValueType() != JsonValueType::Object) continue;
+      const JsonObject item = value.GetObject();
+      if (!item.GetNamedBoolean(L"enabled", false)) continue;
+      if (item.GetNamedString(L"type", L"") != L"folder") continue;
+      const std::string path = ws2u8(item.GetNamedString(L"url", L""));
+      if (path.size() < 3 || path[1] != ':' ||
+          (path[2] != '\\' && path[2] != '/')) continue;
+      if (path.find("..") != std::string::npos) continue;
+      const DWORD attrs = GetFileAttributesA(path.c_str());
+      if (attrs == INVALID_FILE_ATTRIBUTES ||
+          !(attrs & FILE_ATTRIBUTE_DIRECTORY)) continue;
+      bool duplicate = false;
+      for (const auto& existing : g_json_game_roots)
+        if (_stricmp(existing.c_str(), path.c_str()) == 0) duplicate = true;
+      if (!duplicate) g_json_game_roots.push_back(path);
+    }
+    longan::log_line(("game sources: loaded " +
+                      std::to_string(g_json_game_roots.size()) +
+                      " enabled local folder root(s)").c_str());
+  } catch (...) {
+    g_json_game_roots.clear();
+    longan::log_line("game sources: invalid game_sources.json; ignored safely");
+  }
+}
+
+void scan_json_game_sources(
+    std::vector<longan::game_entry>& games,
+    const std::vector<std::pair<std::string, std::string>>& previous) {
+  for (const auto& root : g_json_game_roots) {
+    const size_t before = games.size();
+    longan::scan_games_root(games, root, 0, previous);
+    for (size_t i = before; i < games.size(); ++i)
+      games[i].source_label = "JSON Source";
+  }
+}
 std::mutex g_status_mu;
 std::string g_guest_status = "idle";
 std::string g_update_latest;  // version shown by the update modal, if any
@@ -1095,6 +1151,7 @@ void rescan_games(const char* reason) {
       g_network_games_dir != g_package_games_dir &&
       g_network_games_dir != g_portal_games_dir)
     longan::scan_games_root(g_games, g_network_games_dir, 0, prev_choice);
+  scan_json_game_sources(g_games, prev_choice);
 
   auto tag_external_since = [&](size_t start_idx, char drive_tag, const std::string& fs,
                                 bool w32, const std::string& usb_id) {
@@ -1191,7 +1248,9 @@ void rescan_games_root_only(const char* reason) {
         !under_root(ge.dir, g_local_games_dir) &&
         !under_root(ge.dir, g_dev_games_dir) &&
         !under_root(ge.dir, g_package_games_dir) &&
-        !under_root(ge.dir, g_network_games_dir)) {
+        !under_root(ge.dir, g_network_games_dir) &&
+        std::none_of(g_json_game_roots.begin(), g_json_game_roots.end(),
+                     [&](const std::string& root) { return under_root(ge.dir, root); })) {
       external_games.push_back(std::move(ge));
     }
   }
@@ -1208,6 +1267,7 @@ void rescan_games_root_only(const char* reason) {
       g_network_games_dir != g_package_games_dir &&
       g_network_games_dir != g_portal_games_dir)
     longan::scan_games_root(g_games, g_network_games_dir, 0, prev_choice);
+  scan_json_game_sources(g_games, prev_choice);
   for (auto& eg : external_games) g_games.push_back(std::move(eg));
   longan::sort_games_shelf(g_games);
   refresh_home();
@@ -5538,6 +5598,7 @@ struct tiramisu_host
     // before the baked table; the update-check thread refreshes it.
     trt_needs_live_set_cache_path((g_local_state + "\\needs-feed.json").c_str());
     g_network_games_dir = longan::settings_get().network_games_root;
+    load_json_game_sources();
     longan::webxfer_set_network_games_dir(g_network_games_dir);
     if (!g_network_games_dir.empty()) {
       const std::string root_line =
