@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "id": "my-games-drive",
+      "name": "Meus jogos",
+      "type": "folder",
+      "enabled": true,
+      "url": "E:\\\\Games",
+      "description": "Pasta de jogos no armazenamento externo"
+    }
+  ]
+}
