@@ -7294,6 +7294,8 @@ struct tiramisu_host
             if (m_rescan_pending_full) {
               m_rescan_pending_full = false;
               m_rescan_pending_game.clear();
+              // Reload user-managed JSON roots before rebuilding the shelf.
+              load_json_game_sources();
               longan::usb_storage::poll(true);
               rescan_games("webxfer");
             } else if (!m_rescan_pending_game.empty()) {
