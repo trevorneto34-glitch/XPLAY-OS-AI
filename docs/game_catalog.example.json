@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "games": [
+    {
+      "id": "sample-game",
+      "name": "Nome do jogo",
+      "version": "1.0",
+      "description": "Descrição curta do jogo.",
+      "image": "https://exemplo.com/capa.jpg",
+      "pageUrl": "https://exemplo.com/jogo",
+      "downloadUrl": "https://exemplo.com/arquivo.zip",
+      "platform": "Windows x64"
+    }
+  ]
+}
