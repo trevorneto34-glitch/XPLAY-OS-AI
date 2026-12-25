@@ -125,6 +125,7 @@ extern "C" void* __stdcall AddVectoredExceptionHandler(
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <new>
