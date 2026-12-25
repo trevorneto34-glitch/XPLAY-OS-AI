@@ -49,6 +49,7 @@
   #include "vendor/qrcodegen.h"
   #include <winrt/base.h>
   #include <winrt/Windows.Foundation.h>
+  #include <winrt/Windows.Data.Json.h>
   #include <winrt/Windows.Storage.Streams.h>
   #include <winrt/Windows.Web.Http.h>
   #include <winrt/windows.web.http.headers.h>
@@ -3702,6 +3703,55 @@ bool handle_one_request(sock_t s, bool* out_keep_alive) {
     respond(s, "200 OK", "application/json", "{\"ok\":true}");
     return false;
   }
+#ifdef TIRAMISU_UWP_HOST
+  if (strcmp(method, "POST") == 0 && url_path == "/api/game-sources") {
+    if (g_local_state_dir.empty() || is_chunked || content_len == 0 ||
+        content_len > 64 * 1024) {
+      respond(s, "400 Bad Request", "text/plain",
+              "Send a JSON configuration up to 64 KB.");
+      return false;
+    }
+    std::string body;
+    if (!recv_exact_all(s, pre, pre_len, content_len, &body)) {
+      respond(s, "400 Bad Request", "text/plain", "Incomplete JSON body.");
+      return false;
+    }
+    try {
+      using namespace winrt::Windows::Data::Json;
+      const JsonObject config = JsonObject::Parse(winrt::to_hstring(body));
+      const JsonArray sources = config.GetNamedArray(L"sources");
+      (void)sources;
+    } catch (...) {
+      respond(s, "400 Bad Request", "application/json",
+              "{\\"ok\\":false,\\"error\\":\\"Invalid JSON: expected a sources array.\\"}");
+      return false;
+    }
+    const std::string path = g_local_state_dir + "\\\\game_sources.json";
+    const std::string temporary = path + ".tmp";
+    bool saved = false;
+    if (FILE* file = fopen(temporary.c_str(), "wb")) {
+      const bool written = fwrite(body.data(), 1, body.size(), file) == body.size();
+      const bool closed = fclose(file) == 0;
+      saved = written && closed &&
+          MoveFileExA(temporary.c_str(), path.c_str(),
+                      MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+      if (!saved) remove(temporary.c_str());
+    }
+    if (!saved) {
+      respond(s, "500 Server Error", "text/plain",
+              "Could not save game_sources.json in LocalState.");
+      return false;
+    }
+    {
+      std::lock_guard<std::mutex> lk(g_mu);
+      g.rescan_requested = true;
+      g.rescan_game.clear();
+    }
+    respond(s, "200 OK", "application/json", "{\\"ok\\":true,\\"saved\\":true}");
+    return false;
+  }
+#endif
+
   if (strcmp(method, "POST") == 0 && url_path == "/api/rescan") {
     {
       std::lock_guard<std::mutex> lk(g_mu);
