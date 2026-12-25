@@ -16,7 +16,7 @@
 // the canonical flow: WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET on the request,
 // handshake headers generated here, Sec-WebSocket-Accept validated in
 // WinHttpWebSocketCompleteUpgrade; wss:// upgrade and upgrade via a named
-// proxy are named fails (the buffered OS TLS path cannot hand over a raw
+// proxy are named fails (the streaming OS TLS path cannot hand over a raw
 // stream). Auto-proxy detection returns an honest error; async status
 // callbacks are stored and returned but never fired (the bridge has no
 // guest-callback invocation path), so the async WebSocket notifications
@@ -328,7 +328,7 @@ int do_send(http_rec* req) {
   int terr = 0;
   if (req->ws_upgrade && req->secure) {
     http_seterr(k_err_not_supported);
-    log_line("winhttp: wss:// upgrade -> FALSE (50: buffered OS TLS path "
+    log_line("winhttp: wss:// upgrade -> FALSE (50: streaming OS TLS path "
              "cannot hand over a raw stream)");
     return 0;
   }
@@ -540,7 +540,9 @@ void* TRT_GUEST_ABI winhttp_WinHttpOpen(const u16* agent, u32 access,
                                         const u16* proxy, const u16* bypass,
                                         u32 flags) {
   (void)bypass;
-  (void)flags;
+  if (flags & 0x10000000u)  // WINHTTP_FLAG_ASYNC
+    log_line("winhttp: WINHTTP_FLAG_ASYNC requested; operations complete "
+             "synchronously and status callbacks are not fired (parked)");
   char agent8[128], proxy8[256];
   w2a(agent, agent8, sizeof(agent8));
   w2a(proxy, proxy8, sizeof(proxy8));
@@ -734,7 +736,9 @@ int TRT_GUEST_ABI winhttp_WinHttpReadData(void* req, void* buf, u32 len,
     return 0;
   }
   u32 got = 0;
-  if (!trt_http_read(r->conn, (char*)buf, len, &got)) {
+  // Short read: return what has arrived (progressive download / live
+  // content); the guest loops for more, as with real WinHTTP.
+  if (!trt_http_read_some(r->conn, (char*)buf, len, &got)) {
     http_seterr((u32)trt_http_last_error());
     return 0;
   }
@@ -754,7 +758,12 @@ int TRT_GUEST_ABI winhttp_WinHttpQueryDataAvailable(void* req, u32* avail) {
     http_seterr(k_err_cannot_connect);
     return 0;
   }
-  if (avail) *avail = trt_http_available(r->conn);
+  u32 a = 0;
+  if (!trt_http_wait_available(r->conn, &a)) {
+    http_seterr((u32)trt_http_last_error());
+    return 0;
+  }
+  if (avail) *avail = a;  // 0 only at clean EOF
   http_seterr(0);
   return 1;
 }
@@ -807,6 +816,7 @@ int TRT_GUEST_ABI winhttp_WinHttpQueryHeaders(void* req, u32 level,
       case 200: t = "OK"; break;
       case 201: t = "Created"; break;
       case 204: t = "No Content"; break;
+      case 206: t = "Partial Content"; break;
       case 301: t = "Moved Permanently"; break;
       case 302: t = "Found"; break;
       case 304: t = "Not Modified"; break;
@@ -814,6 +824,8 @@ int TRT_GUEST_ABI winhttp_WinHttpQueryHeaders(void* req, u32 level,
       case 401: t = "Unauthorized"; break;
       case 403: t = "Forbidden"; break;
       case 404: t = "Not Found"; break;
+      case 416: t = "Range Not Satisfiable"; break;
+      case 429: t = "Too Many Requests"; break;
       case 500: t = "Internal Server Error"; break;
       case 503: t = "Service Unavailable"; break;
       default: t = "OK"; break;

@@ -279,6 +279,47 @@ int main(void) {
   trt_bridge_register_net_services();
   trt_bridge_register_net_services();  // idempotent
 
+  // Wave J2 honestsurf remainder: impl-class defaults for
+  // rasapi32/websocket (registered real entries stay REAL, named
+  // and unregistered symbols are NAMED_SILENT). httpapi stays
+  // REAL (real server); sensapi stays REAL (real probe).
+  {
+    int cls = -1;
+    CHECK(trt_symbol_class("rasapi32.dll", "RasDialW", &cls) == 1 &&
+              cls == TRT_IMPL_NAMED_SILENT,
+          "impl class: RasDialW is NAMED_SILENT");
+    cls = -1;
+    CHECK(trt_symbol_class("rasapi32.dll", "RasEnumConnectionsA", &cls) ==
+                  1 &&
+              cls == TRT_IMPL_REAL,
+          "impl class: RasEnumConnectionsA is REAL (truthful empty)");
+    cls = -1;
+    CHECK(trt_symbol_class("rasapi32.dll", "RasGetErrorStringA", &cls) ==
+                  1 &&
+              cls == TRT_IMPL_REAL,
+          "impl class: RasGetErrorStringA is REAL");
+    cls = -1;
+    CHECK(trt_symbol_class("rasapi32.dll", "NoSuchExport", &cls) == 1 &&
+              cls == TRT_IMPL_NAMED_SILENT,
+          "impl class: unregistered rasapi32 symbol is NAMED_SILENT");
+    cls = -1;
+    CHECK(trt_symbol_class("websocket.dll", "WebSocketSend", &cls) == 1 &&
+              cls == TRT_IMPL_NAMED_SILENT,
+          "impl class: WebSocketSend is NAMED_SILENT");
+    cls = -1;
+    CHECK(trt_symbol_class("websocket.dll", "NoSuchExport", &cls) == 1 &&
+              cls == TRT_IMPL_NAMED_SILENT,
+          "impl class: unregistered websocket symbol is NAMED_SILENT");
+    cls = -1;
+    CHECK(trt_symbol_class("httpapi.dll", "HttpInitialize", &cls) == 1 &&
+              cls == TRT_IMPL_REAL,
+          "impl class: HttpInitialize is REAL (real server)");
+    cls = -1;
+    CHECK(trt_symbol_class("sensapi.dll", "IsNetworkAlive", &cls) == 1 &&
+              cls == TRT_IMPL_REAL,
+          "impl class: IsNetworkAlive is REAL (live probe)");
+  }
+
   // ---- registration: all 64 names resolve, arity answers ----
   static const struct {
     const char* module;

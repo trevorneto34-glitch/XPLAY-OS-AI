@@ -92,6 +92,12 @@ const u8 k_MF_MT_AUDIO_BLOCK_ALIGNMENT[16] = {
 // MF_MT_AUDIO_BITS_PER_SAMPLE: {f2deb57f-40fa-4764-aa33-ed4f2d1ff669}
 const u8 k_MF_MT_AUDIO_BITS_PER_SAMPLE[16] = {
     0x7f,0xb5,0xde,0xf2, 0xfa,0x40, 0x64,0x47, 0xaa,0x33, 0xed,0x4f,0x2d,0x1f,0xf6,0x69};
+// IID_ID3D11Texture2D: {6f15aaf2-d208-4e89-9ab4-489535d34f9c}
+const u8 k_IID_ID3D11Texture2D[16] = {
+    0xf2,0xaa,0x15,0x6f, 0x08,0xd2, 0x89,0x4e, 0x9a,0xb4, 0x48,0x95,0x35,0xd3,0x4f,0x9c};
+// IID_IDXGISurface: {cafcb56c-6ac3-4889-bf47-9e23bbd260ec}
+const u8 k_IID_IDXGISurface[16] = {
+    0x6c,0xb5,0xfc,0xca, 0xc3,0x6a, 0x89,0x48, 0xbf,0x47, 0x9e,0x23,0xbb,0xd2,0x60,0xec};
 
 // ============================================================================
 // Attribute store backing IMFAttributes / IMFMediaType / IMFSample
@@ -1645,14 +1651,60 @@ struct mf_bytestream_obj {
   u64 pos = 0;
   u64 length = 0;
   FILE* fp = nullptr;
+  void* istream = nullptr;  // guest IStream (MFCreateMFByteStreamOnStream)
   u32 caps = 0x00000001u /*READABLE*/ | 0x00000004u /*SEEKABLE*/;
   bool writable = false;
   u32 last_read = 0;
   u32 last_write = 0;
   ~mf_bytestream_obj() {
     if (fp) fclose(fp);
+    if (istream) {
+      const void** vt = *(const void***)istream;
+      if (vt && vt[2])  // IUnknown::Release
+        trt_call_guest((void*)vt[2], (u64)(uintptr_t)istream, 0, 0, 0);
+    }
   }
 };
+
+
+// Guest IStream call-through (MFCreateMFByteStreamOnStream, run412).
+// IStream vtable: QI0 AddRef1 Release2 Read3 Write4 Seek5 SetSize6 CopyTo7
+// Commit8 Revert9 LockRegion10 UnlockRegion11 Stat12 Clone13.
+static u64 mf_istream_call(void* istream, int slot, u64 a, u64 b, u64 c) {
+  if (!istream) return (u64)(u32)E_POINTER_;
+  const void** vt = *(const void***)istream;
+  if (!vt || !vt[slot]) return (u64)(u32)E_NOTIMPL_;
+  return trt_call_guest((void*)vt[slot], (u64)(uintptr_t)istream, a, b, c);
+}
+static i32 mf_istream_length(mf_bytestream_obj* b, u64* len) {
+  // STATSTG (x64): pwcsName@0, type@8, cbSize@16.
+  alignas(8) u8 stat[128] = {};
+  u64 hr = mf_istream_call(b->istream, 12, (u64)(uintptr_t)stat, 1 /*STATFLAG_NONAME*/, 0);
+  if ((i32)hr >= 0) {
+    *len = *(u64*)(stat + 16);
+    return S_OK_;
+  }
+  // Fallback: seek to end and back.
+  u64 cur = 0, end = 0;
+  hr = mf_istream_call(b->istream, 5, 0, 1 /*STREAM_SEEK_CUR*/,
+                       (u64)(uintptr_t)&cur);
+  if ((i32)hr < 0) return (i32)hr;
+  hr = mf_istream_call(b->istream, 5, 0, 2 /*STREAM_SEEK_END*/,
+                       (u64)(uintptr_t)&end);
+  if ((i32)hr < 0) return (i32)hr;
+  mf_istream_call(b->istream, 5, cur, 0 /*STREAM_SEEK_SET*/, 0);
+  *len = end;
+  return S_OK_;
+}
+static i32 mf_istream_position(mf_bytestream_obj* b, u64* pos) {
+  u64 cur = 0;
+  u64 hr = mf_istream_call(b->istream, 5, 0, 1 /*STREAM_SEEK_CUR*/,
+                           (u64)(uintptr_t)&cur);
+  if ((i32)hr < 0) return (i32)hr;
+  *pos = cur;
+  b->pos = cur;
+  return S_OK_;
+}
 
 i32 TRT_GUEST_ABI mfbs_QI(void* s, const u8*, void** out) {
   if (!out) return E_POINTER_;
@@ -1676,7 +1728,13 @@ i32 TRT_GUEST_ABI mfbs_GetCapabilities(void* s, u32* caps) {
 }
 i32 TRT_GUEST_ABI mfbs_GetLength(void* s, u64* len) {
   if (!len) return E_POINTER_;
-  *len = ((mf_bytestream_obj*)s)->length;
+  auto* b = (mf_bytestream_obj*)s;
+  if (b->istream) {
+    i32 hr = mf_istream_length(b, len);
+    if (hr >= 0) b->length = *len;
+    return hr;
+  }
+  *len = b->length;
   return S_OK_;
 }
 static int mf_truncate_file(FILE* fp, u64 len) {
@@ -1689,6 +1747,11 @@ static int mf_truncate_file(FILE* fp, u64 len) {
 
 i32 TRT_GUEST_ABI mfbs_SetLength(void* s, u64 len) {
   auto* b = (mf_bytestream_obj*)s;
+  if (b->istream) {
+    u64 hr = mf_istream_call(b->istream, 6 /*SetSize*/, len, 0, 0);
+    if ((i32)hr >= 0) b->length = len;
+    return (i32)hr;
+  }
   if (!b->fp || !b->writable) return E_NOTIMPL_;
   fflush(b->fp);
   if (mf_truncate_file(b->fp, len) != 0) return 0x80070005u /*E_ACCESSDENIED*/;
@@ -1698,11 +1761,20 @@ i32 TRT_GUEST_ABI mfbs_SetLength(void* s, u64 len) {
 }
 i32 TRT_GUEST_ABI mfbs_GetCurrentPosition(void* s, u64* pos) {
   if (!pos) return E_POINTER_;
-  *pos = ((mf_bytestream_obj*)s)->pos;
+  auto* b = (mf_bytestream_obj*)s;
+  if (b->istream) return mf_istream_position(b, pos);
+  *pos = b->pos;
   return S_OK_;
 }
 i32 TRT_GUEST_ABI mfbs_SetCurrentPosition(void* s, u64 pos) {
   auto* b = (mf_bytestream_obj*)s;
+  if (b->istream) {
+    u64 cur = 0;
+    u64 hr = mf_istream_call(b->istream, 5, pos, 0 /*STREAM_SEEK_SET*/,
+                             (u64)(uintptr_t)&cur);
+    if ((i32)hr >= 0) b->pos = cur;
+    return (i32)hr;
+  }
   b->pos = pos;
   if (b->fp) fseek(b->fp, (long)pos, SEEK_SET);
   return S_OK_;
@@ -1710,12 +1782,32 @@ i32 TRT_GUEST_ABI mfbs_SetCurrentPosition(void* s, u64 pos) {
 i32 TRT_GUEST_ABI mfbs_IsEndOfStream(void* s, int* eos) {
   if (!eos) return E_POINTER_;
   auto* b = (mf_bytestream_obj*)s;
+  if (b->istream) {
+    u64 len = 0, pos = 0;
+    i32 hr = mf_istream_length(b, &len);
+    if (hr < 0) return hr;
+    hr = mf_istream_position(b, &pos);
+    if (hr < 0) return hr;
+    b->length = len;
+    *eos = (pos >= len) ? 1 : 0;
+    return S_OK_;
+  }
   *eos = (b->pos >= b->length) ? 1 : 0;
   return S_OK_;
 }
 i32 TRT_GUEST_ABI mfbs_Read(void* s, u8* buf, u32 cb, u32* read) {
   auto* b = (mf_bytestream_obj*)s;
   if (read) *read = 0;
+  if (b->istream) {
+    if (!buf && cb) return E_POINTER_;
+    u32 got = 0;
+    u64 hr = mf_istream_call(b->istream, 3 /*Read*/, (u64)(uintptr_t)buf, cb,
+                             (u64)(uintptr_t)&got);
+    b->last_read = got;
+    if (read) *read = got;
+    if ((i32)hr >= 0) mf_istream_position(b, &b->pos);
+    return (i32)hr;
+  }
   if (!b->fp) return S_OK_;  // placeholder stream: a truthful zero bytes
   if (!buf && cb) return E_POINTER_;
   u32 want = cb;
@@ -1729,7 +1821,8 @@ i32 TRT_GUEST_ABI mfbs_Read(void* s, u8* buf, u32 cb, u32* read) {
 }
 i32 TRT_GUEST_ABI mfbs_BeginRead(void* s, u8* buf, u32 cb, void* cb_obj, void* state) {
   u32 got = 0;
-  mfbs_Read(s, buf, cb, &got);
+  i32 hr = mfbs_Read(s, buf, cb, &got);
+  if (hr < 0) return hr;  // synchronous failure: no callback, per MF contract
   if (cb_obj) {
     void* res = nullptr;
     mf_MFCreateAsyncResult(nullptr, cb_obj, state, &res);
@@ -1746,6 +1839,16 @@ i32 TRT_GUEST_ABI mfbs_EndRead(void* s, void*, u32* read) {
 i32 TRT_GUEST_ABI mfbs_Write(void* s, const u8* buf, u32 cb, u32* written) {
   auto* b = (mf_bytestream_obj*)s;
   if (written) *written = 0;
+  if (b->istream) {
+    if (!buf && cb) return E_POINTER_;
+    u32 put = 0;
+    u64 hr = mf_istream_call(b->istream, 4 /*Write*/, (u64)(uintptr_t)buf, cb,
+                             (u64)(uintptr_t)&put);
+    b->last_write = put;
+    if (written) *written = put;
+    if ((i32)hr >= 0) mf_istream_position(b, &b->pos);
+    return (i32)hr;
+  }
   if (!b->fp || !b->writable) return 0x80070005u /*E_ACCESSDENIED*/;
   if (!buf && cb) return E_POINTER_;
   const size_t put = cb ? fwrite(buf, 1, cb, b->fp) : 0;
@@ -1755,7 +1858,10 @@ i32 TRT_GUEST_ABI mfbs_Write(void* s, const u8* buf, u32 cb, u32* written) {
   if (written) *written = (u32)put;
   return S_OK_;
 }
-i32 TRT_GUEST_ABI mfbs_BeginWrite(void*, const u8*, u32, void* cb, void* state) {
+i32 TRT_GUEST_ABI mfbs_BeginWrite(void* s, const u8* buf, u32 cb_len, void* cb, void* state) {
+  u32 put = 0;
+  i32 hr = mfbs_Write(s, buf, cb_len, &put);
+  if (hr < 0) return hr;  // synchronous failure: no callback, per MF contract
   if (cb) {
     void* res = nullptr;
     mf_MFCreateAsyncResult(nullptr, cb, state, &res);
@@ -1771,6 +1877,17 @@ i32 TRT_GUEST_ABI mfbs_EndWrite(void* s, void*, u32* written) {
 }
 i32 TRT_GUEST_ABI mfbs_Seek(void* s, u32 origin, i64 off, u32, u64* cur_pos) {
   auto* b = (mf_bytestream_obj*)s;
+  if (b->istream) {
+    // MF_SEEK_ORIGIN (BEGIN0/CURRENT1/END2) == STREAM_SEEK_* values.
+    u64 cur = 0;
+    u64 hr = mf_istream_call(b->istream, 5, (u64)off, origin,
+                             (u64)(uintptr_t)&cur);
+    if ((i32)hr >= 0) {
+      b->pos = cur;
+      if (cur_pos) *cur_pos = cur;
+    }
+    return (i32)hr;
+  }
   i64 base = 0;
   if (origin == 1) base = (i64)b->pos;
   else if (origin == 2) base = (i64)b->length;
@@ -1782,11 +1899,17 @@ i32 TRT_GUEST_ABI mfbs_Seek(void* s, u32 origin, i64 off, u32, u64* cur_pos) {
 }
 i32 TRT_GUEST_ABI mfbs_Flush(void* s) {
   auto* b = (mf_bytestream_obj*)s;
+  if (b->istream)
+    return (i32)mf_istream_call(b->istream, 8 /*Commit*/, 0, 0, 0);
   if (b->fp && b->writable) fflush(b->fp);
   return S_OK_;
 }
 i32 TRT_GUEST_ABI mfbs_Close(void* s) {
   auto* b = (mf_bytestream_obj*)s;
+  if (b->istream) {
+    mf_istream_call(b->istream, 2 /*Release*/, 0, 0, 0);
+    b->istream = nullptr;
+  }
   if (b->fp) {
     fclose(b->fp);
     b->fp = nullptr;
@@ -2085,6 +2208,27 @@ i32 TRT_GUEST_ABI mf_MFCreateSourceResolver(void** out_resolver) {
   return S_OK_;
 }
 
+// MFCreateDXGISurfaceBuffer(REFIID riid, IUnknown *pUnkSurface,
+//                           UINT32 SubresourceIndex, BOOL BottomUp,
+//                           IMFMediaBuffer **ppBuffer) -- FIVE parameters.
+// Honest-fail: the bridge cannot CPU-map a guest DXGI surface, so it never
+// hands back a fake buffer. Validates the arguments, then returns E_NOTIMPL.
+i32 TRT_GUEST_ABI mf_MFCreateDXGISurfaceBuffer(const u8* riid, void* surface,
+                                               u32 subresource, int bottom_up,
+                                               void** out) {
+  (void)subresource;
+  (void)bottom_up;
+  if (out) *out = nullptr;
+  if (!out) return E_POINTER_;
+  if (!riid || !surface) return E_INVALIDARG_;
+  if (memcmp(riid, k_IID_ID3D11Texture2D, 16) != 0 &&
+      memcmp(riid, k_IID_IDXGISurface, 16) != 0)
+    return E_INVALIDARG_;
+  trt_core_log("mfplat: MFCreateDXGISurfaceBuffer -> E_NOTIMPL (cannot "
+               "CPU-map a guest DXGI surface)");
+  return E_NOTIMPL_;
+}
+
 }  // namespace
 
 static i32 TRT_GUEST_ABI mf_MFPCreateMediaPlayer(const u16* url, int async,
@@ -2102,6 +2246,48 @@ static i32 TRT_GUEST_ABI mf_MFEnumDeviceSources(void* /*attrs*/,
   if (out_sources) *out_sources = nullptr;
   if (out_count) *out_count = 0;
   return 0;  // S_OK (0 capture devices on console)
+}
+
+
+// MFCreateMFByteStreamOnStream(IStream*, IMFByteStream**) (run412,
+// Avatar Legends os-fallback surface). Wraps the guest's own IStream: every
+// IMFByteStream operation calls through to it, and the wrapper holds one
+// reference, released on Close/destruction.
+i32 TRT_GUEST_ABI mf_MFCreateMFByteStreamOnStream(void* istream, void** out) {
+  if (!istream || !out) return E_POINTER_;
+  *out = nullptr;
+  const void** vt = *(const void***)istream;
+  if (!vt || !vt[1] || !vt[2] || !vt[3]) return E_INVALIDARG_;
+  trt_call_guest((void*)vt[1] /*AddRef*/, (u64)(uintptr_t)istream, 0, 0, 0);
+  auto* bs = new mf_bytestream_obj();
+  bs->vtbl = g_mfbytestream_vtbl;
+  bs->istream = istream;
+  // Derive capabilities from the wrapped stream instead of claiming all:
+  // STATSTG.grfMode (x64 offset 48) low bits are the STGM access mode
+  // (READ=0, WRITE=1, READWRITE=2); seekability is probed with a no-op
+  // Seek(CUR). Unknown access mode claims READABLE only.
+  bs->caps = 0x00000001u /*READABLE*/;
+  bs->writable = false;
+  {
+    alignas(8) u8 stat[128] = {};
+    u64 hr = mf_istream_call(istream, 12 /*Stat*/, (u64)(uintptr_t)stat,
+                             1 /*STATFLAG_NONAME*/, 0);
+    if ((i32)hr >= 0) {
+      u32 access = *(u32*)(stat + 48) & 0xFu;
+      if (access == 1) bs->caps = 0x00000002u /*WRITABLE*/;
+      else if (access == 2) bs->caps |= 0x00000002u /*WRITABLE*/;
+      bs->writable = (bs->caps & 0x00000002u) != 0;
+    }
+    u64 cur = 0;
+    hr = mf_istream_call(istream, 5 /*Seek*/, 0, 1 /*STREAM_SEEK_CUR*/,
+                         (u64)(uintptr_t)&cur);
+    if ((i32)hr >= 0) bs->caps |= 0x00000004u /*SEEKABLE*/;
+  }
+  u64 len = 0;
+  if (mf_istream_length(bs, &len) >= 0) bs->length = len;
+  mf_istream_position(bs, &bs->pos);
+  *out = bs;
+  return S_OK_;
 }
 
 extern "C" int trt_bridge_register_mf(void) {
@@ -2126,9 +2312,12 @@ extern "C" int trt_bridge_register_mf(void) {
       {"MFInvokeCallback", (void*)&mf_MFInvokeCallback},
       {"MFTEnumEx", (void*)&mf_MFTEnumEx},
       {"MFCreateDXGIDeviceManager", (void*)&mf_MFCreateDXGIDeviceManager},
+      {"MFCreateDXGISurfaceBuffer", (void*)&mf_MFCreateDXGISurfaceBuffer},
       {"MFGetStrideForBitmapInfoHeader",
        (void*)&mf_MFGetStrideForBitmapInfoHeader},
       {"MFCreateFile", (void*)&mf_MFCreateFile},
+      {"MFCreateMFByteStreamOnStream",
+       (void*)&mf_MFCreateMFByteStreamOnStream},
       {"MFCreateSourceResolver", (void*)&mf_MFCreateSourceResolver},
   };
   trt_module_register("mfplat.dll", TRT_ROUTE_BUILTIN, k_mfplat,

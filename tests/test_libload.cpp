@@ -13,7 +13,6 @@
 #include "../src/trt/dynamic_api.h"
 
 #include <string>
-#include <set>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -186,16 +185,25 @@ int failures = 0;
     else { printf("  FAIL %s\n", msg); ++failures; }                 \
   } while (0)
 
-// The registry owns the mapped image objects. Tests that reset the registry
-// must release those objects first; otherwise reset drops the only references
-// and LeakSanitizer correctly reports the orphaned trt_image allocations.
-void release_registered_images(const trt_backend* be, trt_image* preserve = nullptr) {
-  std::set<trt_image*> released;
-  for (int i = trt_images_count() - 1; i >= 0; --i) {
-    trt_image* image = trt_images_nth(i);
-    if (image && image != preserve && released.insert(image).second)
-      trt_unmap(be, image);
+
+// trt_images_reset() only clears the registry; the mapped images it held
+// would be orphaned (LeakSanitizer reports their allocations at exit).
+// Snapshot the registry, unmap every image except an optional keeper
+// (the main image is re-registered right after the first reset), dedup
+// aliases, then reset. Our own cleanup, written for this test.
+void release_registered_images(const trt_backend* be, trt_image* keep) {
+  trt_image* seen[64];
+  int n = 0;
+  const int count = trt_images_count();
+  for (int i = 0; i < count; ++i) {
+    trt_image* im = trt_images_nth(i);
+    if (!im || im == keep) continue;
+    bool dup = false;
+    for (int j = 0; j < n; ++j) if (seen[j] == im) dup = true;
+    if (!dup && n < 64) seen[n++] = im;
   }
+  for (int i = 0; i < n; ++i) trt_unmap(be, seen[i]);
+  trt_images_reset();
 }
 
 } // namespace
@@ -370,10 +378,8 @@ int main(int argc, char** argv) {
     CHECK(trt_vfs_host_to_guest("/games/example/sub/a.dll", path, 4) != 0,
           "short mounted-path buffer is rejected");
 
-    // Play registers the main image separately from the DLL loader. Keep the
-    // EXE mapped, but release dependent DLLs before clearing the registry.
+    // Play registers the main image separately from the DLL loader.
     release_registered_images(&be, img);
-    trt_images_reset();
     trt_images_register_main_with_path(img, "guest_libload.exe", argv[1]);
     const void* main_handle = trt_images_handle(img);
     CHECK(trt_GetModuleHandleW(nullptr) == main_handle &&
@@ -407,10 +413,7 @@ int main(int argc, char** argv) {
       void* synth = trt_dynamic_synthesize_api("fake_test_mod.dll", "FakeTestSym", 0);
       CHECK(synth != nullptr && trt_dynamic_is_synthesized("fake_test_mod.dll", "FakeTestSym") == 1,
             "dynamic_api tracks synthesized symbol before reset");
-      // Image-loading checks are complete; release the EXE and DLLs before
-      // resetting the registry for API-cache tests.
-      release_registered_images(&be);
-      trt_images_reset();
+      release_registered_images(&be, img);
       CHECK(trt_dynamic_is_synthesized("fake_test_mod.dll", "FakeTestSym") == 0,
             "trt_images_reset clears dynamic_api synthesized symbol cache");
 
@@ -437,10 +440,7 @@ int main(int argc, char** argv) {
     }
   }
 
-  // Covers the non-split invocation too, which does not enter the reset paths.
-  release_registered_images(&be);
-  trt_images_reset();
-
+  release_registered_images(&be, nullptr);
   printf("\nRESULT: %s\n", failures ? "FAILURES" : "ALL PASS");
   return failures ? 1 : 0;
 }

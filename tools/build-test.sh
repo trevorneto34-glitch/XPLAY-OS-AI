@@ -8,6 +8,12 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$here"
 out=tests/out
 mkdir -p "$out"
+# GATE_PARALLEL=1: parallel section runner (tools/GATE-PARALLEL.md).
+# Default (unset) is the serial gate below, unchanged -- serial is the
+# definition of green.
+if [[ "${GATE_PARALLEL:-}" == 1 && -z "${GATE_SERIAL:-}" ]]; then
+  exec python3 tools/gate_parallel.py "$@"
+fi
 
 # --- pick the LLVM 19 toolchain (STL/loader parity with the console build) ---
 LLVM_BIN="/usr/lib/llvm-19/bin"
@@ -299,18 +305,9 @@ rm -f "$out/d3d11.lib" "$out/dxgi.lib"
 "$LLD_LINK" "$out/guest_d3d.obj" "$out/d3d11.lib" "$out/dxgi.lib" \
   /NODEFAULTLIB /ENTRY:d3d_boot /SUBSYSTEM:WINDOWS /MACHINE:X64 \
   /DYNAMICBASE /BASE:0x1A00000 /OUT:"$out/guest_d3d.exe"
-clang++ -std=c++20 -O1 -g -fno-omit-frame-pointer -Wall -no-pie \
+clang++ -std=c++20 -O2 -Wall -no-pie \
   tests/test_d3d.cpp "$out/libtrt.a" \
   -o "$out/test_d3d"
-# Emit a symbolic backtrace before rerunning the failing test normally so the
-# CI job still fails with the original signal/exit status.
-if command -v gdb >/dev/null 2>&1; then
-  gdb --batch --quiet \
-    -ex "set pagination off" \
-    -ex "run" \
-    -ex "thread apply all bt full" \
-    --args "$out/test_d3d" "$out/guest_d3d.exe" 2>&1 || true
-fi
 LP_NUM_THREADS="${LP_NUM_THREADS:-1}" "$out/test_d3d" "$out/guest_d3d.exe"
 else
   echo "SKIP graphics bridge suite: no Windows SDK at $SDK"
@@ -1118,6 +1115,12 @@ clang++ -std=c++20 -O2 -Wall -no-pie \
   -o "$out/test_vulkan"
 "$out/test_vulkan" "$out/guest_vulkan.exe"
 
+# --- 32a. Sampler-state completeness (VK+GL -> D3D11 desc conversion) ---
+clang++ -std=c++20 -O2 -Wall -no-pie \
+  tests/test_sampler_state.cpp \
+  -o "$out/test_sampler_state"
+"$out/test_sampler_state"
+
 # --- 33. WebXfer LAN dashboard & streaming folder/zip upload suite ---
 "$CLANG" -O2 -Wall -fno-pie -c src/host/vendor/miniz.c -o "$out/wx_miniz.o"
 "$CLANG" -O2 -Wall -fno-pie -c src/host/vendor/miniz_tdef.c -o "$out/wx_miniz_tdef.o"
@@ -1531,6 +1534,20 @@ clang++ -std=c++20 -O2 -Wall -Wextra -Werror -no-pie \
   -o "$out/test_sspi"
 "$out/test_sspi"
 
+# --- 50c. Wine-coverage inverse ratchet (R2, Wave K 2026-12-22): section
+#         50 proves claimed symbols answer the ABI question; this proves
+#         the unclaimed Wine surface does not grow silently.  Wine export
+#         universe (tests/wine-exports.snapshot + gen_abi_arity.inc)
+#         minus the builtin registry, compared with
+#         tests/wine-coverage-gaps.baseline; fails only on NEW gaps.
+#         Offline, deterministic, no build.  LIMIT: the spec class is a
+#         true Wine-export inverse only for the snapshot modules (7 of
+#         107 own-spec mapped at port); the tool prints LIMIT lines
+#         naming every uncovered module on each run, so a pass never
+#         silently covers them.  See the tool header. ---
+python3 tools/wine_coverage_ratchet.py --check
+python3 tests/py_tools/test_wine_coverage_ratchet.py
+
 # --- 51. waveOut is a REAL device: enumerable, readable caps, PCM-only open,
 #         and write/prepare/position honour the WAVEHDR contract ---
 clang++ -std=c++20 -O2 -Wall -no-pie \
@@ -1864,3 +1881,13 @@ clang++ -std=c++20 -O2 -Wall -no-pie \
 #         RFC 6455 server fixture in the test; no external network. ---
 clang++ -std=c++20 -O2 -Wall -no-pie   tests/test_winhttp_websocket.cpp "$out/libtrt.a" -lpthread   -o "$out/test_winhttp_websocket"
 "$out/test_winhttp_websocket"
+
+# --- 78. HTTPS streaming: progressive/chunked/range/interim/truncated
+#         transport semantics, pull-source (OS TLS) streaming contract,
+#         WinHTTP/WinINet short reads + truthful QueryDataAvailable,
+#         URLMon truncated-download failure, https no-downgrade proof.
+#         Loopback mock server only. ---
+clang++ -std=c++20 -O2 -Wall -no-pie \
+  tests/test_https_streaming.cpp "$out/libtrt.a" -lpthread \
+  -o "$out/test_https_streaming"
+"$out/test_https_streaming"
