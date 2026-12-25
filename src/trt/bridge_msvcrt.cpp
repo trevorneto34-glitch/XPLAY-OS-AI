@@ -866,6 +866,22 @@ char* TRT_GUEST_ABI crt__strdup(const char* s) {
   return p;
 }
 char* TRT_GUEST_ABI crt_strerror(i32 e) { return strerror(e); }
+i32 TRT_GUEST_ABI crt_strerror_s(char* buf, u64 sz, i32 errnum) {
+  if (!buf || !sz) {
+    set_errno_from_host(EINVAL);
+    return EINVAL;
+  }
+  const char* msg = strerror(errnum);
+  if (!msg) msg = "Unknown error";
+  size_t len = strlen(msg);
+  if (len < sz) {
+    memcpy(buf, msg, len + 1);
+  } else {
+    if (sz > 1) memcpy(buf, msg, sz - 1);
+    buf[sz - 1] = 0;
+  }
+  return 0;
+}
 
 i64   TRT_GUEST_ABI crt_strtol(const char* s, char** end, i32 base) { return (i64)strtol(s, end, base); }
 u32 TRT_GUEST_ABI crt_strtoul(const char* s, char** end, i32 base) {
@@ -959,6 +975,37 @@ i32 TRT_GUEST_ABI crt_wcscpy_s(u16* d, u64 sz, const u16* s) {
   u64 l = crt_wcslen(s);
   if (l >= sz) { d[0] = 0; return ERANGE; }
   memcpy(d, s, (size_t)(l + 1) * 2);
+  return 0;
+}
+i32 TRT_GUEST_ABI crt_wcsncpy_s(u16* d, u64 sz, const u16* s, u64 count) {
+  if (!d || !sz) {
+    set_errno_from_host(EINVAL);
+    return EINVAL;
+  }
+  if (!count) {
+    d[0] = 0;
+    return 0;
+  }
+  if (!s) {
+    d[0] = 0;
+    set_errno_from_host(EINVAL);
+    return EINVAL;
+  }
+  const bool truncate = (count == (u64)-1 || count == 0xFFFFFFFFu);
+  u64 slen = 0;
+  while (s[slen] && (truncate ? slen < sz : slen < count)) ++slen;
+  if (!truncate && slen >= sz) {
+    d[0] = 0;
+    set_errno_from_host(ERANGE);
+    return ERANGE;
+  }
+  if (truncate && slen >= sz) {
+    if (sz > 1) memcpy(d, s, (size_t)(sz - 1) * 2);
+    d[sz - 1] = 0;
+    return 80; // STRUNCATE
+  }
+  if (slen) memcpy(d, s, (size_t)slen * 2);
+  d[slen] = 0;
   return 0;
 }
 i64 TRT_GUEST_ABI crt_wcstol(const u16* s, u16** end, i32 base) {
@@ -6174,6 +6221,7 @@ extern "C" int trt_bridge_register_msvcrt(void) {
     {"_vsnprintf_s", (void*)&crt__vsnprintf_s},
     {"strcpy_s", (void*)&crt_strcpy_s},
     {"strncpy_s", (void*)&crt_strncpy_s},
+    {"wcsncpy_s", (void*)&crt_wcsncpy_s},
     {"__iob_func", (void*)&crt___iob_func},
     {"_amsg_exit", (void*)&crt__amsg_exit},
     {"_chmod", (void*)&crt__chmod},
@@ -6205,6 +6253,7 @@ extern "C" int trt_bridge_register_msvcrt(void) {
     {"isxdigit", (void*)&crt_isxdigit},
     {"sscanf", (void*)&crt_sscanf},
     {"strerror", (void*)&crt_strerror},
+    {"strerror_s", (void*)&crt_strerror_s},
     {"strncat", (void*)&crt_strncat},
     {"strncmp", (void*)&crt_strncmp},
     {"strrchr", (void*)&crt_strrchr},
@@ -6397,6 +6446,8 @@ extern "C" int trt_bridge_register_msvcrt(void) {
     {"nextafter", (void*)&crt_nextafter},
     {"hypot", (void*)&crt_hypot},
     {"_fpclassf", (void*)&crt__fpclassf},
+    {"wcsncpy_s", (void*)&crt_wcsncpy_s},
+    {"strerror_s", (void*)&crt_strerror_s},
 };
   trt_module_register("msvcr100.dll", TRT_ROUTE_BUILTIN, k_vc10_fns,
                       (int)(sizeof(k_vc10_fns) / sizeof(k_vc10_fns[0])));
@@ -6607,6 +6658,7 @@ extern "C" int trt_bridge_register_msvcrt(void) {
     {"_vsnprintf_s", (void*)&crt__vsnprintf_s},
     {"strcpy_s", (void*)&crt_strcpy_s},
     {"strncpy_s", (void*)&crt_strncpy_s},
+    {"wcsncpy_s", (void*)&crt_wcsncpy_s},
     {"_amsg_exit", (void*)&crt__amsg_exit},
     {"_errno", (void*)&crt__errno},
     {"atof", (void*)&crt_atof},
@@ -10881,6 +10933,23 @@ extern "C" int trt_bridge_register_msvcp100(void) {
       {"?sputn@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QAE_JPBD_J@Z", (void*)&msvcp_sb_sputn},
       {"?sync@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAEHXZ", (void*)&msvcp_sb_sync},
       {"?uncaught_exception@std@@YA_NXZ", (void*)&msvcp_uncaught_exception},
+      // Run 404: Alan Wake's American Nightmare msvcp100.dll surface
+      {"??_7?$basic_ostream@DU?$char_traits@D@std@@@std@@6B@", (void*)g_pe64_vtable_ostream},
+      {"??0?$basic_ostream@DU?$char_traits@D@std@@@std@@QAE@PAV?$basic_streambuf@DU?$char_traits@D@std@@@1@_N@Z", (void*)&msvcp_basic_ostream_ctor},
+      {"?_Decref@facet@locale@std@@QAEPAV123@XZ", (void*)&msvcp120_locale_facet_decref},
+      {"?_Incref@facet@locale@std@@QAEXXZ", (void*)&msvcp120_locale_facet_incref},
+      {"?_Getgloballocale@locale@std@@CAPAV_Locimp@12@XZ", (void*)&msvcp_locale_getgloballocale},
+      {"?always_noconv@codecvt_base@std@@QBE_NXZ", (void*)&msvcp_codecvt_base_always_noconv},
+      {"?_Getcat@?$codecvt@DDH@std@@SAIPAPBVfacet@locale@2@PBV42@@Z", (void*)&msvcp_codecvt_char_getcat},
+      {"??1_Lockit@std@@QAE@XZ", (void*)&msvcp_lockit_dtor},
+      {"?id@?$codecvt@DDH@std@@2V0locale@2@A", (void*)&g_pe64_msvcp140_codecvt_char_id},
+      {"?_Fiopen@std@@YAPAU_iobuf@@PBDHH@Z", (void*)&msvcp__Fiopen},
+      {"?in@?$codecvt@DDH@std@@QBEHAAHPBD1AAPBDPAD3AAPAD@Z", (void*)&msvcp_codecvt_in},
+      {"?unshift@?$codecvt@DDH@std@@QBEHAAHPAD1AAPAD@Z", (void*)&msvcp_codecvt_char_unshift},
+      {"?out@?$codecvt@DDH@std@@QBEHAAHPBD1AAPBDPAD3AAPAD@Z", (void*)&msvcp_codecvt_out},
+      {"?_Init@?$basic_streambuf@DU?$char_traits@D@std@@@std@@IAEXXZ", (void*)&msvcp_sb_init_empty},
+      {"?getloc@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QBE?AVlocale@2@XZ", (void*)&msvcp_sb_getloc},
+      {"?clear@?$basic_ios@DU?$char_traits@D@std@@@std@@QAEXH_N@Z", (void*)&msvcp_basic_ios_clear},
   };
   trt_module_register("msvcp100.dll", TRT_ROUTE_SYSTEM, k_msvcp100_fns,
                       (int)(sizeof(k_msvcp100_fns) / sizeof(k_msvcp100_fns[0])));

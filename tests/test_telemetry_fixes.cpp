@@ -15793,6 +15793,124 @@ static void test_run397_fontinfo_cexit(void) {
   check(true, "run397: _c_exit returns to caller");
 }
 
+static void test_run404_alan_wake_surface() {
+  // 1. Resolve all MSVCP100.dll symbols (12 absent + 3 x86_msvcp140.inc + basic_ostream ctor)
+  static const char* const k_msvcp100_syms[] = {
+      "??_7?$basic_ostream@DU?$char_traits@D@std@@@std@@6B@",
+      "??0?$basic_ostream@DU?$char_traits@D@std@@@std@@QAE@PAV?$basic_streambuf@DU?$char_traits@D@std@@@1@_N@Z",
+      "?_Decref@facet@locale@std@@QAEPAV123@XZ",
+      "?_Getgloballocale@locale@std@@CAPAV_Locimp@12@XZ",
+      "?always_noconv@codecvt_base@std@@QBE_NXZ",
+      "?_Incref@facet@locale@std@@QAEXXZ",
+      "?_Getcat@?$codecvt@DDH@std@@SAIPAPBVfacet@locale@2@PBV42@@Z",
+      "??1_Lockit@std@@QAE@XZ",
+      "?id@?$codecvt@DDH@std@@2V0locale@2@A",
+      "?_Fiopen@std@@YAPAU_iobuf@@PBDHH@Z",
+      "?in@?$codecvt@DDH@std@@QBEHAAHPBD1AAPBDPAD3AAPAD@Z",
+      "?unshift@?$codecvt@DDH@std@@QBEHAAHPAD1AAPAD@Z",
+      "?out@?$codecvt@DDH@std@@QBEHAAHPBD1AAPBDPAD3AAPAD@Z",
+      "?_Init@?$basic_streambuf@DU?$char_traits@D@std@@@std@@IAEXXZ",
+      "?getloc@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QBE?AVlocale@2@XZ",
+      "?clear@?$basic_ios@DU?$char_traits@D@std@@@std@@QAEXH_N@Z",
+  };
+  for (const char* sym : k_msvcp100_syms) {
+    void* p = trt_resolve_module(nullptr, "msvcp100.dll", sym, 0);
+    check(p != nullptr, sym);
+  }
+
+  // 2. Exercise codecvt<char,char,int> identity + always_noconv + facet incref/decref
+  using GetcatFn = u64 (TRT_GUEST_ABI*)(void**, const void*);
+  using AlwaysNoconvFn = u8 (TRT_GUEST_ABI*)(const void*);
+  using IncrefFn = void (TRT_GUEST_ABI*)(void*);
+  using DecrefFn = void* (TRT_GUEST_ABI*)(void*);
+  using CodecvtConvFn = i32 (TRT_GUEST_ABI*)(const void*, void*, const char*, const char*,
+                                             const char**, char*, char*, char**);
+  using UnshiftFn = i32 (TRT_GUEST_ABI*)(const void*, void*, char*, char*, char**);
+
+  auto getcat = resolve_fn<GetcatFn>("msvcp100.dll", "?_Getcat@?$codecvt@DDH@std@@SAIPAPBVfacet@locale@2@PBV42@@Z");
+  auto always_noconv = resolve_fn<AlwaysNoconvFn>("msvcp100.dll", "?always_noconv@codecvt_base@std@@QBE_NXZ");
+  auto incref = resolve_fn<IncrefFn>("msvcp100.dll", "?_Incref@facet@locale@std@@QAEXXZ");
+  auto decref = resolve_fn<DecrefFn>("msvcp100.dll", "?_Decref@facet@locale@std@@QAEPAV123@XZ");
+  auto cvt_in = resolve_fn<CodecvtConvFn>("msvcp100.dll", "?in@?$codecvt@DDH@std@@QBEHAAHPBD1AAPBDPAD3AAPAD@Z");
+  auto cvt_out = resolve_fn<CodecvtConvFn>("msvcp100.dll", "?out@?$codecvt@DDH@std@@QBEHAAHPBD1AAPBDPAD3AAPAD@Z");
+  auto cvt_unshift = resolve_fn<UnshiftFn>("msvcp100.dll", "?unshift@?$codecvt@DDH@std@@QBEHAAHPAD1AAPAD@Z");
+
+  void* facet = nullptr;
+  check(getcat && getcat(&facet, nullptr) > 0 && facet != nullptr, "run404: codecvt _Getcat creates facet");
+  check(always_noconv && always_noconv(facet) == 1, "run404: codecvt always_noconv returns true");
+  if (facet && incref && decref) {
+    incref(facet);
+    void* kept = decref(facet);
+    check(kept == facet, "run404: facet _Incref/_Decref keeps facet alive when ref > 0");
+  }
+  if (facet && cvt_in && cvt_out && cvt_unshift) {
+    int state = 0;
+    const char src[] = "AlanWake";
+    char dst[16] = {};
+    const char* from_next = nullptr;
+    char* to_next = nullptr;
+    i32 rc_in = cvt_in(facet, &state, src, src + 8, &from_next, dst, dst + sizeof(dst), &to_next);
+    check(rc_in == 3 && from_next == src && to_next == dst,
+          "run404: codecvt::in returns noconv(3), caller copies");
+    char dst2[16] = {};
+    from_next = nullptr;
+    to_next = nullptr;
+    i32 rc_out = cvt_out(facet, &state, src, src + 8, &from_next, dst2, dst2 + sizeof(dst2), &to_next);
+    check(rc_out == 3 && from_next == src && to_next == dst2,
+          "run404: codecvt::out returns noconv(3), caller copies");
+    char* unshift_next = nullptr;
+    i32 rc_un = cvt_unshift(facet, &state, dst2, dst2 + sizeof(dst2), &unshift_next);
+    check((rc_un == 0 || rc_un == 3) && unshift_next == dst2, "run404: codecvt::unshift");
+  }
+
+  // 3. _Fiopen on a temp file
+  using FiopenFn = void* (TRT_GUEST_ABI*)(const char*, i32, i32);
+  using FcloseFn = i32 (TRT_GUEST_ABI*)(void*);
+  auto fiopen = resolve_fn<FiopenFn>("msvcp100.dll", "?_Fiopen@std@@YAPAU_iobuf@@PBDHH@Z");
+  auto fclose_fn = resolve_fn<FcloseFn>("msvcr100.dll", "fclose");
+  if (fiopen && fclose_fn) {
+    char tmp_path[128];
+    snprintf(tmp_path, sizeof(tmp_path), "/tmp/trt_run404_fiopen_%d.tmp", (int)getpid());
+    void* f = fiopen(tmp_path, 0x0001 /* _S_out */ | 0x0200 /* _S_trunc */, 0x40);
+    check(f != nullptr, "run404: _Fiopen opens temp file for write");
+    if (f) fclose_fn(f);
+    remove(tmp_path);
+  }
+
+  // 4. MSVCR100: wcsncpy_s & strerror_s
+  using WcsncpySFn = i32 (TRT_GUEST_ABI*)(u16*, u64, const u16*, u64);
+  using StrerrorSFn = i32 (TRT_GUEST_ABI*)(char*, u64, i32);
+  auto wcsncpy_s_fn = resolve_fn<WcsncpySFn>("msvcr100.dll", "wcsncpy_s");
+  auto strerror_s_fn = resolve_fn<StrerrorSFn>("msvcr100.dll", "strerror_s");
+  check(wcsncpy_s_fn != nullptr && strerror_s_fn != nullptr, "run404: msvcr100 wcsncpy_s/strerror_s resolved");
+  if (wcsncpy_s_fn) {
+    u16 dst[8] = {};
+    const u16 src[5] = {'t', 'e', 's', 't', 0};
+    check(wcsncpy_s_fn(dst, 8, src, 4) == 0 && dst[0] == 't' && dst[3] == 't' && dst[4] == 0,
+          "run404: wcsncpy_s copies string");
+    check(wcsncpy_s_fn(nullptr, 8, src, 4) == EINVAL, "run404: wcsncpy_s null dst returns EINVAL");
+  }
+  if (strerror_s_fn) {
+    char ebuf[64] = {};
+    check(strerror_s_fn(ebuf, sizeof(ebuf), EINVAL) == 0 && ebuf[0] != '\0',
+          "run404: strerror_s formats EINVAL");
+    check(strerror_s_fn(nullptr, 64, EINVAL) == EINVAL, "run404: strerror_s null buf returns EINVAL");
+  }
+
+  // 5. USER32: UnloadKeyboardLayout
+  using LoadKbdAFn = void* (TRT_STDCALL*)(const char*, u32);
+  using UnloadKbdFn = int (TRT_STDCALL*)(void*);
+  auto load_kbd = resolve_fn<LoadKbdAFn>("user32.dll", "LoadKeyboardLayoutA");
+  auto unload_kbd = resolve_fn<UnloadKbdFn>("user32.dll", "UnloadKeyboardLayout");
+  check(load_kbd && unload_kbd, "run404: user32 LoadKeyboardLayoutA/UnloadKeyboardLayout resolved");
+  if (load_kbd && unload_kbd) {
+    check(unload_kbd((void*)(uintptr_t)0xDEADBEEFu) == 0, "run404: UnloadKeyboardLayout invalid handle fails");
+    void* hkl = load_kbd("00000409", 0);
+    check(hkl != nullptr && unload_kbd(hkl) == 1, "run404: UnloadKeyboardLayout unloads loaded handle");
+    check(unload_kbd(hkl) == 0, "run404: UnloadKeyboardLayout fails on already-unloaded handle");
+  }
+}
+
 int main(int argc, char** argv) {
   unsigned soak_seconds = 0;
   if (argc != 1) {
@@ -16129,6 +16247,7 @@ int main(int argc, char** argv) {
   test_run392_rigs_msvcp140_and_mugen_modules();
   test_run395_rfactor_backyard_surface();
   test_run397_fontinfo_cexit();
+  test_run404_alan_wake_surface();
   test_wine_crt_posix_msix_lane3();
 
   printf("RESULT: %zu passed, %zu failed\n", g_pass, g_fail);

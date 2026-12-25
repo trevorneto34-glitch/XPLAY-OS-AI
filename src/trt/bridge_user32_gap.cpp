@@ -23,6 +23,7 @@
 
 #include <array>
 #include <atomic>
+#include <unordered_set>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -1975,10 +1976,17 @@ static void* hkl_for_klid(u32 klid) {
   u32 hi = variant ? (0xF000u | variant) : langid;
   return (void*)(uintptr_t)((hi << 16) | langid);
 }
+static std::unordered_set<void*> g_loaded_hkls;
+static std::mutex g_loaded_hkls_mu;
+
 void* TRT_STDCALL trt_LoadKeyboardLayoutA(const char* klid, u32 flags) {
   u32 klid_val = 0;
   if (!parse_klid_a(klid, &klid_val)) { trt_SetLastError(87); return nullptr; }
   void* hkl = hkl_for_klid(klid_val);
+  {
+    std::lock_guard<std::mutex> lk(g_loaded_hkls_mu);
+    g_loaded_hkls.insert(hkl);
+  }
   if (flags & 0x1u) { g_current_hkl = hkl; g_current_klid = klid_val; }
   return hkl;
 }
@@ -1986,8 +1994,27 @@ void* TRT_STDCALL trt_LoadKeyboardLayoutW(const u16* klid, u32 flags) {
   u32 klid_val = 0;
   if (!parse_klid_w(klid, &klid_val)) { trt_SetLastError(87); return nullptr; }
   void* hkl = hkl_for_klid(klid_val);
+  {
+    std::lock_guard<std::mutex> lk(g_loaded_hkls_mu);
+    g_loaded_hkls.insert(hkl);
+  }
   if (flags & 0x1u) { g_current_hkl = hkl; g_current_klid = klid_val; }
   return hkl;
+}
+int TRT_STDCALL trt_UnloadKeyboardLayout(void* hkl) {
+  if (!hkl) { trt_SetLastError(87); return 0; }
+  std::lock_guard<std::mutex> lk(g_loaded_hkls_mu);
+  auto it = g_loaded_hkls.find(hkl);
+  if (it == g_loaded_hkls.end()) {
+    trt_SetLastError(87);
+    return 0;
+  }
+  g_loaded_hkls.erase(it);
+  if (g_current_hkl == hkl) {
+    g_current_hkl = (void*)(uintptr_t)0x04090409u;
+    g_current_klid = 0x0409u;
+  }
+  return 1;
 }
 int TRT_STDCALL trt_GetKeyboardLayoutNameA(char* pwszKLID) {
   if (!pwszKLID) return 0;
@@ -7706,6 +7733,7 @@ static const trt_named_fn k_u32_gap_fns[] = {
   {"GetKeyNameTextA", (void*)&trt_GetKeyNameTextA},
   {"LoadKeyboardLayoutW", (void*)&trt_LoadKeyboardLayoutW},
   {"LoadKeyboardLayoutA", (void*)&trt_LoadKeyboardLayoutA},
+  {"UnloadKeyboardLayout", (void*)&trt_UnloadKeyboardLayout},
   {"GetKeyboardLayoutNameW", (void*)&trt_GetKeyboardLayoutNameW},
   {"GetKeyboardLayoutNameA", (void*)&trt_GetKeyboardLayoutNameA},
   {"GetKeyboardLayoutList", (void*)&trt_GetKeyboardLayoutList},
