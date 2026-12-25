@@ -9,6 +9,7 @@ import { HomeDashboard } from './components/HomeDashboard';
 import { TopNavigation } from './components/TopNavigation';
 import { SecondaryViews } from './components/SecondaryViews';
 import { XplayWindow } from './components/XplayWindow';
+import { JsonSources, JsonCatalogGame } from './components/JsonSources';
 import { useXboxGamepad } from './utils/useXboxGamepad';
 import {
   NavTabId,
@@ -22,7 +23,7 @@ import {
   stepCardSelection,
 } from './utils/dashboardLogic';
 
-const NAV_ORDER: NavTabId[] = ['home', 'library', 'mods', 'tools', 'settings'];
+const NAV_ORDER: NavTabId[] = ['home', 'library', 'json', 'mods', 'tools', 'settings'];
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTabId>('home');
@@ -272,7 +273,49 @@ export default function App() {
           <span>{devSettings.consoleModel}</span>
           <span title="Uses sample data in your browser">Design preview</span>
         </div>
-        {activeTab !== 'home' ? (
+        {activeTab === 'json' ? (
+          <main className="flex flex-col justify-start my-1">
+            <JsonSources
+              onAddToLibrary={(catalogGame: JsonCatalogGame) => {
+                setGames((prev) => {
+                  if (prev.some((game) => game.id === catalogGame.id)) return prev;
+                  const base = prev[0];
+                  return [...prev, {
+                    id: catalogGame.id,
+                    title: catalogGame.title,
+                    shortTitle: catalogGame.title.toUpperCase().slice(0, 24),
+                    subtitle: catalogGame.description,
+                    lastPlayed: 'Nunca iniciado',
+                    playTimeHours: 0,
+                    sizeGb: catalogGame.sizeBytes / (1024 ** 3),
+                    cardImage: catalogGame.coverUrl || base.cardImage,
+                    heroImage: catalogGame.coverUrl || base.heroImage,
+                    logoImage: catalogGame.coverUrl || base.logoImage,
+                    accentColor: '#8b5cf6',
+                    glowColor: 'rgba(139, 92, 246, 0.28)',
+                    executablePath: catalogGame.executable,
+                    titleId: catalogGame.id,
+                    sourceJson: catalogGame.sourceName,
+                    downloadUrl: catalogGame.downloadUrl,
+                    architecture: catalogGame.architecture,
+                    storageDrive: 'External USB 3.2 (D:\\\\)',
+                    resolution: '1080p FHD',
+                    fpsTarget: 60,
+                    hdrEnabled: false,
+                    vrrEnabled: false,
+                    uwpPackageStatus: 'Loose Folder (D:\\\\)',
+                    installed: false,
+                    favorite: false,
+                    launchArgs: '',
+                    activeModsCount: 0,
+                    chapters: [],
+                  }];
+                });
+              }}
+              libraryIds={games.map((game) => game.id)}
+            />
+          </main>
+        ) : activeTab !== 'home' ? (
           <main className="flex flex-col justify-start my-1">
             <SecondaryViews
               activeTab={activeTab}
@@ -314,6 +357,7 @@ export default function App() {
             openStorage={() => setShowStorageWindow(true)}
           />
         )}
+
         <footer className="workspace-foot">
           <span>Sample library</span>
           <span><kbd>←</kbd><kbd>→</kbd> Select <kbd>Enter</kbd> Play</span>
