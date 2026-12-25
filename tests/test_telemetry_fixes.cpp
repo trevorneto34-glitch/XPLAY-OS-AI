@@ -15911,6 +15911,112 @@ static void test_run404_alan_wake_surface() {
   }
 }
 
+static void test_run408_backyard_wide_msvcp140_and_gdiplus() {
+  // BackyardBaseball01: 28 MSVCP140 x86 wide-iostream/locale names absent
+  // from master (run408 audit); resolve each via msvcp140.dll.
+  static const char* const k_syms[] = {
+      "??0?$basic_ios@_WU?$char_traits@_W@std@@@std@@IAE@XZ",
+      "??0?$basic_iostream@_WU?$char_traits@_W@std@@@std@@QAE@PAV?$basic_streambuf@_WU?$char_traits@_W@std@@@1@@Z",
+      "??0?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@IAE@XZ",
+      "??1?$basic_ios@_WU?$char_traits@_W@std@@@std@@UAE@XZ",
+      "??1?$basic_iostream@_WU?$char_traits@_W@std@@@std@@UAE@XZ",
+      "??1?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@UAE@XZ",
+      "??6?$basic_ostream@_WU?$char_traits@_W@std@@@std@@QAEAAV01@_K@Z",
+      "?_Fiopen@std@@YAPAU_iobuf@@PB_WHH@Z",
+      "?_Getcat@?$ctype@_W@std@@SAIPAPBVfacet@locale@2@PBV42@@Z",
+      "?_Getcvt@_Locinfo@std@@QBE?AU_Cvtvec@@XZ",
+      "?_Init@locale@std@@CAPAV_Locimp@12@_N@Z",
+      "?_Lock@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@UAEXXZ",
+      "?_Osfx@?$basic_ostream@_WU?$char_traits@_W@std@@@std@@QAEXXZ",
+      "?_Unlock@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@UAEXXZ",
+      "?flush@?$basic_ostream@_WU?$char_traits@_W@std@@@std@@QAEAAV12@XZ",
+      "?getloc@ios_base@std@@QBE?AVlocale@2@XZ",
+      "?id@?$numpunct@D@std@@2V0locale@2@A",
+      "?imbue@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@MAEXABVlocale@2@@Z",
+      "?setbuf@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@MAEPAV12@PA_W_J@Z",
+      "?showmanyc@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@MAE_JXZ",
+      "?sputc@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@QAEG_W@Z",
+      "?sputn@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@QAE_JPB_W_J@Z",
+      "?sync@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@MAEHXZ",
+      "?uflow@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@MAEGXZ",
+      "?unshift@?$codecvt@DDU_Mbstatet@@@std@@QBEHAAU_Mbstatet@@PAD1AAPAD@Z",
+      "?widen@?$ctype@_W@std@@QBE_WD@Z",
+      "?xsgetn@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@MAE_JPA_W_J@Z",
+      "?xsputn@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@MAE_JPB_W_J@Z",
+  };
+  for (const char* sym : k_syms) {
+    check(trt_resolve_module(nullptr, "msvcp140.dll", sym, 0) != nullptr, sym);
+  }
+  // Semantics: ctype<wchar_t>::widen, codecvt<char>::unshift, wide _Fiopen.
+  using WidenFn = u16 (TRT_GUEST_ABI*)(const void*, char);
+  auto widen = resolve_fn<WidenFn>("msvcp140.dll", "?widen@?$ctype@_W@std@@QBE_WD@Z");
+  check(widen && widen(nullptr, 'A') == (u16)'A', "run408: ctype<wchar_t>::widen");
+  using UnshiftFn = i32 (TRT_GUEST_ABI*)(const void*, void*, char*, char*, char**);
+  auto unshift = resolve_fn<UnshiftFn>(
+      "msvcp140.dll", "?unshift@?$codecvt@DDU_Mbstatet@@@std@@QBEHAAU_Mbstatet@@PAD1AAPAD@Z");
+  if (unshift) {
+    int state = 0;
+    char buf[8] = {};
+    char* next = nullptr;
+    check(unshift(nullptr, &state, buf, buf + sizeof(buf), &next) == 0 && next == buf,
+          "run408: codecvt<char>::unshift identity");
+  }
+  using FiopenWFn = void* (TRT_GUEST_ABI*)(const u16*, i32, i32);
+  using FcloseFn = i32 (TRT_GUEST_ABI*)(void*);
+  auto fiopen_w = resolve_fn<FiopenWFn>("msvcp140.dll", "?_Fiopen@std@@YAPAU_iobuf@@PB_WHH@Z");
+  auto fclose_fn = resolve_fn<FcloseFn>("msvcr140.dll", "fclose");
+  if (fiopen_w && fclose_fn) {
+    char narrow[128];
+    snprintf(narrow, sizeof(narrow), "/tmp/trt_run408_fiopen_%d.tmp", (int)getpid());
+    u16 wide_path[128] = {};
+    for (size_t i = 0; narrow[i] && i + 1 < 128; ++i) wide_path[i] = (u16)(u8)narrow[i];
+    void* f = fiopen_w(wide_path, 0x0001 /* _S_out */ | 0x0200 /* _S_trunc */, 0x40);
+    check(f != nullptr, "run408: wide _Fiopen opens temp file for write");
+    if (f) fclose_fn(f);
+    remove(narrow);
+  }
+  // AngryBirds gdiplus font-family surface: implemented earlier, untested.
+  using NewColFn = i32 (TRT_GUEST_ABI*)(void**);
+  using ListFn = i32 (TRT_GUEST_ABI*)(void*, i32, void**, i32*);
+  using CloneFn = i32 (TRT_GUEST_ABI*)(void*, void**);
+  using MetricFn = i32 (TRT_GUEST_ABI*)(void*, i32, u16*);
+  using AvailFn = i32 (TRT_GUEST_ABI*)(void*, i32, i32*);
+  using HeightFn = i32 (TRT_GUEST_ABI*)(void*, void*, float*);
+  using StyleFn = i32 (TRT_GUEST_ABI*)(void*, i32*);
+  auto ncol = resolve_fn<NewColFn>("gdiplus.dll", "GdipNewInstalledFontCollection");
+  auto flst = resolve_fn<ListFn>("gdiplus.dll", "GdipGetFontCollectionFamilyList");
+  auto clone = resolve_fn<CloneFn>("gdiplus.dll", "GdipCloneFontFamily");
+  auto ascent = resolve_fn<MetricFn>("gdiplus.dll", "GdipGetCellAscent");
+  auto descent = resolve_fn<MetricFn>("gdiplus.dll", "GdipGetCellDescent");
+  auto spacing = resolve_fn<MetricFn>("gdiplus.dll", "GdipGetLineSpacing");
+  auto avail = resolve_fn<AvailFn>("gdiplus.dll", "GdipIsStyleAvailable");
+  auto height = resolve_fn<HeightFn>("gdiplus.dll", "GdipGetFontHeight");
+  auto style = resolve_fn<StyleFn>("gdiplus.dll", "GdipGetFontStyle");
+  void* col = nullptr;
+  void* fam = nullptr;
+  i32 found = 0;
+  check(ncol && ncol(&col) == 0 && col && flst && flst(col, 1, &fam, &found) == 0 &&
+            found == 1 && fam,
+        "run408: gdiplus installed font collection family");
+  void* cloned = nullptr;
+  check(clone && fam && clone(fam, &cloned) == 0 && cloned && cloned != fam,
+        "run408: GdipCloneFontFamily");
+  u16 asc = 0, desc = 0, spc = 0;
+  i32 av = 0;
+  check(ascent && descent && spacing && fam && ascent(fam, 0, &asc) == 0 && asc > 0 &&
+            descent(fam, 0, &desc) == 0 && desc > 0 && spacing(fam, 0, &spc) == 0 &&
+            spc >= asc,
+        "run408: gdiplus cell ascent/descent/line spacing");
+  check(avail && fam && avail(fam, 0, &av) == 0 && av == 1,
+        "run408: GdipIsStyleAvailable regular");
+  float h = 0.0f;
+  i32 sty = -1;
+  check(height && fam && height(fam, nullptr, &h) == 0 && h > 0.0f,
+        "run408: GdipGetFontHeight");
+  check(style && fam && style(fam, &sty) == 0 && sty == 0, "run408: GdipGetFontStyle");
+  check(clone && clone(nullptr, &cloned) != 0, "run408: GdipCloneFontFamily null fails");
+}
+
 int main(int argc, char** argv) {
   unsigned soak_seconds = 0;
   if (argc != 1) {
@@ -16248,6 +16354,7 @@ int main(int argc, char** argv) {
   test_run395_rfactor_backyard_surface();
   test_run397_fontinfo_cexit();
   test_run404_alan_wake_surface();
+  test_run408_backyard_wide_msvcp140_and_gdiplus();
   test_wine_crt_posix_msix_lane3();
 
   printf("RESULT: %zu passed, %zu failed\n", g_pass, g_fail);

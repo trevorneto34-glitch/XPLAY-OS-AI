@@ -7912,6 +7912,8 @@ static int lookup_arg_count(const char* module, const char* symbol) {
         {"msvcp140","__tiramisu_setprecision_apply",3},
         {"msvcp140","??0?$basic_iostream@DU?$char_traits@D@std@@@std@@QAE@PAV?$basic_streambuf@DU?$char_traits@D@std@@@1@@Z",2},
         {"msvcp140","??0?$basic_iostream@DU?$char_traits@D@std@@@std@@QAE@PAV?$basic_streambuf@DU?$char_traits@D@std@@@std@@@Z",2},
+        {"msvcp140","??0?$basic_iostream@_WU?$char_traits@_W@std@@@std@@QAE@PAV?$basic_streambuf@_WU?$char_traits@_W@std@@@1@@Z",2},
+        {"msvcp140","??0?$basic_iostream@_WU?$char_traits@_W@std@@@std@@QAE@PAV?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@@Z",2},
         {"msvcp140","??0?$basic_istream@DU?$char_traits@D@std@@@std@@QAE@PAV?$basic_streambuf@DU?$char_traits@D@std@@@1@_N@Z",3},
         {"msvcp140","??0?$basic_istream@DU?$char_traits@D@std@@@std@@QAE@PAV?$basic_streambuf@DU?$char_traits@D@std@@@1@_N1@Z",4},
         {"msvcp140","??0?$basic_istream@DU?$char_traits@D@std@@@std@@QAE@PAV?$basic_streambuf@DU?$char_traits@D@std@@@std@@@Z",2},
@@ -10272,6 +10274,9 @@ struct x86_crt_state {
     uint32_t msvcp_vbtable_iostream2 = 0;
     uint32_t msvcp_sb_traps[15] = {0};
     uint32_t msvcp_setprec_trap = 0;
+    uint32_t msvcp140_numpunct_char_id_va = 0;
+    uint32_t msvcp140_ctype_wchar_facet_va = 0;
+    uint32_t msvcp140_locimp_va = 0;
 
     // Wine-port module 3 (msvcp120 PE32 synthesized vtables & DATA exports)
     uint32_t msvcp120_vtable_locimp = 0;
@@ -12912,8 +12917,11 @@ void x86_patch_pe32_data_imports(x86_context* ctx, uint32_t img_guest_va, uint32
         char mod_name[256];
         if (!read_guest_cstr(desc.name, mod_name, sizeof(mod_name))) continue;
         const bool legacy_crt = mod_eq(mod_name, "msvcrt");
-        if (!legacy_crt && !mod_eq(mod_name,"msvcr100") && strcasecmp(mod_name, "msvcp120.dll") != 0 &&
-            strcasecmp(mod_name, "msvcp120") != 0) continue;
+        if (!legacy_crt && !mod_eq(mod_name,"msvcr100") &&
+            strcasecmp(mod_name, "msvcp120.dll") != 0 &&
+            strcasecmp(mod_name, "msvcp120") != 0 &&
+            !mod_eq(mod_name, "msvcp140") &&
+            !mod_eq(mod_name, "msvcp140_app")) continue;
 
         for (uint32_t off = 0;; off += 4u) {
             if (off > img_size) break;
