@@ -2730,8 +2730,8 @@ bool handle_one_request(sock_t s, bool* out_keep_alive) {
     }
     try {
       const auto root = winrt::Windows::Data::Json::JsonObject::Parse(winrt::to_hstring(body));
-      if (!root.HasKey(L"sources") ||
-          root.GetNamedValue(L"sources").ValueType() != winrt::Windows::Data::Json::JsonValueType::Array) {
+      if (root.GetNamedValue(L"sources").ValueType() !=
+          winrt::Windows::Data::Json::JsonValueType::Array) {
         respond(s, "422 Unprocessable Entity", "text/plain", "JSON must contain a sources array");
         return false;
       }
@@ -2812,8 +2812,8 @@ bool handle_one_request(sock_t s, bool* out_keep_alive) {
         return false;
       }
       const auto catalog = winrt::Windows::Data::Json::JsonObject::Parse(winrt::to_hstring(content));
-      if (!catalog.HasKey(L"games") ||
-          catalog.GetNamedValue(L"games").ValueType() != winrt::Windows::Data::Json::JsonValueType::Array) {
+      if (catalog.GetNamedValue(L"games").ValueType() !=
+          winrt::Windows::Data::Json::JsonValueType::Array) {
         respond(s, "422 Unprocessable Entity", "text/plain", "Catalog JSON must contain a games array");
         return false;
       }
