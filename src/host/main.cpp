@@ -70,6 +70,7 @@
 
 #include <winrt/base.h>
 #include <winrt/Windows.ApplicationModel.Core.h>
+#include <winrt/Windows.ApplicationModel.Activation.h>
 #include <winrt/Windows.ApplicationModel.h>
 #include <winrt/Windows.Data.Json.h>
 #include <winrt/Windows.Devices.Enumeration.h>
@@ -3577,8 +3578,36 @@ struct tiramisu_host
   std::string m_rescan_pending_game;
 
   IFrameworkView CreateView() { return *this; }
-  void Initialize(CoreApplicationView const&) {
+  void Initialize(CoreApplicationView const& appView) {
     longan::log_line("host view: Initialize called");
+    // XPLAY OS Frontend handoff: accept a game selection only by name.
+    // The executor resolves that name against its own discovered library;
+    // no arbitrary executable path is trusted from the URI.
+    appView.Activated([](CoreApplicationView const&,
+                         winrt::Windows::ApplicationModel::Activation::IActivatedEventArgs const& args) {
+      try {
+        if (args.Kind() != winrt::Windows::ApplicationModel::Activation::ActivationKind::Protocol)
+          return;
+        auto protocol = args.as<winrt::Windows::ApplicationModel::Activation::ProtocolActivatedEventArgs>();
+        auto query = protocol.Uri().QueryParsed();
+        auto requested = query.GetFirstValueByName(L"game");
+        std::string name = ws2u8(requested);
+        if (name.empty() || name.size() > 160) {
+          longan::log_line("protocol: rejected empty/oversized game name");
+          return;
+        }
+        for (unsigned char ch : name) {
+          if (!(std::isalnum(ch) || ch == ' ' || ch == '_' || ch == '-' || ch == '.' || ch == '(' || ch == ')')) {
+            longan::log_line("protocol: rejected unsafe game name");
+            return;
+          }
+        }
+        g_pending_launch = {name, {}, {}};
+        longan::log_line(("protocol: queued frontend launch for " + name).c_str());
+      } catch (...) {
+        longan::log_line("protocol: failed to parse frontend launch request");
+      }
+    });
   }
   void Load(hstring const&) {}
   void Uninitialize() {
