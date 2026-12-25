@@ -70,6 +70,18 @@ jobs:
           git clone --depth 1 https://github.com/gianlucamazza/uwp-crossbuild.git \
             "$HOME/gow-uwp/ref/uwp-crossbuild"
 
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path.home() / "gow-uwp/ref/uwp-crossbuild/scripts/fetch-sdk.sh"
+          s = p.read_text()
+          old = 'mkdir -p "$WORK/layout"\\n\\tWINEDEBUG=-all wine "$WORK/sdksetup.exe" /quiet /layout "$(winepath -w "$WORK/layout")"'
+          new = 'mkdir -p "$(dirname "$WORK/layout")"\\n\\tWINEDEBUG=-all wine "$WORK/sdksetup.exe" /quiet /layout "$(winepath -w "$WORK/layout")"'
+          if old not in s:
+              raise SystemExit("fetch-sdk.sh layout setup changed; refusing an unsafe patch")
+          p.write_text(s.replace(old, new, 1))
+          print("Patched SDK layout staging: installer target is now initially absent.")
+          PY
+
       - name: Download Windows SDK headers and libraries
         run: |
           xwin --accept-license --arch x86_64 --sdk-version 10.0.22621 \
