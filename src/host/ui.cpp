@@ -1300,7 +1300,7 @@ void draw_top_navigation() {
       fill_rrect(nl.nav_x, nl.nav_y, nl.nav_w, nl.nav_h, sc(14.0f), g_br_stm_panel);
       stroke_rrect(nl.nav_x, nl.nav_y, nl.nav_w, nl.nav_h, sc(14.0f), g_br_stm_border, sc(1.0f));
       const wchar_t* labels[UI_TAB_COUNT] = {
-          L"HOME", L"LIBRARY", L"STEAM", L"TOOLS", L"SETTINGS"};
+          L"HOME", L"LIBRARY", L"STEAM", L"EPIC", L"JSON", L"TOOLS", L"SETTINGS"};
       const float row_h = nl.tab_w;
       const float selected_y = nl.nav_y + g_nav_pill_pos * row_h;
       const float glow_x = nl.nav_x + sx(5.0f);
@@ -1318,7 +1318,8 @@ void draw_top_navigation() {
         if (hovered)
           fill_rrect(nl.nav_x + sx(5.0f), y + sy(4.0f), nl.nav_w - sx(10.0f),
                      row_h - sy(8.0f), sc(9.0f), g_br_stm_panel_hi);
-        const wchar_t* glyphs[UI_TAB_COUNT] = {L"⌂", L"▦", L"◈", L"⚙", L"☷"};
+        const wchar_t* glyphs[UI_TAB_COUNT] = {
+            L"⌂", L"▦", L"◈", L"E", L"{ }", L"⚙", L"☷"};
         text_out_line(g_f_h2, nl.nav_x + sx(16.0f), y, sx(34.0f), row_h,
                       glyphs[i], active ? g_br_stm_blue_hi : g_br_dim,
                       DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
@@ -3234,6 +3235,44 @@ void draw_tool_grid(float x, float w) {
                     DWRITE_TEXT_ALIGNMENT_CENTER,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     }
   }
+}
+
+void draw_source_hub_screen(bool json_source) {
+  const float x = sx(292.0f), y = sy(126.0f);
+  const float w = g_w - x - sx(42.0f), h = g_h - y - sy(42.0f);
+  const wchar_t* title = json_source ? L"JSON CATALOGS" : L"EPIC GAMES";
+  const wchar_t* subtitle = json_source
+      ? L"Import user-provided game catalog definitions."
+      : L"Epic Games source workspace.";
+  draw_surface(x, y, w, h, 18);
+  text_out_line(g_f_hero_md, x + sx(34.0f), y + sy(26.0f), w - sx(68.0f),
+                sy(52.0f), title, g_br_stm_white);
+  text_out_line(g_f_body, x + sx(36.0f), y + sy(82.0f), w - sx(72.0f),
+                sy(34.0f), subtitle, g_br_sub);
+  const float gap = sx(18.0f), card_y = y + sy(146.0f);
+  const float card_w = (w - sx(72.0f) - gap) * 0.5f, card_h = sy(188.0f);
+  const float left_x = x + sx(36.0f), right_x = left_x + card_w + gap;
+  fill_rrect(left_x, card_y, card_w, card_h, sc(14.0f), g_br_stm_panel);
+  stroke_rrect(left_x, card_y, card_w, card_h, sc(14.0f), g_br_stm_border, sc(1.0f));
+  fill_rrect(right_x, card_y, card_w, card_h, sc(14.0f), g_br_stm_panel);
+  stroke_rrect(right_x, card_y, card_w, card_h, sc(14.0f), g_br_stm_border, sc(1.0f));
+  if (json_source) {
+    text_out_line(g_f_h2, left_x + sx(22.0f), card_y + sy(20.0f), card_w - sx(44.0f), sy(34.0f), L"IMPORT JSON", g_br_stm_blue_hi);
+    text_out_line(g_f_body, left_x + sx(22.0f), card_y + sy(66.0f), card_w - sx(44.0f), sy(76.0f),
+      L"Next: choose a local .json file, validate its schema and preview games before adding them.", g_br_stm_white);
+    text_out_line(g_f_h2, right_x + sx(22.0f), card_y + sy(20.0f), card_w - sx(44.0f), sy(34.0f), L"CATALOG SOURCES", g_br_stm_blue_hi);
+    text_out_line(g_f_body, right_x + sx(22.0f), card_y + sy(66.0f), card_w - sx(44.0f), sy(76.0f),
+      L"Next: manage trusted catalog URLs and refresh imported entries.", g_br_stm_white);
+  } else {
+    text_out_line(g_f_h2, left_x + sx(22.0f), card_y + sy(20.0f), card_w - sx(44.0f), sy(34.0f), L"ACCOUNT", g_br_stm_blue_hi);
+    text_out_line(g_f_body, left_x + sx(22.0f), card_y + sy(66.0f), card_w - sx(44.0f), sy(76.0f),
+      L"Epic account sign-in and owned-game synchronization are not connected yet.", g_br_stm_white);
+    text_out_line(g_f_h2, right_x + sx(22.0f), card_y + sy(20.0f), card_w - sx(44.0f), sy(34.0f), L"LIBRARY", g_br_stm_blue_hi);
+    text_out_line(g_f_body, right_x + sx(22.0f), card_y + sy(66.0f), card_w - sx(44.0f), sy(76.0f),
+      L"This screen is the entry point for the upcoming Epic library integration.", g_br_stm_white);
+  }
+  text_out_line(g_f_small, x + sx(36.0f), card_y + card_h + sy(24.0f), w - sx(72.0f),
+                sy(28.0f), L"XPLAY OS · SOURCE HUB", g_br_dim);
 }
 
 void draw_tools_screen() {
@@ -5994,9 +6033,9 @@ ui_click ui_hit_test(int x, int y) {
     return {ui_click_type::none, 0};
   }
 
-  // Edge-reveal navigation: the rail is hit-testable only while revealed.
+  // Steam owns its complete internal sidebar. Keep the global rail out of its hit targets.
   const nav_layout nl = get_nav_layout();
-  if (!g_controller_active && g_ptr_x <= sx(260.0f)) {
+  if (g_screen != UI_STEAM && !g_controller_active && g_ptr_x <= sx(260.0f)) {
     for (int i = 0; i < UI_TAB_COUNT; ++i) {
       if (hits(nl.nav_x, nl.nav_y + i * nl.tab_w, nl.nav_w, nl.tab_w))
         return {ui_click_type::tab, i};
@@ -7026,7 +7065,8 @@ void ui_render() {
           draw_ambient_background();
           update_title_for_frame(dt);
         }
-        draw_top_navigation();
+        // Steam has its own sidebar and focus zones; never draw the global rail over it.
+        if (g_screen != UI_STEAM) draw_top_navigation();
         {
           page_blur reveal;
           float scale = motion::enabled(motion::morph) ? .94f + .06f * tab_morph.pos : 1.f;
@@ -7048,6 +7088,13 @@ void ui_render() {
                                g_h * 0.5f);
               if (tab_a.visible)
                 draw_steam_screen();
+              break;
+            }
+            case UI_EPIC:
+            case UI_JSON: {
+              anim_scope tab_a(g_tab_t, 0.00f, 0.38f, 0.0f, sy(22.0f), 0.985f,
+                               g_w * 0.5f, g_h * 0.5f);
+              if (tab_a.visible) draw_source_hub_screen(g_screen == UI_JSON);
               break;
             }
             case UI_TOOLS: {
