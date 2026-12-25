@@ -73,6 +73,7 @@ bash "$here/third_party/mono-bridges/build-real-bridges.sh" --generate-only
 # (MFStartup/SourceReader) is APP-partition; mfuuid carries the MF GUIDs.
 UWP_OBJ_DIR="$out/obj" "$CB/scripts/build.sh" --uwp \
   --out "$out/layout/tiramisu.exe" --jobs "${TRT_JOBS:-2}" \
+  -I third_party/gameinput/include \
   -I third_party/fna3d-src/include \
   -I third_party/fna3d-src/MojoShader \
   -I third_party/fna3d-src/sdl-shim \
