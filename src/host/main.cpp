@@ -176,7 +176,8 @@ void load_json_game_sources() {
       const JsonObject item = value.GetObject();
       if (!item.GetNamedBoolean(L"enabled", false)) continue;
       if (item.GetNamedString(L"type", L"") != L"folder") continue;
-      const std::string path = ws2u8(item.GetNamedString(L"url", L""));
+      const auto source_path = item.GetNamedString(L"url", L"");
+      const std::string path = longan::host_ws2u8(source_path.c_str());
       if (path.size() < 3 || path[1] != ':' ||
           (path[2] != '\\' && path[2] != '/')) continue;
       if (path.find("..") != std::string::npos) continue;
