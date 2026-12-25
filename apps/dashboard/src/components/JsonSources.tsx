@@ -49,13 +49,13 @@ function directArchiveUrl(value: unknown): string {
   if (!safe) return '';
   try {
     const path = new URL(safe).pathname.toLowerCase();
-    return /\\.(zip|iso|img|bin)$/.test(path) ? safe : '';
+    return /\.(zip|iso|img|bin)$/.test(path) ? safe : '';
   } catch { return ''; }
 }
 function readSize(value: unknown): number {
   if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
   if (typeof value === 'string') {
-    const match = value.trim().match(/^(\\d+(?:\\.\\d+)?)\\s*(gb|gib|mb|mib)?$/i);
+    const match = value.trim().match(/^(\d+(?:\.\d+)?)\s*(gb|gib|mb|mib)?$/i);
     if (!match) return 0;
     const n = Number(match[1]);
     const unit = (match[2] || 'gb').toLowerCase();
