@@ -74,8 +74,8 @@ jobs:
           from pathlib import Path
           p = Path.home() / "gow-uwp/ref/uwp-crossbuild/scripts/fetch-sdk.sh"
           s = p.read_text()
-          old = 'mkdir -p "$WORK/layout"' + chr(10) + '\\tWINEDEBUG=-all wine "$WORK/sdksetup.exe" /quiet /layout "$(winepath -w "$WORK/layout")"'
-          new = 'mkdir -p "$(dirname "$WORK/layout")"' + chr(10) + '\\tWINEDEBUG=-all wine "$WORK/sdksetup.exe" /quiet /layout "$(winepath -w "$WORK/layout")"'
+          old = 'mkdir -p "$WORK/layout"' + chr(10) + chr(9) + 'WINEDEBUG=-all wine "$WORK/sdksetup.exe" /quiet /layout "$(winepath -w "$WORK/layout")"'
+          new = 'mkdir -p "$(dirname "$WORK/layout")"' + chr(10) + chr(9) + 'WINEDEBUG=-all wine "$WORK/sdksetup.exe" /quiet /layout "$(winepath -w "$WORK/layout")"'
           if old not in s:
               raise SystemExit("fetch-sdk.sh layout setup changed; refusing an unsafe patch")
           p.write_text(s.replace(old, new, 1))
