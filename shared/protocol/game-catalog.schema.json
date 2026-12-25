@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "XPLAY OS JSON game catalog",
+  "type": "object",
+  "required": ["games"],
+  "properties": {
+    "games": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "executable"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1, "maxLength": 160},
+          "executable": {"type": "string", "minLength": 1, "maxLength": 512},
+          "architecture": {"type": "string", "enum": ["x86", "x64", "arm64", "unknown"]},
+          "runtime": {"type": "string", "enum": ["tiramisu"]},
+          "source": {"type": "string", "maxLength": 64}
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}
