@@ -3884,7 +3884,7 @@ void x86_cpu_init(x86_context* ctx) {
     // Workers of the previous run hold their own copies and were stopped
     // above, so the old flag object stays alive exactly as long as needed.
     ctx->stop_flag.~shared_ptr<std::atomic<int>>();
-    memset(ctx, 0, sizeof(*ctx));
+    memset(static_cast<void*>(ctx), 0, sizeof(*ctx));
     new (&ctx->stop_flag) std::shared_ptr<std::atomic<int>>(
         std::make_shared<std::atomic<int>>(0));
     ctx->log = old_log;
