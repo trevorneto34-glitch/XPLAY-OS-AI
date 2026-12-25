@@ -3726,7 +3726,7 @@ bool handle_one_request(sock_t s, bool* out_keep_alive) {
               "{\\"ok\\":false,\\"error\\":\\"Invalid JSON: expected a sources array.\\"}");
       return false;
     }
-    const std::string path = g_local_state_dir + "\\\\game_sources.json";
+    const std::string path = g_local_state_dir + "\\game_sources.json";
     const std::string temporary = path + ".tmp";
     bool saved = false;
     if (FILE* file = fopen(temporary.c_str(), "wb")) {
