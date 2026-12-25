@@ -6493,6 +6493,20 @@ extern "C" int trt_bridge_register_msvcrt(void) {
     {"atan", (void*)&crt_atan},
     {"acos", (void*)&crt_acos},
     {"tan", (void*)&crt_tan},
+    // run409 (Worms Crazy Golf MSVCR80 imports): x87 _CI* math intrinsics
+    // forwarding to the msvcrt core impls; the other Worms names already
+    // resolved, these bound as NAMED GAPs.
+    {"_CIacos", (void*)&crt__CIacos},
+    {"_CIasin", (void*)&crt__CIasin},
+    {"_CIatan", (void*)&crt__CIatan},
+    {"_CIatan2", (void*)&crt__CIatan2},
+    {"_CIcos", (void*)&crt__CIcos},
+    {"_CIexp", (void*)&crt__CIexp},
+    {"_CIfmod", (void*)&crt__CIfmod},
+    {"_CIlog", (void*)&crt__CIlog},
+    {"_CIpow", (void*)&crt__CIpow},
+    {"_CIsin", (void*)&crt__CIsin},
+    {"_CIsqrt", (void*)&crt__CIsqrt},
     {"_itoa", (void*)&crt__itoa},
     {"_ltoa", (void*)&crt__ltoa},
     {"_gmtime64", (void*)&crt__gmtime64},

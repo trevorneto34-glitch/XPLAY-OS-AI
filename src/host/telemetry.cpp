@@ -2285,6 +2285,23 @@ void telemetry_observe_log(const char* line) {
       const std::string_view mod = sv.substr(18, q2 - 18);
       if (mod != "?") telemetry_record_failed_load(std::string(mod));
     }
+    return;
+  }
+
+  // 5) "x86: find_or_load_pe32: \"<mod>\" not found on disk; synthetic handle"
+  //    "x86: find_or_load_pe32: \"<mod>\" found on disk but load failed; synthetic handle"
+  if (sv.starts_with("x86: find_or_load_pe32: \"")) {
+    const size_t q2 = sv.find('"', 25);
+    if (q2 != std::string_view::npos && q2 > 25) {
+      const std::string mod(sv.substr(25, q2 - 25));
+      if (sv.find("not found on disk", q2) != std::string_view::npos) {
+        telemetry_record_failed_load(mod);
+        telemetry_note_event("loadfail-notfound:" + mod);
+      } else if (sv.find("found on disk but load failed", q2) != std::string_view::npos) {
+        telemetry_record_failed_load(mod);
+        telemetry_note_event("loadfail-mapfail:" + mod);
+      }
+    }
   }
 }
 
