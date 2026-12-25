@@ -22,7 +22,7 @@ import {
   stepCardSelection,
 } from './utils/dashboardLogic';
 
-const NAV_ORDER: NavTabId[] = ['home', 'library', 'mods', 'tools', 'settings'];
+const NAV_ORDER: NavTabId[] = ['home', 'library', 'gamesources', 'mods', 'tools', 'settings'];
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTabId>('home');
