@@ -61,16 +61,43 @@ export function GameSourcesView() {
     try {
       for (const source of remote) {
         try {
-          const response = await fetch(source.url, { headers: { Accept: 'application/json' } });
-          if (!response.ok) throw new Error('HTTP ' + response.status);
+          const response = await fetch('/api/catalog', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({ url: source.url }),
+          });
+          if (!response.ok) throw new Error(await response.text() || ('HTTP ' + response.status));
           const data = await response.json() as { games?: Array<{ name: string; version?: string; description?: string; image?: string; downloadUrl?: string; pageUrl?: string }> };
           if (!Array.isArray(data.games)) throw new Error('JSON precisa conter a lista games');
           for (const game of data.games) if (game && typeof game.name === 'string' && game.name.trim()) found.push({ ...game, sourceName: source.name });
         } catch (error) { errors.push(source.name + ': ' + (error instanceof Error ? error.message : 'falha')); }
       }
       setCatalogGames(found);
-      setMessage(errors.length ? 'Catálogo carregado com avisos: ' + errors.join(' | ') : found.length + ' jogo(s) encontrado(s).');
+      setMessage(errors.length ? 'Catálogo carregado com avisos: ' + errors.join(' | ') : found.length + ' jogo(s) encontrado(s) pelo Xbox.');
     } finally { setLoadingCatalog(false); }
+  };
+
+  const installGame = async (game: { name: string; downloadUrl?: string }) => {
+    if (!game.downloadUrl) { setMessage('Esta entrada não possui downloadUrl.'); return; }
+    try {
+      const response = await fetch('/api/download-url', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: game.downloadUrl, game: game.name }),
+      });
+      if (!response.ok && response.status !== 202) throw new Error(await response.text() || ('HTTP ' + response.status));
+      setMessage('Download enviado ao Xbox: ' + game.name + '. A extração e a instalação serão feitas pelo Tiramisu.');
+    } catch (error) {
+      setMessage('Não foi possível iniciar o download: ' + (error instanceof Error ? error.message : 'falha'));
+    }
+  };
+  const launchGame = async (game: { name: string }) => {
+    try {
+      const response = await fetch('/api/launch/' + encodeURIComponent(game.name), { method: 'POST' });
+      if (!response.ok && response.status !== 202) throw new Error(await response.text() || ('HTTP ' + response.status));
+      setMessage('Solicitação de abertura enviada ao Tiramisu: ' + game.name);
+    } catch (error) {
+      setMessage('Não foi possível abrir o jogo: ' + (error instanceof Error ? error.message : 'falha'));
+    }
   };
 
   const importJson = () => {
@@ -86,7 +113,7 @@ export function GameSourcesView() {
       <div className="flex flex-wrap gap-2"><button className="control control--icon" onClick={() => setShowEditor(v => !v)}><span>JSON</span></button><button className="control control--primary" onClick={addJson}><Plus size={16}/> Adicionar fonte</button><button className="control" onClick={loadCatalogs} disabled={loadingCatalog}><RefreshCw size={15}/> {loadingCatalog ? "Buscando…" : "Buscar jogos"}</button></div>
     </div>
     <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4 text-sm text-amber-200">A sincronização envia este JSON ao Xbox. Fontes JSON podem publicar catálogos remotos; o site precisa permitir CORS. O scanner nativo lê pastas locais; Steam/Epic/GOG ainda não estão conectados ao runtime.</div>
-    {catalogGames.length > 0 && <div className="space-y-3"><h2 className="text-lg font-semibold">Catálogo das fontes</h2><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{catalogGames.map((game, index) => <article key={game.name + "-" + index} className="overflow-hidden rounded-xl border border-white/10 bg-white/[0.04]">{game.image && <img src={game.image} alt="" className="h-36 w-full object-cover" loading="lazy"/>}<div className="space-y-2 p-3"><h3 className="font-semibold">{game.name}</h3><p className="text-xs text-white/50">{game.sourceName}{game.version ? " · " + game.version : ""}</p>{game.description && <p className="text-sm text-white/60">{game.description}</p>}<div className="flex flex-wrap gap-3 text-sm">{game.pageUrl && <a className="text-violet-300 underline" href={game.pageUrl} target="_blank" rel="noreferrer">Página do jogo</a>}{game.downloadUrl && <a className="text-violet-300 underline" href={game.downloadUrl} target="_blank" rel="noreferrer">Abrir download</a>}</div></div></article>)}</div></div>}
+    {catalogGames.length > 0 && <div className="space-y-3"><h2 className="text-lg font-semibold">Catálogo das fontes</h2><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{catalogGames.map((game, index) => <article key={game.name + "-" + index} className="overflow-hidden rounded-xl border border-white/10 bg-white/[0.04]">{game.image && <img src={game.image} alt="" className="h-36 w-full object-cover" loading="lazy"/>}<div className="space-y-2 p-3"><h3 className="font-semibold">{game.name}</h3><p className="text-xs text-white/50">{game.sourceName}{game.version ? " · " + game.version : ""}</p>{game.description && <p className="text-sm text-white/60">{game.description}</p>}<div className="flex flex-wrap gap-3 text-sm">{game.pageUrl && <a className="text-violet-300 underline" href={game.pageUrl} target="_blank" rel="noreferrer">Página do jogo</a>}{game.downloadUrl && <button className="control control--primary" onClick={() => installGame(game)}>Baixar e instalar</button>}<button className="control" onClick={() => launchGame(game)}>Abrir no Tiramisu</button></div></div></article>)}</div></div>}
     <div className="grid gap-3 md:grid-cols-2">
       {sources.map(source => <article key={source.id} className="rounded-xl border border-white/10 bg-white/[0.035] p-4 space-y-3">
         <div className="flex items-center justify-between gap-3"><div><h2 className="font-semibold">{source.name}</h2><p className="text-xs text-white/50">{source.type.toUpperCase()} · {source.id}</p></div><button onClick={() => toggle(source.id)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${source.enabled ? 'bg-violet-500 text-white' : 'bg-white/10 text-white/60'}`}>{source.enabled ? 'Ativada' : 'Desativada'}</button></div>
