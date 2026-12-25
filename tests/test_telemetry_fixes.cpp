@@ -16319,6 +16319,73 @@ const void* g_fake_istream_vtbl[14] = {
 };
 }  // namespace
 
+
+// run413: Stick Fight CryptVerifySignatureA/W, Megabonk OpenInputDesktop /
+// StackWalkEx, ilomilo __crtSetUnhandledExceptionFilter.
+static void test_run413_stickfight_megabonk_ilomilo(void) {
+  printf("[test_run413] CryptVerifySignature/OpenInputDesktop/StackWalkEx/"
+         "__crtSetUnhandledExceptionFilter\n");
+  using CryptVerifyFn = i32(TRT_GUEST_ABI*)(u64, const u8*, u32, u64,
+                                            const void*, u32);
+  auto verify_a = resolve_fn<CryptVerifyFn>("advapi32.dll",
+                                            "CryptVerifySignatureA");
+  auto verify_w = resolve_fn<CryptVerifyFn>("advapi32.dll",
+                                            "CryptVerifySignatureW");
+  check(verify_a && verify_w,
+        "run413: advapi32 CryptVerifySignatureA/W resolve");
+  if (verify_a && verify_w) {
+    const u8 sig[4] = {1, 2, 3, 4};
+    check(verify_a(0, sig, 4, 1, nullptr, 0) == 0,
+          "run413: CryptVerifySignatureA null hash fails");
+    check(verify_a(1, nullptr, 4, 1, nullptr, 0) == 0,
+          "run413: CryptVerifySignatureA null signature fails");
+    check(verify_a(1, sig, 0, 1, nullptr, 0) == 0,
+          "run413: CryptVerifySignatureA empty signature fails");
+    check(verify_a(1, sig, 4, 0, nullptr, 0) == 0,
+          "run413: CryptVerifySignatureA null pubkey fails");
+    // No verification backend: a well-formed call must still never claim a
+    // signature is valid.
+    check(verify_a(1, sig, 4, 1, nullptr, 0) == 0,
+          "run413: CryptVerifySignatureA never fakes a valid signature");
+    check(verify_w(1, sig, 4, 1, nullptr, 0) == 0,
+          "run413: CryptVerifySignatureW never fakes a valid signature");
+  }
+  using OpenInputDesktopFn = void*(TRT_STDCALL*)(u32, int, u32);
+  using CloseDesktopFn = i32(TRT_STDCALL*)(void*);
+  auto open_input = resolve_fn<OpenInputDesktopFn>("user32.dll",
+                                                   "OpenInputDesktop");
+  auto close_desktop = resolve_fn<CloseDesktopFn>("user32.dll",
+                                                  "CloseDesktop");
+  check(open_input && close_desktop,
+        "run413: user32 OpenInputDesktop/CloseDesktop resolve");
+  if (open_input && close_desktop) {
+    void* desk = open_input(0, 0, 0x1FFu);
+    check(desk != nullptr, "run413: OpenInputDesktop returns a handle");
+    if (desk)
+      check(close_desktop(desk) == 1,
+            "run413: CloseDesktop accepts the OpenInputDesktop handle");
+  }
+  using StackWalkExFn = i32(TRT_GUEST_ABI*)(u32, void*, void*, void*, void*,
+                                            void*, void*, void*, void*, u32);
+  auto stack_walk_ex = resolve_fn<StackWalkExFn>("dbghelp.dll", "StackWalkEx");
+  check(stack_walk_ex != nullptr, "run413: dbghelp StackWalkEx resolves");
+  if (stack_walk_ex) {
+    check(stack_walk_ex(0x8664, nullptr, nullptr, nullptr, nullptr, nullptr,
+                        nullptr, nullptr, nullptr, 0) == 0,
+          "run413: StackWalkEx null frame fails");
+    u8 frame[256] = {};
+    check(stack_walk_ex(0x8664, nullptr, nullptr, frame, nullptr, nullptr,
+                        nullptr, nullptr, nullptr, 0) == 0,
+          "run413: StackWalkEx fabricates no frames (honest FALSE)");
+  }
+  check(trt_resolve_export("msvcr110.dll",
+                           "__crtSetUnhandledExceptionFilter", 0) != nullptr,
+        "run413: msvcr110 __crtSetUnhandledExceptionFilter resolves");
+  check(trt_resolve_export("msvcr120.dll",
+                           "__crtSetUnhandledExceptionFilter", 0) != nullptr,
+        "run413: msvcr120 __crtSetUnhandledExceptionFilter resolves");
+}
+
 static void test_run412_avatar_qwave_mf_icu(void) {
   printf("[test_run412] Avatar Legends qwave/MF-stream/icu + ios_base dtor\n");
   trt_bridge_register_sys_extras();
@@ -16822,6 +16889,7 @@ int main(int argc, char** argv) {
   test_run408_backyard_wide_msvcp140_and_gdiplus();
   test_run409_webfishing_and_worms_surface();
   test_run412_avatar_qwave_mf_icu();
+  test_run413_stickfight_megabonk_ilomilo();
   test_wine_crt_posix_msix_lane3();
 
   printf("RESULT: %zu passed, %zu failed\n", g_pass, g_fail);

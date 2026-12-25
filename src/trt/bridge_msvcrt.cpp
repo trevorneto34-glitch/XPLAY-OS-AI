@@ -5202,6 +5202,14 @@ static i32 TRT_GUEST_ABI crt__except_handler3(void* rec, void* frame, void* ctx,
 static u16 TRT_GUEST_ABI crt___crtGetShowWindowMode(void) {
   return 1;  // SW_SHOWNORMAL
 }
+// __crtSetUnhandledExceptionFilter stores the CRT's last-chance filter in the
+// SAME slot kernel32!SetUnhandledExceptionFilter uses (g_unhandled_filter in
+// bridge_kernel32.cpp), so the terminal fatal path consults it. The CRT export
+// returns void; the Win32 setter returns the previous filter, which we drop.
+extern "C" void* TRT_STDCALL trt_SetUnhandledExceptionFilter(void* filter);
+static void TRT_GUEST_ABI crt___crtSetUnhandledExceptionFilter(void* filter) {
+  (void)trt_SetUnhandledExceptionFilter(filter);
+}
 static void* TRT_GUEST_ABI crt__set_se_translator(void* new_fn) {
   static thread_local void* s_se_translator = nullptr;
   void* prev = s_se_translator;
@@ -6562,6 +6570,8 @@ extern "C" int trt_bridge_register_msvcrt(void) {
     {"__CppXcptFilter", (void*)&crt___CppXcptFilter},
     {"__dllonexit", (void*)&crt___dllonexit},
     {"_onexit", (void*)&crt__onexit},
+    {"__crtSetUnhandledExceptionFilter",
+     (void*)&crt___crtSetUnhandledExceptionFilter},
     {"_XcptFilter", (void*)&crt__XcptFilter},
     {"_invoke_watson", (void*)&crt__invoke_watson},
     {"exit", (void*)&crt_exit},
@@ -6687,6 +6697,8 @@ extern "C" int trt_bridge_register_msvcrt(void) {
     {"__CppXcptFilter", (void*)&crt___CppXcptFilter},
     {"__dllonexit", (void*)&crt___dllonexit},
     {"__crtGetShowWindowMode", (void*)&crt___crtGetShowWindowMode},
+    {"__crtSetUnhandledExceptionFilter",
+     (void*)&crt___crtSetUnhandledExceptionFilter},
     {"_XcptFilter", (void*)&crt__XcptFilter},
     {"_invoke_watson", (void*)&crt__invoke_watson},
     {"_calloc_crt", (void*)&crt_s3_calloc_crt},

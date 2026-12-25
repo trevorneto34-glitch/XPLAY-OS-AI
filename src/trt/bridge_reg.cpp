@@ -2655,6 +2655,45 @@ int TRT_GUEST_ABI trt_CryptSignHashW(u64 hHash, u32 key_spec,
   return 0;
 }
 
+// CryptVerifySignatureA/W: the legacy provider has no RSA public-key
+// verification backend on the console (CryptImportKey's public-key blobs have
+// no verify path here), so a signature can never be proven valid. Reject
+// missing/empty inputs as ERROR_INVALID_PARAMETER, and otherwise answer FALSE
+// with NTE_BAD_SIGNATURE -- never TRUE without an actual verification.
+int TRT_GUEST_ABI trt_CryptVerifySignatureW(u64 hHash, const u8* pbSignature,
+                                            u32 dwSigLen, u64 hPubKey,
+                                            const u16* szDescription,
+                                            u32 dwFlags) {
+  (void)szDescription; (void)dwFlags;
+  if (!hHash || !pbSignature || dwSigLen == 0 || !hPubKey) {
+    trt_core_log("advapi32: CryptVerifySignatureW -> FALSE "
+                 "(invalid parameter)");
+    token_set_last_error(87);  // ERROR_INVALID_PARAMETER
+    return 0;
+  }
+  trt_core_log("advapi32: CryptVerifySignatureW -> FALSE "
+               "(NTE_BAD_SIGNATURE; no key verification backend)");
+  token_set_last_error(0x80090006u);  // NTE_BAD_SIGNATURE
+  return 0;
+}
+
+int TRT_GUEST_ABI trt_CryptVerifySignatureA(u64 hHash, const u8* pbSignature,
+                                            u32 dwSigLen, u64 hPubKey,
+                                            const char* szDescription,
+                                            u32 dwFlags) {
+  (void)szDescription; (void)dwFlags;
+  if (!hHash || !pbSignature || dwSigLen == 0 || !hPubKey) {
+    trt_core_log("advapi32: CryptVerifySignatureA -> FALSE "
+                 "(invalid parameter)");
+    token_set_last_error(87);  // ERROR_INVALID_PARAMETER
+    return 0;
+  }
+  trt_core_log("advapi32: CryptVerifySignatureA -> FALSE "
+               "(NTE_BAD_SIGNATURE; no key verification backend)");
+  token_set_last_error(0x80090006u);  // NTE_BAD_SIGNATURE
+  return 0;
+}
+
 // ---- Event log (real, append-only file + core log) ----
 // There is no Windows Event Log service on the console, but ReportEvent
 // has a real destination here: C:\eventlog.txt on the guest drive and the
@@ -6078,6 +6117,8 @@ int trt_bridge_register_registry(void) {
       {"CryptGetUserKey", (void*)&trt_CryptGetUserKey},
       {"CryptSetHashParam", (void*)&trt_CryptSetHashParam},
       {"CryptSignHashW", (void*)&trt_CryptSignHashW},
+      {"CryptVerifySignatureA", (void*)&trt_CryptVerifySignatureA},
+      {"CryptVerifySignatureW", (void*)&trt_CryptVerifySignatureW},
       {"SystemFunction036", (void*)&trt_SystemFunction036},
       // ETW & Dynamic TimeZone
       {"EventRegister", (void*)&reg_EventRegister},

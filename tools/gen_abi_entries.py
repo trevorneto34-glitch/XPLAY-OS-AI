@@ -456,6 +456,12 @@ PINNED: dict[str, tuple[str, int, int, str]] = {
     "QOSSetFlow": ("stdcall", 7, 0x51, "Windows SDK qos2.h QOSSetFlow(HANDLE, QOS_FLOWID, QOS_SET_FLOW, ULONG, PVOID, DWORD, LPOVERLAPPED)"),
     "QOSQueryFlow": ("stdcall", 7, 0x59, "Windows SDK qos2.h QOSQueryFlow(HANDLE, QOS_FLOWID, QOS_QUERY_FLOW, PULONG, PVOID, DWORD, LPOVERLAPPED)"),
     "MFCreateMFByteStreamOnStream": ("stdcall", 2, 0x3, "Windows SDK mfapi.h MFCreateMFByteStreamOnStream(IStream*, IMFByteStream**)"),
+    # run413: Stick Fight / Megabonk / ilomilo named surface.
+    "CryptVerifySignatureA": ("stdcall", 6, 0x2A, "Windows SDK wincrypt.h CryptVerifySignatureA(HCRYPTHASH, const BYTE*, DWORD, HCRYPTKEY, LPCSTR, DWORD)"),
+    "CryptVerifySignatureW": ("stdcall", 6, 0x2A, "Windows SDK wincrypt.h CryptVerifySignatureW(HCRYPTHASH, const BYTE*, DWORD, HCRYPTKEY, LPCWSTR, DWORD)"),
+    "OpenInputDesktop": ("stdcall", 3, 0, "Windows SDK winuser.h OpenInputDesktop(DWORD, BOOL, ACCESS_MASK)"),
+    "StackWalkEx": ("stdcall", 10, 0x1F8, "Windows SDK dbghelp.h StackWalkEx(DWORD, HANDLE, HANDLE, LPSTACKFRAME_EX, PVOID, PREAD_PROCESS_MEMORY_ROUTINE64, PFUNCTION_TABLE_ACCESS_ROUTINE64, PGET_MODULE_BASE_ROUTINE64, PTRANSLATE_ADDRESS_ROUTINE64, DWORD)"),
+    "__crtSetUnhandledExceptionFilter": ("cdecl", 1, 0x1, "MSVC CRT internal __crtSetUnhandledExceptionFilter(LPTOP_LEVEL_EXCEPTION_FILTER)"),
     "ImmCreateContext": ("stdcall", 0, 0, "Windows SDK imm.h ImmCreateContext(void)"),
     "ConvertIpv4MaskToLength": ("stdcall", 2, 0, "Windows SDK netioapi.h NETIOAPI_API ConvertIpv4MaskToLength(ULONG Mask, PUCHAR MaskLength)"),
     "ImmDestroyContext": ("stdcall", 1, 0, "Windows SDK imm.h ImmDestroyContext(HIMC)"),

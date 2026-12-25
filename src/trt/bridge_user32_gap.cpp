@@ -5928,6 +5928,18 @@ int TRT_STDCALL trt_CloseDesktop(void* h) {
   r->used = false;
   return 1;
 }
+// OpenInputDesktop: the console has no interactive session desktop, but the
+// desktop machinery models each desktop as a slot record (0xDE57xxxx). Answer
+// with a fresh desktop record named "Default": a non-NULL handle consistent
+// with CreateDesktop and accepted by CloseDesktop, so callers that probe for
+// the input desktop can proceed and release it. Returns NULL only when the
+// 16-slot table is exhausted (ERROR_NOT_ENOUGH_MEMORY).
+void* TRT_STDCALL trt_OpenInputDesktop(u32 /*dwFlags*/, int /*fInherit*/,
+                                       u32 /*dwDesiredAccess*/) {
+  void* h = desktop_alloc(false, "Default");
+  if (!h) trt_SetLastError(8);  // ERROR_NOT_ENOUGH_MEMORY
+  return h;
+}
 void* TRT_STDCALL trt_CreateWindowStationW(const u16* name, u32 /*flags*/,
                                            u32 /*access*/, void* /*sa*/) {
   char narrow[64] = {};
@@ -8001,6 +8013,7 @@ static const trt_named_fn k_u32_gap_fns[] = {
   {"CreateDesktopW", (void*)&trt_CreateDesktopW},
   {"CreateDesktopA", (void*)&trt_CreateDesktopA},
   {"CloseDesktop", (void*)&trt_CloseDesktop},
+  {"OpenInputDesktop", (void*)&trt_OpenInputDesktop},
   {"CreateWindowStationW", (void*)&trt_CreateWindowStationW},
   {"CreateWindowStationA", (void*)&trt_CreateWindowStationA},
   {"CloseWindowStation", (void*)&trt_CloseWindowStation},

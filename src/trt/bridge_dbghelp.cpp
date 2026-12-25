@@ -178,6 +178,25 @@ int TRT_GUEST_ABI dbg_StackWalk64(u32 machine, void* hprocess, void* hthread,
   return 0;
 }
 
+// StackWalkEx shares StackWalk64's implementation: a STACKFRAME_EX begins
+// with the exact STACKFRAME64 fields (AddrPC..Reserved[3]) and only appends
+// FrameType/StackFrameSize/InlineFrameContext, and StackWalk64 neither reads
+// nor writes through the frame pointer here (no unwinder on console). The
+// extra trailing Flags argument is accepted and ignored. NULL frame is the
+// documented invalid parameter; anything else is the same honest FALSE.
+int TRT_GUEST_ABI dbg_StackWalkEx(u32 machine, void* hprocess, void* hthread,
+                                  void* frame, void* context, void* read_mem,
+                                  void* ftab_access, void* get_module_base,
+                                  void* translate, u32 flags) {
+  (void)flags;
+  if (!frame) {
+    trt_SetLastError(87);  // ERROR_INVALID_PARAMETER
+    return 0;
+  }
+  return dbg_StackWalk64(machine, hprocess, hthread, frame, context,
+                         read_mem, ftab_access, get_module_base, translate);
+}
+
 int TRT_GUEST_ABI dbg_SymCleanup(void* proc) {
   for (u32 i = 0; i < 16; ++i) {
     if (g_sym[i].tag && g_sym[i].base == proc) {
@@ -772,6 +791,7 @@ int trt_bridge_register_dbghelp(void) {
       {"SymFunctionTableAccess64", (void*)&dbg_SymFunctionTableAccess64},
       {"SymFunctionTableAccess", (void*)&dbg_SymFunctionTableAccess64},
       {"StackWalk64", (void*)&dbg_StackWalk64},
+      {"StackWalkEx", (void*)&dbg_StackWalkEx},
       {"StackWalk", (void*)&dbg_StackWalk64},
       {"SymLoadModuleEx", (void*)&dbg_SymLoadModuleEx},
       {"SymRegisterFunctionEntryCallback64",
