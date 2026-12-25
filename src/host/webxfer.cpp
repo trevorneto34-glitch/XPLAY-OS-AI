@@ -2707,11 +2707,11 @@ bool handle_one_request(sock_t s, bool* out_keep_alive) {
   if (strcmp(method, "POST") == 0 && url_path == "/api/game-sources") {
 #ifdef TIRAMISU_UWP_HOST
     const auto get_header = [&](const char* name) {
-      const std::string field = std::string("\\r\\n") + name + ":";
+      const std::string field = std::string("\r\n") + name + ":";
       const size_t start = hdrs_low.find(field);
       if (start == std::string::npos) return std::string{};
       const size_t value = start + field.size();
-      return trim_ws(hdrs_low.substr(value, hdrs_low.find("\\r\\n", value) - value));
+      return trim_ws(hdrs_low.substr(value, hdrs_low.find("\r\n", value) - value));
     };
     const std::string origin = get_header("origin");
     if (!origin.empty() && origin != "http://" + get_header("host")) {
