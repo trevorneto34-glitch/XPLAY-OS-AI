@@ -1,0 +1,167 @@
+name: XPLAY OS Xbox UWP MSIX build
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_edge_spoof:
+        description: Also build the experimental keyboard/mouse package
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-msix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      UWP_SDK_VERSION: 10.0.22621.0
+      UWP_XWIN_ROOT: /home/runner/.cache/uwp-crossbuild/xwin
+      UWP_SDK_ROOT: /home/runner/.cache/uwp-crossbuild/sdk
+      UWP_SDK_WORK: /home/runner/.cache/uwp-crossbuild/work
+      TRT_JOBS: 2
+    steps:
+      - name: Checkout XPLAY OS
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Linux and 32-bit Wine dependencies
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config git curl wget \
+            python3 python3-pip python3-venv p7zip-full unzip zip \
+            wine wine32:i386 winetricks xvfb \
+            openssl osslsigncode ca-certificates \
+            libssl-dev libxml2-dev libicu-dev zlib1g-dev \
+            clang-19 lld-19 llvm-19 llvm-19-tools
+          mkdir -p "$HOME/.local/bin"
+          for tool in clang-cl lld-link llvm-lib llvm-nm llvm-readobj llvm-dlltool llvm-ar; do
+            if [ -x "/usr/lib/llvm-19/bin/$tool" ]; then
+              ln -sf "/usr/lib/llvm-19/bin/$tool" "$HOME/.local/bin/$tool"
+            fi
+          done
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"
+
+      - name: Install Rust and xwin
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install xwin 0.9.0
+        run: |
+          cargo install xwin --version 0.9.0 --locked
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Prepare Wine and MSXML6
+        run: |
+          export WINEPREFIX="$HOME/.wine"
+          export WINEARCH=win32
+          xvfb-run -a wineboot --init
+          xvfb-run -a winetricks -q msxml6
+          wine reg query 'HKCU\Software\Wine\DllOverrides' | grep -qi msxml6
+
+      - name: Checkout UWP cross-build toolchain
+        run: |
+          mkdir -p "$HOME/gow-uwp/ref"
+          git clone --depth 1 https://github.com/gianlucamazza/uwp-crossbuild.git \
+            "$HOME/gow-uwp/ref/uwp-crossbuild"
+
+      - name: Download Windows SDK headers and libraries
+        run: |
+          xwin --accept-license --arch x86_64 --sdk-version 10.0.22621 \
+            --cache-dir "$HOME/.cache/uwp-crossbuild/xwin-download" \
+            splat --output "$UWP_XWIN_ROOT"
+          "$HOME/gow-uwp/ref/uwp-crossbuild/scripts/fix-header-case.sh" \
+            "$UWP_XWIN_ROOT/sdk/include/cppwinrt/winrt" --canonical
+
+      - name: Fetch official Windows SDK tools and metadata
+        run: |
+          export WINEPREFIX="$HOME/.wine"
+          export WINEARCH=win32
+          "$HOME/gow-uwp/ref/uwp-crossbuild/scripts/fetch-sdk.sh"
+
+      - name: Install Linux MSIX packer backend
+        run: |
+          python3 -m venv "$HOME/.venvs/openappx"
+          "$HOME/.venvs/openappx/bin/pip" install --upgrade pip
+          "$HOME/.venvs/openappx/bin/pip" install 'openappx[sign]>=0.6.3'
+          mkdir -p "$HOME/.local/bin"
+          cat > "$HOME/.local/bin/makemsix" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          case "${1:-}" in
+            pack)
+              shift
+              root=""
+              output=""
+              while [[ $# -gt 0 ]]; do
+                case "$1" in
+                  -d) root="$2"; shift 2 ;;
+                  -p) output="$2"; shift 2 ;;
+                  *) echo "unsupported makemsix pack argument: $1" >&2; exit 2 ;;
+                esac
+              done
+              [[ -n "$root" && -n "$output" ]]
+              exec "$HOME/.venvs/openappx/bin/openappx" pack --root "$root" --out "$output"
+              ;;
+            unpack)
+              shift
+              root=""
+              package=""
+              while [[ $# -gt 0 ]]; do
+                case "$1" in
+                  -d) root="$2"; shift 2 ;;
+                  -p) package="$2"; shift 2 ;;
+                  -ac) shift ;;
+                  *) echo "unsupported makemsix unpack argument: $1" >&2; exit 2 ;;
+                esac
+              done
+              [[ -n "$root" && -n "$package" ]]
+              exec "$HOME/.venvs/openappx/bin/openappx" unpack --package "$package" --out "$root"
+              ;;
+            *) echo "usage: makemsix pack|unpack ..." >&2; exit 2 ;;
+          esac
+          SH
+          chmod +x "$HOME/.local/bin/makemsix"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/makemsix" 2>&1 | head -1 || true
+
+      - name: Build FNA, FNA3D, FAudio and Mono bridges
+        run: |
+          bash third_party/build-fna-stack.sh
+
+      - name: Run offline runtime and loader tests
+        run: |
+          bash tools/build-test.sh
+
+      - name: Build and package normal Xbox MSIX
+        run: |
+          NO_SPOOF=1 bash tools/release.sh out/release
+
+      - name: Build experimental Edge identity package
+        if: ${{ inputs.build_edge_spoof }}
+        run: |
+          SPOOF_ONLY=1 bash tools/release.sh out/release
+
+      - name: Verify release files
+        run: |
+          test -s out/release/Tiramisu.msix
+          test -s out/release/dev.cer
+          test -s out/release/SHA256SUMS
+          sha256sum -c out/release/SHA256SUMS
+
+      - name: Upload Xbox install packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: XPLAY-OS-Xbox-MSIX-${{ github.sha }}
+          path: |
+            out/release/*.msix
+            out/release/*.cer
+            out/release/SHA256SUMS
+            out/release/RELEASE.txt
+          if-no-files-found: error
+          retention-days: 14
