@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Maximize2, Minimize2, X } from 'lucide-react';
 
-interface TiramisuWindowProps {
+interface XplayWindowProps {
   title: string;
   subtitle?: string;
   systemPath?: string;
@@ -11,9 +11,9 @@ interface TiramisuWindowProps {
   children: ReactNode;
 }
 
-export function TiramisuWindow({
+export function XplayWindow({
   title, subtitle, systemPath, onClose, maxWidthClass = 'max-w-4xl', headerRight, children,
-}: TiramisuWindowProps) {
+}: XplayWindowProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [maximized, setMaximized] = useState(false);
 

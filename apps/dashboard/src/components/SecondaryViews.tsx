@@ -81,7 +81,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
     'devportal' | 'scanner' | 'controller' | 'shadercache'
   >('devportal');
   const [scanLog, setScanLog] = useState<string[]>([
-    '[UWP.IO] Mounted D:\\Tiramisu\\Games (NTFS USB 3.2 Gen 1)',
+    '[UWP.IO] Mounted D:\\XPLAY OS\\Games (NTFS USB 3.2 Gen 1)',
     '[UWP.IO] Mounted E:\\DevelopmentFiles\\WindowsApps (Internal NVMe)',
     '[AppX] Verified 12 registered game manifests (0 corrupted)',
   ]);
@@ -113,27 +113,27 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
     return (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch min-h-[540px]">
         {/* Left Rail: Drive & Partition Filter */}
-        <aside className="lg:col-span-3 tiramisu-glass rounded-lg p-5 border border-white/10 flex flex-col justify-between gap-4">
+        <aside className="lg:col-span-3 xplay-glass rounded-lg p-5 border border-white/10 flex flex-col justify-between gap-4">
           <div className="space-y-4">
             <div className="px-1">
               <h1 className="text-[18px] font-bold tracking-tight text-white">
                 Game Library
               </h1>
-              <p className="text-xs text-[#9e9699] mt-0.5 tabular-nums">
+              <p className="text-xs text-[#b8a8d8] mt-0.5 tabular-nums">
                 {counts.installed} Installed · {counts.all} Total Packages
               </p>
             </div>
 
             {/* Search Input */}
             <label className="relative flex items-center">
-              <Search className="w-4 h-4 text-[#9e9699] absolute left-3.5 pointer-events-none" />
+              <Search className="w-4 h-4 text-[#b8a8d8] absolute left-3.5 pointer-events-none" />
               <input
                 type="search"
                 value={searchQuery}
                 onChange={(e) => onSearchChange(e.target.value)}
                 placeholder="Search title or Title ID..."
                 aria-label="Filter game library"
-                className="w-full pl-9 pr-3 py-2 rounded-full bg-white/[0.05] border border-white/10 text-xs text-white placeholder:text-[#867e81] focus:outline-none focus:border-[#cbbab5]"
+                className="w-full pl-9 pr-3 py-2 rounded-full bg-white/[0.05] border border-white/10 text-xs text-white placeholder:text-[#a78bfa] focus:outline-none focus:border-[#a78bfa]"
               />
             </label>
 
@@ -158,14 +158,14 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     }
                     className={`w-full flex items-center justify-between px-4 py-2.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
                       active
-                        ? 'tiramisu-pill-accent'
-                        : 'text-[#d5cecc] hover:bg-white/[0.06] hover:text-white'
+                        ? 'xplay-pill-accent'
+                        : 'text-[#f8f7ff] hover:bg-white/[0.06] hover:text-white'
                     }`}
                   >
                     <span>{item.label}</span>
                     <span
                       className={`tabular-nums font-mono ${
-                        active ? 'text-[#171316]/80 font-bold' : 'text-[#8e8689]'
+                        active ? 'text-[#080612]/80 font-bold' : 'text-[#b8a8d8]'
                       }`}
                     >
                       {item.count}
@@ -182,13 +182,13 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
               onClick={onOpenRegisterPackageWindow}
               className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-full bg-white/[0.07] hover:bg-white/12 border border-white/10 text-xs font-semibold text-white transition-colors cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5 text-[#cbbab5]" />
+              <Plus className="w-3.5 h-3.5 text-[#a78bfa]" />
               <span>Register AppX / Game Path</span>
             </button>
             <button
               type="button"
               onClick={onOpenStorageWindow}
-              className="w-full flex items-center justify-center gap-2 py-2 px-4 rounded-full bg-transparent hover:bg-white/[0.05] text-xs font-medium text-[#b5aeb0] hover:text-white transition-colors cursor-pointer"
+              className="w-full flex items-center justify-center gap-2 py-2 px-4 rounded-full bg-transparent hover:bg-white/[0.05] text-xs font-medium text-[#c4b5fd] hover:text-white transition-colors cursor-pointer"
             >
               <HardDrive className="w-3.5 h-3.5" />
               <span>Manage Drives (412.6 GB / 1.0 TB)</span>
@@ -200,7 +200,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
         <section className="lg:col-span-9 flex flex-col gap-4">
           {/* Top Inspector Strip for Selected Game */}
           {inspectedGame && (
-            <div className="relative rounded-lg overflow-hidden border border-white/12 bg-[#141218] min-h-[188px] p-6 flex flex-col justify-between shadow-xl">
+            <div className="relative rounded-lg overflow-hidden border border-white/12 bg-[#080612] min-h-[188px] p-6 flex flex-col justify-between shadow-xl">
               <img
                 src={inspectedGame.heroImage}
                 alt={inspectedGame.title}
@@ -211,13 +211,13 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                 className="absolute inset-0 pointer-events-none"
                 style={{
                   background:
-                    'linear-gradient(90deg, #141218 0%, #141218 38%, rgba(20,18,24,0.82) 58%, rgba(20,18,24,0.2) 100%)',
+                    'linear-gradient(90deg, #080612 0%, #080612 38%, rgba(20,18,24,0.82) 58%, rgba(20,18,24,0.2) 100%)',
                 }}
               />
 
               <div className="relative z-10 flex items-start justify-between gap-4">
                 <div>
-                  <div className="flex items-center gap-2 text-xs text-[#cbbab5] font-mono tabular-nums">
+                  <div className="flex items-center gap-2 text-xs text-[#a78bfa] font-mono tabular-nums">
                     <span>TITLE ID: {inspectedGame.titleId}</span>
                     <span aria-hidden="true">·</span>
                     <span>{inspectedGame.storageDrive}</span>
@@ -227,7 +227,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                   <h2 className="text-2xl font-bold text-white tracking-tight mt-1">
                     {inspectedGame.title}
                   </h2>
-                  <p className="text-xs font-mono text-[#a8a0a3] mt-0.5 truncate max-w-lg">
+                  <p className="text-xs font-mono text-[#b8a8d8] mt-0.5 truncate max-w-lg">
                     {inspectedGame.executablePath}
                   </p>
                 </div>
@@ -238,12 +238,12 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                   aria-label={`Toggle favorite for ${inspectedGame.title}`}
                   className={`p-2.5 rounded-full border transition-colors cursor-pointer ${
                     inspectedGame.favorite
-                      ? 'bg-[#cbbab5]/20 border-[#cbbab5] text-[#cbbab5]'
+                      ? 'bg-[#a78bfa]/20 border-[#a78bfa] text-[#a78bfa]'
                       : 'bg-white/5 border-white/10 text-white/60 hover:text-white'
                   }`}
                 >
                   <Star
-                    className={`w-4 h-4 ${inspectedGame.favorite ? 'fill-[#cbbab5]' : ''}`}
+                    className={`w-4 h-4 ${inspectedGame.favorite ? 'fill-[#a78bfa]' : ''}`}
                   />
                 </button>
               </div>
@@ -254,16 +254,16 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     <button
                       type="button"
                       onClick={() => onLaunchGame(inspectedGame)}
-                      className="tiramisu-pill-accent flex items-center gap-2.5 px-7 py-2.5 rounded-full text-sm font-bold text-[#171316] hover:brightness-105 cursor-pointer"
+                      className="xplay-pill-accent flex items-center gap-2.5 px-7 py-2.5 rounded-full text-sm font-bold text-[#080612] hover:brightness-105 cursor-pointer"
                     >
-                      <Play className="w-4 h-4 fill-[#171316]" />
+                      <Play className="w-4 h-4 fill-[#080612]" />
                       <span>Play</span>
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={() => onToggleInstallGame(inspectedGame.id)}
-                      className="tiramisu-pill-accent flex items-center gap-2 px-6 py-2.5 rounded-full text-sm font-bold text-[#171316] hover:brightness-105 cursor-pointer"
+                      className="xplay-pill-accent flex items-center gap-2 px-6 py-2.5 rounded-full text-sm font-bold text-[#080612] hover:brightness-105 cursor-pointer"
                     >
                       <Download className="w-4 h-4" />
                       <span>Mount & Install ({inspectedGame.sizeGb} GB)</span>
@@ -273,7 +273,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenGameChapters(inspectedGame)}
-                    className="px-4 py-2.5 rounded-full bg-[#25232a]/90 hover:bg-[#312e38] border border-white/12 text-xs font-semibold text-white cursor-pointer"
+                    className="px-4 py-2.5 rounded-full bg-[#1b1234]/90 hover:bg-[#2b1c49] border border-white/12 text-xs font-semibold text-white cursor-pointer"
                   >
                     Save States ({inspectedGame.chapters.length})
                   </button>
@@ -281,7 +281,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenGameConfig(inspectedGame)}
-                    className="px-4 py-2.5 rounded-full bg-[#25232a]/90 hover:bg-[#312e38] border border-white/12 text-xs font-semibold text-white cursor-pointer"
+                    className="px-4 py-2.5 rounded-full bg-[#1b1234]/90 hover:bg-[#2b1c49] border border-white/12 text-xs font-semibold text-white cursor-pointer"
                   >
                     Launch Config
                   </button>
@@ -290,14 +290,14 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     <button
                       type="button"
                       onClick={() => onToggleInstallGame(inspectedGame.id)}
-                      className="px-3.5 py-2.5 rounded-full bg-white/[0.06] hover:bg-white/12 text-xs font-medium text-[#b5aeb0] hover:text-white cursor-pointer"
+                      className="px-3.5 py-2.5 rounded-full bg-white/[0.06] hover:bg-white/12 text-xs font-medium text-[#c4b5fd] hover:text-white cursor-pointer"
                     >
                       Unmount
                     </button>
                   )}
                 </div>
 
-                <div className="flex items-center gap-3 text-xs text-[#d0c9cb] tabular-nums">
+                <div className="flex items-center gap-3 text-xs text-[#e9e4ff] tabular-nums">
                   <span>{inspectedGame.sizeGb} GB</span>
                   <span aria-hidden="true">·</span>
                   <span>{inspectedGame.resolution}</span>
@@ -311,10 +311,10 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
           )}
 
           {/* Game Cover Art Grid (Real cover art for all 12 games) */}
-          <div className="tiramisu-glass rounded-lg p-5 border border-white/10 flex-1">
+          <div className="xplay-glass rounded-lg p-5 border border-white/10 flex-1">
             {filteredLibraryGames.length === 0 ? (
               <div className="py-12 text-center">
-                <p className="text-sm text-[#b5aeb0]">
+                <p className="text-sm text-[#c4b5fd]">
                   No titles match filter "{searchQuery}".
                 </p>
                 <button
@@ -323,7 +323,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     onSearchChange('');
                     setLibraryFilter('all');
                   }}
-                  className="mt-3 px-4 py-2 rounded-full tiramisu-pill-accent text-xs font-bold cursor-pointer"
+                  className="mt-3 px-4 py-2 rounded-full xplay-pill-accent text-xs font-bold cursor-pointer"
                 >
                   Show All Games
                 </button>
@@ -343,13 +343,13 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                           setInspectedGameId(game.id);
                         }
                       }}
-                      className={`group relative rounded-lg overflow-hidden bg-[#16141b] text-left transition-all duration-200 cursor-pointer focus:outline-none ${
+                      className={`group relative rounded-lg overflow-hidden bg-[#100a24] text-left transition-all duration-200 cursor-pointer focus:outline-none ${
                         isFocused
                           ? 'ring-2 ring-white shadow-[0_0_22px_rgba(255,255,255,0.22)]'
                           : 'ring-1 ring-white/10 hover:ring-white/35'
                       }`}
                     >
-                      <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#121016]">
+                      <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#080612]">
                         <img
                           src={game.cardImage}
                           alt={game.title}
@@ -364,7 +364,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                             <div className="text-xs font-bold text-white truncate">
                               {game.title}
                             </div>
-                            <div className="text-[11px] text-[#c2babc] tabular-nums mt-0.5">
+                            <div className="text-[11px] text-[#c4b5fd] tabular-nums mt-0.5">
                               {game.installed ? `${game.sizeGb} GB · Ready` : `${game.sizeGb} GB · Unmounted`}
                             </div>
                           </div>
@@ -395,14 +395,14 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
     return (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch min-h-[540px]">
         {/* Left Game Target Selector */}
-        <aside className="lg:col-span-4 tiramisu-glass rounded-lg p-5 border border-white/10 flex flex-col justify-between gap-4">
+        <aside className="lg:col-span-4 xplay-glass rounded-lg p-5 border border-white/10 flex flex-col justify-between gap-4">
           <div>
             <div className="px-1 mb-3">
               <h1 className="text-[18px] font-bold tracking-tight text-white">
                 Virtual FS Mod Loader
               </h1>
-              <p className="text-xs text-[#9e9699] mt-0.5">
-                Select an installed title to manage D:\Tiramisu\Mods injection order
+              <p className="text-xs text-[#b8a8d8] mt-0.5">
+                Select an installed title to manage D:\XPLAY OS\Mods injection order
               </p>
             </div>
 
@@ -417,7 +417,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     onClick={() => setSelectedModGameId(game.id)}
                     className={`w-full flex items-center gap-3 p-2 rounded-2xl transition-colors text-left cursor-pointer ${
                       isSelected
-                        ? 'bg-[#cbbab5] text-[#171316]'
+                        ? 'bg-[#a78bfa] text-[#080612]'
                         : 'hover:bg-white/[0.06] text-white'
                     }`}
                   >
@@ -431,7 +431,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                       <div className="text-xs font-bold truncate">{game.title}</div>
                       <div
                         className={`text-[11px] font-mono tabular-nums ${
-                          isSelected ? 'text-[#171316]/75' : 'text-[#9e9699]'
+                          isSelected ? 'text-[#080612]/75' : 'text-[#b8a8d8]'
                         }`}
                       >
                         Title ID {game.titleId} · {count} Active
@@ -447,7 +447,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
             <button
               type="button"
               onClick={() => onOpenInstallModWindow(activeModGame.id)}
-              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-full tiramisu-pill-accent text-xs font-bold cursor-pointer"
+              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-full xplay-pill-accent text-xs font-bold cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>Install Mod Package (.pak / .asi)</span>
@@ -456,7 +456,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
         </aside>
 
         {/* Right Load Order Table */}
-        <section className="lg:col-span-8 tiramisu-glass rounded-lg p-6 border border-white/10 flex flex-col justify-between gap-4">
+        <section className="lg:col-span-8 xplay-glass rounded-lg p-6 border border-white/10 flex flex-col justify-between gap-4">
           <div>
             <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-white/10">
               <div className="flex items-center gap-3.5">
@@ -468,7 +468,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                 />
                 <div>
                   <h2 className="text-lg font-bold text-white">{activeModGame.title}</h2>
-                  <p className="text-xs font-mono text-[#a8a0a3] mt-0.5">
+                  <p className="text-xs font-mono text-[#b8a8d8] mt-0.5">
                     Target: {activeModGame.executablePath}
                   </p>
                 </div>
@@ -485,7 +485,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                 <button
                   type="button"
                   onClick={() => onLaunchGame(activeModGame)}
-                  className="px-5 py-2 rounded-full tiramisu-pill-accent text-xs font-bold cursor-pointer flex items-center gap-1.5"
+                  className="px-5 py-2 rounded-full xplay-pill-accent text-xs font-bold cursor-pointer flex items-center gap-1.5"
                 >
                   <Play className="w-3.5 h-3.5 fill-current" />
                   <span>Launch with Mods</span>
@@ -496,13 +496,13 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
             {/* Mod Load Order Rows */}
             {gameMods.length === 0 ? (
               <div className="py-16 text-center">
-                <p className="text-sm text-[#b5aeb0]">
-                  No mods registered in D:\Tiramisu\Mods\{activeModGame.id}\
+                <p className="text-sm text-[#c4b5fd]">
+                  No mods registered in D:\XPLAY OS\Mods\{activeModGame.id}\
                 </p>
                 <button
                   type="button"
                   onClick={() => onOpenInstallModWindow(activeModGame.id)}
-                  className="mt-3 px-4 py-2 rounded-full tiramisu-pill-accent text-xs font-bold cursor-pointer"
+                  className="mt-3 px-4 py-2 rounded-full xplay-pill-accent text-xs font-bold cursor-pointer"
                 >
                   Mount First Mod Package
                 </button>
@@ -515,14 +515,14 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     className="py-3.5 flex items-center justify-between gap-4"
                   >
                     <div className="flex items-center gap-3.5 min-w-0">
-                      <span className="font-mono text-xs text-[#9e9699] tabular-nums w-7">
+                      <span className="font-mono text-xs text-[#b8a8d8] tabular-nums w-7">
                         #{String(idx + 1).padStart(2, '0')}
                       </span>
                       <div className="min-w-0">
                         <div className="text-sm font-semibold text-white truncate">
                           {mod.name}
                         </div>
-                        <div className="text-xs font-mono text-[#9e9699] truncate mt-0.5 tabular-nums">
+                        <div className="text-xs font-mono text-[#b8a8d8] truncate mt-0.5 tabular-nums">
                           {mod.installPath} · v{mod.version} · {mod.sizeMb} MB
                         </div>
                       </div>
@@ -550,8 +550,8 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                         onClick={() => onToggleMod(mod.id)}
                         className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer min-w-[84px] ${
                           mod.enabled
-                            ? 'tiramisu-pill-accent'
-                            : 'bg-white/10 text-[#b5aeb0] hover:text-white'
+                            ? 'xplay-pill-accent'
+                            : 'bg-white/10 text-[#c4b5fd] hover:text-white'
                         }`}
                       >
                         {mod.enabled ? 'Enabled' : 'Disabled'}
@@ -563,7 +563,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
             )}
           </div>
 
-          <div className="pt-3 border-t border-white/10 flex items-center justify-between text-xs text-[#9e9699] font-mono">
+          <div className="pt-3 border-t border-white/10 flex items-center justify-between text-xs text-[#b8a8d8] font-mono">
             <span>HOOK METHOD: UWP Win32 FileRedirection Driver</span>
             <span>SANDBOX: {devSettings.sandboxId}</span>
           </div>
@@ -579,13 +579,13 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
     return (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch min-h-[540px]">
         {/* Left Rail: Xbox Dev Mode Utility Selector */}
-        <aside className="lg:col-span-3 tiramisu-glass rounded-lg p-5 border border-white/10 flex flex-col justify-between gap-4">
+        <aside className="lg:col-span-3 xplay-glass rounded-lg p-5 border border-white/10 flex flex-col justify-between gap-4">
           <div className="space-y-2">
             <div className="px-1 mb-3">
               <h1 className="text-[18px] font-bold tracking-tight text-white">
                 Dev Mode Utilities
               </h1>
-              <p className="text-xs text-[#9e9699] mt-0.5">
+              <p className="text-xs text-[#b8a8d8] mt-0.5">
                 Xbox Series X|S Retail Dev Kit & UWP Bridge Tools
               </p>
             </div>
@@ -629,8 +629,8 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                   }
                   className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-left transition-colors cursor-pointer ${
                     active
-                      ? 'tiramisu-pill-accent'
-                      : 'text-[#d5cecc] hover:bg-white/[0.06] hover:text-white'
+                      ? 'xplay-pill-accent'
+                      : 'text-[#f8f7ff] hover:bg-white/[0.06] hover:text-white'
                   }`}
                 >
                   <IconComp className="w-4 h-4 shrink-0" />
@@ -638,7 +638,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     <div className="text-xs font-bold truncate">{tool.label}</div>
                     <div
                       className={`text-[11px] font-mono truncate ${
-                        active ? 'text-[#171316]/75' : 'text-[#8e8689]'
+                        active ? 'text-[#080612]/75' : 'text-[#b8a8d8]'
                       }`}
                     >
                       {tool.sub}
@@ -661,7 +661,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
         </aside>
 
         {/* Right Utility Workspace */}
-        <section className="lg:col-span-9 tiramisu-glass rounded-lg p-6 border border-white/10 flex flex-col justify-between">
+        <section className="lg:col-span-9 xplay-glass rounded-lg p-6 border border-white/10 flex flex-col justify-between">
           {activeToolPane === 'devportal' && (
             <div className="space-y-5">
               <div className="flex items-center justify-between border-b border-white/10 pb-4">
@@ -669,14 +669,14 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                   <h2 className="text-xl font-bold text-white">
                     Xbox Device Portal (WDP) & SMB File Server
                   </h2>
-                  <p className="text-xs text-[#a8a0a3] mt-0.5">
+                  <p className="text-xs text-[#b8a8d8] mt-0.5">
                     Deploy loose Win32/UWP game folders directly from your PC over LAN to Xbox Series X|S
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={onOpenNetworkWindow}
-                  className="px-4 py-2 rounded-full tiramisu-pill-accent text-xs font-bold cursor-pointer"
+                  className="px-4 py-2 rounded-full xplay-pill-accent text-xs font-bold cursor-pointer"
                 >
                   Configure Credentials
                 </button>
@@ -686,7 +686,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                 <div className="py-3.5 flex items-center justify-between">
                   <div>
                     <div className="font-semibold text-white">Xbox Device Portal HTTPS Endpoint</div>
-                    <div className="text-xs font-mono text-[#9e9699] mt-0.5">
+                    <div className="text-xs font-mono text-[#b8a8d8] mt-0.5">
                       https://192.168.1.84:{devSettings.devPortalPort} (SSL Pinning Enabled)
                     </div>
                   </div>
@@ -697,7 +697,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     }
                     className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
                       devSettings.devPortalHttps
-                        ? 'tiramisu-pill-accent'
+                        ? 'xplay-pill-accent'
                         : 'bg-white/10 text-white'
                     }`}
                   >
@@ -708,8 +708,8 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                 <div className="py-3.5 flex items-center justify-between">
                   <div>
                     <div className="font-semibold text-white">SMB Network Share (DevelopmentFiles)</div>
-                    <div className="text-xs font-mono text-[#9e9699] mt-0.5">
-                      \\192.168.1.84\DevelopmentFiles · Mapped to E:\ & D:\Tiramisu
+                    <div className="text-xs font-mono text-[#b8a8d8] mt-0.5">
+                      \\192.168.1.84\DevelopmentFiles · Mapped to E:\ & D:\XPLAY OS
                     </div>
                   </div>
                   <button
@@ -719,7 +719,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     }
                     className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
                       devSettings.smbShareEnabled
-                        ? 'tiramisu-pill-accent'
+                        ? 'xplay-pill-accent'
                         : 'bg-white/10 text-white'
                     }`}
                   >
@@ -730,8 +730,8 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                 <div className="py-3.5 flex items-center justify-between">
                   <div>
                     <div className="font-semibold text-white">Local FTP Game Transfer Daemon</div>
-                    <div className="text-xs font-mono text-[#9e9699] mt-0.5">
-                      ftp://xboxdev@192.168.1.84:{devSettings.ftpPort}/D/Tiramisu/Games
+                    <div className="text-xs font-mono text-[#b8a8d8] mt-0.5">
+                      ftp://xboxdev@192.168.1.84:{devSettings.ftpPort}/D/XPLAY OS/Games
                     </div>
                   </div>
                   <button
@@ -741,7 +741,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     }
                     className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
                       devSettings.ftpServerEnabled
-                        ? 'tiramisu-pill-accent'
+                        ? 'xplay-pill-accent'
                         : 'bg-white/10 text-white'
                     }`}
                   >
@@ -759,8 +759,8 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                   <h2 className="text-xl font-bold text-white">
                     UWP AppX & USB 3.2 Game Directory Scanner
                   </h2>
-                  <p className="text-xs text-[#a8a0a3] mt-0.5">
-                    Scans D:\Tiramisu\Games and E:\DevelopmentFiles\WindowsApps for executables and cover art
+                  <p className="text-xs text-[#b8a8d8] mt-0.5">
+                    Scans D:\XPLAY OS\Games and E:\DevelopmentFiles\WindowsApps for executables and cover art
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -769,7 +769,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     onClick={() =>
                       setScanLog((prev) => [
                         ...prev,
-                        `[Scanner] Indexed D:\\Tiramisu\\Games — Found ${allGames.length} titles (412.6 GB verified)`,
+                        `[Scanner] Indexed D:\\XPLAY OS\\Games — Found ${allGames.length} titles (412.6 GB verified)`,
                       ])
                     }
                     className="px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer flex items-center gap-1.5"
@@ -780,17 +780,17 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                   <button
                     type="button"
                     onClick={onOpenRegisterPackageWindow}
-                    className="px-4 py-2 rounded-full tiramisu-pill-accent text-xs font-bold cursor-pointer"
+                    className="px-4 py-2 rounded-full xplay-pill-accent text-xs font-bold cursor-pointer"
                   >
                     + Register Manual Path
                   </button>
                 </div>
               </div>
 
-              <div className="rounded-2xl bg-[#100f14] border border-white/10 p-4 font-mono text-xs text-[#d5cecc] space-y-1.5 max-h-64 overflow-y-auto">
+              <div className="rounded-2xl bg-[#100a24] border border-white/10 p-4 font-mono text-xs text-[#f8f7ff] space-y-1.5 max-h-64 overflow-y-auto">
                 {scanLog.map((line, i) => (
                   <div key={i} className="flex items-center gap-2">
-                    <span className="text-[#cbbab5]">›</span>
+                    <span className="text-[#a78bfa]">›</span>
                     <span>{line}</span>
                   </div>
                 ))}
@@ -805,11 +805,11 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                   <h2 className="text-xl font-bold text-white">
                     Xbox Wireless Controller (XInput & W3C Gamepad API)
                   </h2>
-                  <p className="text-xs text-[#a8a0a3] mt-0.5">
+                  <p className="text-xs text-[#b8a8d8] mt-0.5">
                     Live input bridge for Xbox Series X|S Dev Mode WebView2 & native game passthrough
                   </p>
                 </div>
-                <span className="text-xs font-mono text-[#cbbab5] tabular-nums">
+                <span className="text-xs font-mono text-[#a78bfa] tabular-nums">
                   {gamepadTelemetry.connected
                     ? `Hardware Connected: ${gamepadTelemetry.id}`
                     : 'Port 0: Xbox Wireless Controller Ready'}
@@ -818,7 +818,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 space-y-3">
-                  <div className="text-xs font-semibold text-[#b5aeb0]">
+                  <div className="text-xs font-semibold text-[#c4b5fd]">
                     Interactive Button Passthrough Test
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -834,7 +834,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                             onClick={() => setSimulatedButton(btn)}
                             className={`px-3.5 py-2 rounded-full text-xs font-bold transition-colors cursor-pointer ${
                               isPressed
-                                ? 'tiramisu-pill-accent'
+                                ? 'xplay-pill-accent'
                                 : 'bg-white/10 text-white hover:bg-white/15'
                             }`}
                           >
@@ -844,7 +844,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                       }
                     )}
                   </div>
-                  <p className="text-xs font-mono text-[#9e9699] tabular-nums">
+                  <p className="text-xs font-mono text-[#b8a8d8] tabular-nums">
                     Last Input Event:{' '}
                     {gamepadTelemetry.pressedButtons.join(', ') ||
                       simulatedButton ||
@@ -853,23 +853,23 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                 </div>
 
                 <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 space-y-3 text-xs tabular-nums">
-                  <div className="font-semibold text-[#b5aeb0]">
+                  <div className="font-semibold text-[#c4b5fd]">
                     Analog Sticks & Impulse Triggers
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-[#9e9699]">Left Stick (LX / LY)</span>
+                    <span className="text-[#b8a8d8]">Left Stick (LX / LY)</span>
                     <span className="font-mono text-white">
                       {gamepadTelemetry.leftStickX} / {gamepadTelemetry.leftStickY}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-[#9e9699]">Right Stick (RX / RY)</span>
+                    <span className="text-[#b8a8d8]">Right Stick (RX / RY)</span>
                     <span className="font-mono text-white">
                       {gamepadTelemetry.rightStickX} / {gamepadTelemetry.rightStickY}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-[#9e9699]">Deadzone Threshold</span>
+                    <span className="text-[#b8a8d8]">Deadzone Threshold</span>
                     <span className="font-mono text-white">
                       {devSettings.controllerDeadzonePct}%
                     </span>
@@ -886,14 +886,14 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                   <h2 className="text-xl font-bold text-white">
                     Shader Cache
                   </h2>
-                  <p className="text-xs text-[#a8a0a3] mt-0.5">
+                  <p className="text-xs text-[#b8a8d8] mt-0.5">
                     Compiled shaders are cached on this console as games run, so later launches skip recompiling them. There are no precompiled archives to manage.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={onOpenStorageWindow}
-                  className="px-4 py-2 rounded-full tiramisu-pill-accent text-xs font-bold cursor-pointer"
+                  className="px-4 py-2 rounded-full xplay-pill-accent text-xs font-bold cursor-pointer"
                 >
                   Open Partition Manager Window
                 </button>
@@ -904,11 +904,11 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                   <div key={g.id} className="py-3 flex items-center justify-between">
                     <div>
                       <div className="font-semibold text-white">{g.title}</div>
-                      <div className="text-xs font-mono text-[#9e9699]">
+                      <div className="text-xs font-mono text-[#b8a8d8]">
                         Cache fills in the first time this game runs
                       </div>
                     </div>
-                    <span className="text-xs font-mono text-[#cbbab5] tabular-nums">
+                    <span className="text-xs font-mono text-[#a78bfa] tabular-nums">
                       On first launch
                     </span>
                   </div>
@@ -917,7 +917,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
             </div>
           )}
 
-          <div className="pt-4 border-t border-white/10 flex items-center justify-between text-xs text-[#9e9699] font-mono">
+          <div className="pt-4 border-t border-white/10 flex items-center justify-between text-xs text-[#b8a8d8] font-mono">
             <span>TARGET HARDWARE: {devSettings.consoleModel.toUpperCase()}</span>
             <span>UWP EXCLUSIVE GAME MODE (13.5 GB RAM)</span>
           </div>
@@ -932,14 +932,14 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch min-h-[540px]">
       {/* Left Category List */}
-      <aside className="lg:col-span-3 tiramisu-glass rounded-lg p-5 border border-white/10 flex flex-col justify-between">
+      <aside className="lg:col-span-3 xplay-glass rounded-lg p-5 border border-white/10 flex flex-col justify-between">
         <div className="space-y-1.5">
           <div className="px-1 mb-3">
             <h1 className="text-[18px] font-bold tracking-tight text-white">
               System Settings
             </h1>
-            <p className="text-xs text-[#9e9699] mt-0.5">
-              Tiramisu UWP Shell & Xbox Dev Mode Config
+            <p className="text-xs text-[#b8a8d8] mt-0.5">
+              XPLAY OS UWP Shell & Xbox Dev Mode Config
             </p>
           </div>
 
@@ -961,8 +961,8 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                 }
                 className={`w-full flex items-center justify-between px-4 py-3 rounded-full text-xs font-bold transition-colors cursor-pointer ${
                   active
-                    ? 'tiramisu-pill-accent'
-                    : 'text-[#d5cecc] hover:bg-white/[0.06] hover:text-white'
+                    ? 'xplay-pill-accent'
+                    : 'text-[#f8f7ff] hover:bg-white/[0.06] hover:text-white'
                 }`}
               >
                 <span>{cat.label}</span>
@@ -971,19 +971,19 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
           })}
         </div>
 
-        <div className="pt-3 border-t border-white/10 text-xs font-mono text-[#9e9699] px-1">
-          <div>BUILD: Tiramisu UWP 2.4.0</div>
+        <div className="pt-3 border-t border-white/10 text-xs font-mono text-[#b8a8d8] px-1">
+          <div>BUILD: XPLAY OS UWP 2.4.0</div>
           <div className="mt-0.5">ARCH: x86_64 · DirectX 12.2</div>
         </div>
       </aside>
 
       {/* Right Settings Rows */}
-      <section className="lg:col-span-9 tiramisu-glass rounded-lg p-6 border border-white/10 flex flex-col justify-between">
+      <section className="lg:col-span-9 xplay-glass rounded-lg p-6 border border-white/10 flex flex-col justify-between">
         {settingsCategory === 'sandbox' && (
           <div className="divide-y divide-white/10">
             <div className="pb-4">
               <h2 className="text-xl font-bold text-white">Xbox Dev Mode & Hardware Target</h2>
-              <p className="text-xs text-[#a8a0a3] mt-0.5">
+              <p className="text-xs text-[#b8a8d8] mt-0.5">
                 Configure retail Dev Mode memory allocation and default NTFS USB 3.2 mount points
               </p>
             </div>
@@ -991,7 +991,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
             <div className="py-4 flex items-center justify-between gap-4">
               <div>
                 <div className="text-sm font-semibold text-white">Target Console Hardware Profile</div>
-                <div className="text-xs text-[#9e9699] mt-0.5">
+                <div className="text-xs text-[#b8a8d8] mt-0.5">
                   Adjusts default internal render resolution and memory ceiling (16GB Series X vs 10GB Series S)
                 </div>
               </div>
@@ -1008,8 +1008,8 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     }
                     className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
                       devSettings.consoleModel === model
-                        ? 'tiramisu-pill-accent'
-                        : 'text-[#d5cecc] hover:text-white'
+                        ? 'xplay-pill-accent'
+                        : 'text-[#f8f7ff] hover:text-white'
                     }`}
                   >
                     {model}
@@ -1021,7 +1021,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
             <div className="py-4 flex items-center justify-between gap-4">
               <div>
                 <div className="text-sm font-semibold text-white">Default Game Installation Drive</div>
-                <div className="text-xs text-[#9e9699] mt-0.5">
+                <div className="text-xs text-[#b8a8d8] mt-0.5">
                   Primary volume for loose PC game directories and virtual mod mounts
                 </div>
               </div>
@@ -1033,8 +1033,8 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     onClick={() => onUpdateDevSettings({ defaultGamesDrive: drv })}
                     className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
                       devSettings.defaultGamesDrive === drv
-                        ? 'tiramisu-pill-accent'
-                        : 'text-[#d5cecc] hover:text-white'
+                        ? 'xplay-pill-accent'
+                        : 'text-[#f8f7ff] hover:text-white'
                     }`}
                   >
                     {drv}
@@ -1046,8 +1046,8 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
             <div className="py-4 flex items-center justify-between gap-4">
               <div>
                 <div className="text-sm font-semibold text-white">Auto-Mount USB 3.2 NTFS Media on Boot</div>
-                <div className="text-xs text-[#9e9699] mt-0.5">
-                  Automatically grants UWP broadFileSystemAccess permission to D:\Tiramisu
+                <div className="text-xs text-[#b8a8d8] mt-0.5">
+                  Automatically grants UWP broadFileSystemAccess permission to D:\XPLAY OS
                 </div>
               </div>
               <button
@@ -1057,7 +1057,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                 }
                 className={`px-5 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
                   devSettings.autoMountUsb
-                    ? 'tiramisu-pill-accent'
+                    ? 'xplay-pill-accent'
                     : 'bg-white/10 text-white'
                 }`}
               >
@@ -1071,7 +1071,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
           <div className="divide-y divide-white/10">
             <div className="pb-4">
               <h2 className="text-xl font-bold text-white">Display, VRR & HDMI 2.1 Output</h2>
-              <p className="text-xs text-[#a8a0a3] mt-0.5">
+              <p className="text-xs text-[#b8a8d8] mt-0.5">
                 Configure DirectX 12 swapchain presentation resolution, 120Hz VRR, and HDR10 luminance
               </p>
             </div>
@@ -1079,7 +1079,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
             <div className="py-4 flex items-center justify-between gap-4">
               <div>
                 <div className="text-sm font-semibold text-white">Swapchain Output Resolution</div>
-                <div className="text-xs text-[#9e9699] mt-0.5">
+                <div className="text-xs text-[#b8a8d8] mt-0.5">
                   Target backbuffer resolution passed to CoreWindow / SwapChainPanel
                 </div>
               </div>
@@ -1091,8 +1091,8 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     onClick={() => onUpdateDevSettings({ outputResolution: res })}
                     className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer tabular-nums ${
                       devSettings.outputResolution === res
-                        ? 'tiramisu-pill-accent'
-                        : 'text-[#d5cecc] hover:text-white'
+                        ? 'xplay-pill-accent'
+                        : 'text-[#f8f7ff] hover:text-white'
                     }`}
                   >
                     {res}
@@ -1104,7 +1104,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
             <div className="py-4 flex items-center justify-between gap-4">
               <div>
                 <div className="text-sm font-semibold text-white">Refresh Rate & VRR Ceiling</div>
-                <div className="text-xs text-[#9e9699] mt-0.5">
+                <div className="text-xs text-[#b8a8d8] mt-0.5">
                   Requires HDMI 2.1 or 120Hz display mode enabled in Xbox OS TV & Display Options
                 </div>
               </div>
@@ -1116,8 +1116,8 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     onClick={() => onUpdateDevSettings({ refreshRateHz: hz })}
                     className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer tabular-nums ${
                       devSettings.refreshRateHz === hz
-                        ? 'tiramisu-pill-accent'
-                        : 'text-[#d5cecc] hover:text-white'
+                        ? 'xplay-pill-accent'
+                        : 'text-[#f8f7ff] hover:text-white'
                     }`}
                   >
                     {hz} Hz
@@ -1129,7 +1129,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
             <div className="py-4 flex items-center justify-between gap-4">
               <div>
                 <div className="text-sm font-semibold text-white">Xbox Auto HDR & HGIG Tone Mapping</div>
-                <div className="text-xs text-[#9e9699] mt-0.5">
+                <div className="text-xs text-[#b8a8d8] mt-0.5">
                   Upconverts SDR DirectX 11/12 swapchains to 10-bit HDR10 Rec.2020
                 </div>
               </div>
@@ -1137,7 +1137,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                 type="button"
                 onClick={() => onUpdateDevSettings({ autoHdr: !devSettings.autoHdr })}
                 className={`px-5 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
-                  devSettings.autoHdr ? 'tiramisu-pill-accent' : 'bg-white/10 text-white'
+                  devSettings.autoHdr ? 'xplay-pill-accent' : 'bg-white/10 text-white'
                 }`}
               >
                 {devSettings.autoHdr ? 'Active' : 'Off'}
@@ -1150,7 +1150,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
           <div className="divide-y divide-white/10">
             <div className="pb-4">
               <h2 className="text-xl font-bold text-white">Controller & Navigation</h2>
-              <p className="text-xs text-[#a8a0a3] mt-0.5">
+              <p className="text-xs text-[#b8a8d8] mt-0.5">
                 Configure Xbox Wireless Controller stick deadzones and Impulse Trigger haptics
               </p>
             </div>
@@ -1158,7 +1158,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
             <div className="py-4 flex items-center justify-between gap-4">
               <div>
                 <div className="text-sm font-semibold text-white">Analog Stick Inner Deadzone</div>
-                <div className="text-xs text-[#9e9699] mt-0.5">
+                <div className="text-xs text-[#b8a8d8] mt-0.5">
                   Filters micro-drift before forwarding axes to WebView2 and XInput
                 </div>
               </div>
@@ -1170,8 +1170,8 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     onClick={() => onUpdateDevSettings({ controllerDeadzonePct: pct })}
                     className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer tabular-nums ${
                       devSettings.controllerDeadzonePct === pct
-                        ? 'tiramisu-pill-accent'
-                        : 'text-[#d5cecc] hover:text-white'
+                        ? 'xplay-pill-accent'
+                        : 'text-[#f8f7ff] hover:text-white'
                     }`}
                   >
                     {pct}%
@@ -1183,7 +1183,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
             <div className="py-4 flex items-center justify-between gap-4">
               <div>
                 <div className="text-sm font-semibold text-white">Impulse Trigger & Rumble Passthrough</div>
-                <div className="text-xs text-[#9e9699] mt-0.5">
+                <div className="text-xs text-[#b8a8d8] mt-0.5">
                   Maps Windows.Gaming.Input 4-motor trigger vibration to PC XInput calls
                 </div>
               </div>
@@ -1196,7 +1196,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                 }
                 className={`px-5 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
                   devSettings.controllerVibration
-                    ? 'tiramisu-pill-accent'
+                    ? 'xplay-pill-accent'
                     : 'bg-white/10 text-white'
                 }`}
               >
@@ -1210,7 +1210,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
           <div className="divide-y divide-white/10">
             <div className="pb-4">
               <h2 className="text-xl font-bold text-white">Dashboard Appearance</h2>
-              <p className="text-xs text-[#a8a0a3] mt-0.5">
+              <p className="text-xs text-[#b8a8d8] mt-0.5">
                 Choose how the featured artwork changes as you browse.
               </p>
             </div>
@@ -1218,7 +1218,7 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
             <div className="py-4 flex items-center justify-between gap-4">
               <div>
                 <div className="text-sm font-semibold text-white">Motion</div>
-                <div className="text-xs text-[#9e9699] mt-0.5">
+                <div className="text-xs text-[#b8a8d8] mt-0.5">
                   The dashboard also follows your system motion preference.
                 </div>
               </div>
@@ -1231,8 +1231,8 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
                     aria-pressed={devSettings.motion === mode}
                     className={`px-4 py-1.5 rounded-full text-xs font-bold capitalize cursor-pointer ${
                       devSettings.motion === mode
-                        ? 'tiramisu-pill-accent'
-                        : 'text-[#d5cecc] hover:text-white'
+                        ? 'xplay-pill-accent'
+                        : 'text-[#f8f7ff] hover:text-white'
                     }`}
                   >
                     {mode}
@@ -1243,9 +1243,9 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
           </div>
         )}
 
-        <div className="pt-4 border-t border-white/10 flex items-center justify-between text-xs text-[#9e9699]">
+        <div className="pt-4 border-t border-white/10 flex items-center justify-between text-xs text-[#b8a8d8]">
           <span>Changes apply to this preview</span>
-          <span className="font-mono text-[#cbbab5]">[B] Return Home</span>
+          <span className="font-mono text-[#a78bfa]">[B] Return Home</span>
         </div>
       </section>
     </div>

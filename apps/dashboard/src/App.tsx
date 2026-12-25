@@ -8,7 +8,7 @@ import { HardDrive, FolderOpen, Plus } from 'lucide-react';
 import { HomeDashboard } from './components/HomeDashboard';
 import { TopNavigation } from './components/TopNavigation';
 import { SecondaryViews } from './components/SecondaryViews';
-import { TiramisuWindow } from './components/TiramisuWindow';
+import { XplayWindow } from './components/XplayWindow';
 import { useXboxGamepad } from './utils/useXboxGamepad';
 import {
   NavTabId,
@@ -241,7 +241,7 @@ export default function App() {
       gameName: targetGame.title,
       name: newModName.trim(),
       fileName: cleanFile,
-      installPath: `D:\\Tiramisu\\Mods\\${targetGame.id}\\${cleanFile}`,
+      installPath: `D:\\XPLAY OS\\Mods\\${targetGame.id}\\${cleanFile}`,
       author: 'LocalDevKit',
       version: '1.0.0',
       category: newModCategory,
@@ -324,7 +324,7 @@ export default function App() {
        * WINDOW 1: Game Runner & UWP Swapchain Host Window
        * ========================================================================== */}
       {launchingGame && (
-        <TiramisuWindow
+        <XplayWindow
           title={`${launchingGame.title} — Launch preview`}
           subtitle={`Title ID: ${launchingGame.titleId} · ${launchingGame.storageDrive}`}
           systemPath={launchingGame.executablePath}
@@ -332,7 +332,7 @@ export default function App() {
           maxWidthClass="max-w-3xl"
         >
           <div className="space-y-5">
-            <div className="rounded-2xl overflow-hidden aspect-[16/9] relative border border-white/12 bg-[#100e14]">
+            <div className="rounded-2xl overflow-hidden aspect-[16/9] relative border border-white/12 bg-[#100a24]">
               <img
                 src={launchingGame.heroImage}
                 alt={launchingGame.title}
@@ -341,7 +341,7 @@ export default function App() {
               />
               <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent flex flex-col justify-between p-5">
                 <div className="flex items-center justify-between">
-                  <span className="px-3 py-1 rounded-full bg-black/60 border border-white/15 font-mono text-xs text-[#cbbab5]">
+                  <span className="px-3 py-1 rounded-full bg-black/60 border border-white/15 font-mono text-xs text-[#a78bfa]">
                     {devSettings.consoleModel} · Sample launch
                   </span>
                   <span className="px-3 py-1 rounded-full bg-black/60 border border-white/15 font-mono text-xs text-white tabular-nums">
@@ -351,7 +351,7 @@ export default function App() {
 
                 <div className="flex items-end justify-between gap-4">
                   <div>
-                    <div className="text-xs font-mono text-[#b5aeb0]">
+                    <div className="text-xs font-mono text-[#c4b5fd]">
                       Command Line: {launchingGame.executablePath} {launchingGame.launchArgs}
                     </div>
                     <div className="text-lg font-bold text-white mt-0.5">
@@ -391,20 +391,20 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setLaunchingGame(null)}
-                className="px-6 py-2.5 rounded-full tiramisu-pill-accent text-xs font-bold cursor-pointer"
+                className="px-6 py-2.5 rounded-full xplay-pill-accent text-xs font-bold cursor-pointer"
               >
                 Suspend to Dashboard
               </button>
             </div>
           </div>
-        </TiramisuWindow>
+        </XplayWindow>
       )}
 
       {/* ============================================================================
        * WINDOW 2: Save States, Chapters & Quick Resume Manager Window
        * ========================================================================== */}
       {chaptersWindowGame && (
-        <TiramisuWindow
+        <XplayWindow
           title={`${chaptersWindowGame.title} — Save States & Quick Resume`}
           subtitle={`Total Playtime: ${chaptersWindowGame.playTimeHours} hrs · NVMe Save Container`}
           systemPath={`E:\\DevelopmentFiles\\Saves\\${chaptersWindowGame.titleId}\\`}
@@ -420,12 +420,12 @@ export default function App() {
                 onChange={(e) => setNewSnapshotName(e.target.value)}
                 placeholder="New snapshot label (e.g. Boss Checkpoint - Phase 2)..."
                 aria-label="New save state snapshot label"
-                className="flex-1 min-w-[220px] px-4 py-2 rounded-full bg-black/40 border border-white/15 text-xs text-white placeholder:text-[#867e81] focus:outline-none focus:border-[#cbbab5]"
+                className="flex-1 min-w-[220px] px-4 py-2 rounded-full bg-black/40 border border-white/15 text-xs text-white placeholder:text-[#a78bfa] focus:outline-none focus:border-[#a78bfa]"
               />
               <button
                 type="button"
                 onClick={() => handleCreateSaveSnapshot(chaptersWindowGame.id)}
-                className="px-5 py-2 rounded-full tiramisu-pill-accent text-xs font-bold cursor-pointer flex items-center gap-1.5"
+                className="px-5 py-2 rounded-full xplay-pill-accent text-xs font-bold cursor-pointer flex items-center gap-1.5"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Create Quick Resume Snapshot</span>
@@ -442,11 +442,11 @@ export default function App() {
                   <div>
                     <div className="flex items-center gap-2.5">
                       <span className="text-sm font-bold text-white">{ch.name}</span>
-                      <span className="text-xs font-mono text-[#cbbab5]">
+                      <span className="text-xs font-mono text-[#a78bfa]">
                         · {ch.slot}
                       </span>
                     </div>
-                    <div className="text-xs text-[#9e9699] mt-0.5 tabular-nums">
+                    <div className="text-xs text-[#b8a8d8] mt-0.5 tabular-nums">
                       Saved: {ch.timestamp} · Chapter Completion: {ch.progress}%
                     </div>
                   </div>
@@ -458,7 +458,7 @@ export default function App() {
                       setChaptersWindowGameId(null);
                       setLaunchingGame(target);
                     }}
-                    className="px-5 py-2 rounded-full tiramisu-pill-accent text-xs font-bold cursor-pointer shrink-0"
+                    className="px-5 py-2 rounded-full xplay-pill-accent text-xs font-bold cursor-pointer shrink-0"
                   >
                     Load State
                   </button>
@@ -466,14 +466,14 @@ export default function App() {
               ))}
             </div>
           </div>
-        </TiramisuWindow>
+        </XplayWindow>
       )}
 
       {/* ============================================================================
        * WINDOW 3: Per-Game UWP Launch & Display Configuration Window
        * ========================================================================== */}
       {configWindowGame && (
-        <TiramisuWindow
+        <XplayWindow
           title={`${configWindowGame.title} — Game Launch Configuration`}
           subtitle={`Package Status: ${configWindowGame.uwpPackageStatus} · Title ID ${configWindowGame.titleId}`}
           systemPath={configWindowGame.executablePath}
@@ -483,7 +483,7 @@ export default function App() {
           <div className="divide-y divide-white/10 text-sm">
             {/* Executable & Launch Args */}
             <div className="pb-4 space-y-2">
-              <label className="block text-xs font-semibold text-[#cbbab5]">
+              <label className="block text-xs font-semibold text-[#a78bfa]">
                 Executable Command-Line Launch Arguments
               </label>
               <input
@@ -493,7 +493,7 @@ export default function App() {
                   handleUpdateGame(configWindowGame.id, { launchArgs: e.target.value })
                 }
                 aria-label="Executable command line arguments"
-                className="w-full px-4 py-2.5 rounded-xl bg-black/45 border border-white/15 font-mono text-xs text-white focus:outline-none focus:border-[#cbbab5]"
+                className="w-full px-4 py-2.5 rounded-xl bg-black/45 border border-white/15 font-mono text-xs text-white focus:outline-none focus:border-[#a78bfa]"
               />
             </div>
 
@@ -501,7 +501,7 @@ export default function App() {
             <div className="py-4 flex items-center justify-between gap-4">
               <div>
                 <div className="font-semibold text-white">Internal DirectX 12 Backbuffer Resolution</div>
-                <div className="text-xs text-[#9e9699]">
+                <div className="text-xs text-[#b8a8d8]">
                   Overrides UWP CoreWindow scale factor on {devSettings.consoleModel}
                 </div>
               </div>
@@ -515,8 +515,8 @@ export default function App() {
                     }
                     className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer tabular-nums ${
                       configWindowGame.resolution === res
-                        ? 'tiramisu-pill-accent'
-                        : 'text-[#d5cecc] hover:text-white'
+                        ? 'xplay-pill-accent'
+                        : 'text-[#f8f7ff] hover:text-white'
                     }`}
                   >
                     {res}
@@ -529,7 +529,7 @@ export default function App() {
             <div className="py-4 flex items-center justify-between gap-4">
               <div>
                 <div className="font-semibold text-white">Frame Rate & VRR SwapInterval Target</div>
-                <div className="text-xs text-[#9e9699]">
+                <div className="text-xs text-[#b8a8d8]">
                   Unlocks 120Hz presentation when display supports HDMI 2.1 VRR
                 </div>
               </div>
@@ -543,8 +543,8 @@ export default function App() {
                     }
                     className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer tabular-nums ${
                       configWindowGame.fpsTarget === fps
-                        ? 'tiramisu-pill-accent'
-                        : 'text-[#d5cecc] hover:text-white'
+                        ? 'xplay-pill-accent'
+                        : 'text-[#f8f7ff] hover:text-white'
                     }`}
                   >
                     {fps} FPS
@@ -557,7 +557,7 @@ export default function App() {
             <div className="py-4 flex items-center justify-between gap-4">
               <div>
                 <div className="font-semibold text-white">Mounted Storage Volume</div>
-                <div className="text-xs text-[#9e9699]">
+                <div className="text-xs text-[#b8a8d8]">
                   Relocate package between Internal Dev Mode NVMe (E:\) and USB 3.2 Media Drive (D:\)
                 </div>
               </div>
@@ -572,8 +572,8 @@ export default function App() {
                       }
                       className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
                         configWindowGame.storageDrive === drive
-                          ? 'tiramisu-pill-accent'
-                          : 'text-[#d5cecc] hover:text-white'
+                          ? 'xplay-pill-accent'
+                          : 'text-[#f8f7ff] hover:text-white'
                       }`}
                     >
                       {drive}
@@ -591,23 +591,23 @@ export default function App() {
                   setConfigWindowGameId(null);
                   setLaunchingGame(target);
                 }}
-                className="px-6 py-2 rounded-full tiramisu-pill-accent text-xs font-bold cursor-pointer"
+                className="px-6 py-2 rounded-full xplay-pill-accent text-xs font-bold cursor-pointer"
               >
                 Save & Launch Game
               </button>
             </div>
           </div>
-        </TiramisuWindow>
+        </XplayWindow>
       )}
 
       {/* ============================================================================
        * WINDOW 4: Storage & Partition Manager Window
        * ========================================================================== */}
       {showStorageWindow && (
-        <TiramisuWindow
+        <XplayWindow
           title="Xbox Dev Mode Storage & Partition Manager"
           subtitle={`${storageMetrics.usedGb} GB Used · ${storageMetrics.freeGb} GB Free of ${storageMetrics.totalTb} TB Total`}
-          systemPath="E:\DevelopmentFiles & D:\Tiramisu"
+          systemPath="E:\DevelopmentFiles & D:\XPLAY OS"
           onClose={() => setShowStorageWindow(false)}
           maxWidthClass="max-w-4xl"
         >
@@ -615,7 +615,7 @@ export default function App() {
             {/* Volume Summary Strip */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/10">
-                <div className="flex items-center justify-between text-xs font-semibold text-[#cbbab5]">
+                <div className="flex items-center justify-between text-xs font-semibold text-[#a78bfa]">
                   <span>INTERNAL DEV MODE NVME (E:\DevelopmentFiles)</span>
                   <HardDrive className="w-4 h-4" />
                 </div>
@@ -628,14 +628,14 @@ export default function App() {
                     .toFixed(1)}{' '}
                   GB Allocated
                 </div>
-                <p className="text-xs text-[#9e9699] mt-0.5">
+                <p className="text-xs text-[#b8a8d8] mt-0.5">
                   PCIe 4.0 Xbox Velocity Architecture · DirectStorage 1.2 Queue
                 </p>
               </div>
 
               <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/10">
-                <div className="flex items-center justify-between text-xs font-semibold text-[#cbbab5]">
-                  <span>EXTERNAL USB 3.2 NTFS MEDIA (D:\Tiramisu\Games)</span>
+                <div className="flex items-center justify-between text-xs font-semibold text-[#a78bfa]">
+                  <span>EXTERNAL USB 3.2 NTFS MEDIA (D:\XPLAY OS\Games)</span>
                   <FolderOpen className="w-4 h-4" />
                 </div>
                 <div className="text-lg font-bold text-white mt-1 tabular-nums">
@@ -647,7 +647,7 @@ export default function App() {
                     .toFixed(1)}{' '}
                   GB Allocated
                 </div>
-                <p className="text-xs text-[#9e9699] mt-0.5">
+                <p className="text-xs text-[#b8a8d8] mt-0.5">
                   broadFileSystemAccess Enabled · Hot-Swappable Media Volume
                 </p>
               </div>
@@ -671,7 +671,7 @@ export default function App() {
                       <div className="text-sm font-bold text-white truncate">
                         {g.title}
                       </div>
-                      <div className="text-xs font-mono text-[#9e9699] truncate tabular-nums">
+                      <div className="text-xs font-mono text-[#b8a8d8] truncate tabular-nums">
                         {g.storageDrive} · {g.sizeGb} GB · Title ID {g.titleId}
                       </div>
                     </div>
@@ -688,7 +688,7 @@ export default function App() {
                               : 'Internal NVMe (E:\\)',
                         })
                       }
-                      className="px-3.5 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/12 text-xs font-medium text-[#d5cecc] cursor-pointer"
+                      className="px-3.5 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/12 text-xs font-medium text-[#f8f7ff] cursor-pointer"
                     >
                       Move to {g.storageDrive === 'Internal NVMe (E:\\)' ? 'D:\\' : 'E:\\'}
                     </button>
@@ -697,8 +697,8 @@ export default function App() {
                       onClick={() => handleToggleInstallGame(g.id)}
                       className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer min-w-[96px] ${
                         g.installed
-                          ? 'tiramisu-pill-accent'
-                          : 'bg-white/10 text-[#b5aeb0] hover:text-white'
+                          ? 'xplay-pill-accent'
+                          : 'bg-white/10 text-[#c4b5fd] hover:text-white'
                       }`}
                     >
                       {g.installed ? 'Mounted' : 'Mount Package'}
@@ -708,14 +708,14 @@ export default function App() {
               ))}
             </div>
           </div>
-        </TiramisuWindow>
+        </XplayWindow>
       )}
 
       {/* ============================================================================
        * WINDOW 5: Xbox Device Portal & Network SMB Share Window
        * ========================================================================== */}
       {showNetworkWindow && (
-        <TiramisuWindow
+        <XplayWindow
           title="Xbox Device Portal (WDP) & Remote File Shares"
           subtitle="Manage LAN deployment endpoints for Xbox Series X|S Dev Mode"
           systemPath="https://192.168.1.84:11443"
@@ -726,17 +726,17 @@ export default function App() {
             <div className="py-3.5 flex items-center justify-between">
               <div>
                 <div className="font-semibold text-white">Xbox Wireless LAN Interface</div>
-                <div className="text-xs font-mono text-[#9e9699]">
+                <div className="text-xs font-mono text-[#b8a8d8]">
                   IPv4: 192.168.1.84 · Gateway: 192.168.1.1 · Wi-Fi 6E (5 GHz)
                 </div>
               </div>
-              <span className="font-mono text-xs text-[#cbbab5]">Connected</span>
+              <span className="font-mono text-xs text-[#a78bfa]">Connected</span>
             </div>
 
             <div className="py-3.5 flex items-center justify-between">
               <div>
                 <div className="font-semibold text-white">Windows Device Portal (HTTPS :11443)</div>
-                <div className="text-xs text-[#9e9699]">
+                <div className="text-xs text-[#b8a8d8]">
                   Remote AppX sideloading and real-time Xbox performance graph
                 </div>
               </div>
@@ -749,7 +749,7 @@ export default function App() {
                 }
                 className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
                   devSettings.devPortalHttps
-                    ? 'tiramisu-pill-accent'
+                    ? 'xplay-pill-accent'
                     : 'bg-white/10 text-white'
                 }`}
               >
@@ -762,7 +762,7 @@ export default function App() {
                 <div className="font-semibold text-white">
                   SMB Network Folder (\\192.168.1.84\DevelopmentFiles)
                 </div>
-                <div className="text-xs text-[#9e9699]">
+                <div className="text-xs text-[#b8a8d8]">
                   Direct read/write access from Windows File Explorer over LAN
                 </div>
               </div>
@@ -775,7 +775,7 @@ export default function App() {
                 }
                 className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
                   devSettings.smbShareEnabled
-                    ? 'tiramisu-pill-accent'
+                    ? 'xplay-pill-accent'
                     : 'bg-white/10 text-white'
                 }`}
               >
@@ -788,8 +788,8 @@ export default function App() {
                 <div className="font-semibold text-white">
                   FTP Server Daemon (ftp://192.168.1.84:2121)
                 </div>
-                <div className="text-xs text-[#9e9699]">
-                  High-speed bulk transfer for D:\Tiramisu\Games & Mods
+                <div className="text-xs text-[#b8a8d8]">
+                  High-speed bulk transfer for D:\XPLAY OS\Games & Mods
                 </div>
               </div>
               <button
@@ -801,7 +801,7 @@ export default function App() {
                 }
                 className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
                   devSettings.ftpServerEnabled
-                    ? 'tiramisu-pill-accent'
+                    ? 'xplay-pill-accent'
                     : 'bg-white/10 text-white'
                 }`}
               >
@@ -809,34 +809,33 @@ export default function App() {
               </button>
             </div>
           </div>
-        </TiramisuWindow>
+        </XplayWindow>
       )}
 
       {/* ============================================================================
        * WINDOW 6: Xbox Dev Mode Account, Hardware Profile & UWP Shell Bridge Window
        * ========================================================================== */}
       {showDevAccountWindow && (
-        <TiramisuWindow
-          title="Tiramisu Xbox Dev Mode Sandbox & Package Manager"
+        <XplayWindow
+          title="XPLAY OS Xbox Dev Mode Workspace"
           subtitle={`Active Sandbox: ${devSettings.sandboxId} · Hardware: ${devSettings.consoleModel}`}
-          systemPath="ms-appx:///Tiramisu.UWP/"
-          onClose={() => setShowDevAccountWindow(false)}
+                    onClose={() => setShowDevAccountWindow(false)}
           maxWidthClass="max-w-3xl"
         >
           <div className="space-y-5 text-sm">
             <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/10 flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3.5">
                 <img
-                  src="/assets/tiramisu/avatar_bear.png"
-                  alt="Tiramisu Developer Profile"
+                  src="/assets/xplay-os-mark.svg"
+                  alt="XPLAY OS Dev Mode Profile"
                   referrerPolicy="no-referrer"
                   className="w-12 h-12 rounded-full border border-white/20"
                 />
                 <div>
                   <div className="font-bold text-white text-base">
-                    Tiramisu DevKit Operator
+                    XPLAY OS Dev Mode Operator
                   </div>
-                  <div className="text-xs font-mono text-[#cbbab5]">
+                  <div className="text-xs font-mono text-[#a78bfa]">
                     Partner Center Dev Mode Activated · Exclusive Game Resources (13.5 GB)
                   </div>
                 </div>
@@ -850,8 +849,8 @@ export default function App() {
                     onClick={() => handleUpdateDevSettings({ consoleModel: model })}
                     className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
                       devSettings.consoleModel === model
-                        ? 'tiramisu-pill-accent'
-                        : 'text-[#d5cecc] hover:text-white'
+                        ? 'xplay-pill-accent'
+                        : 'text-[#f8f7ff] hover:text-white'
                     }`}
                   >
                     {model}
@@ -860,28 +859,28 @@ export default function App() {
               </div>
             </div>
 
-            <div className="p-4 rounded-2xl bg-[#100e14] border border-white/10 space-y-2">
-              <div className="text-xs font-bold text-[#cbbab5] uppercase tracking-wider">
+            <div className="p-4 rounded-2xl bg-[#100a24] border border-white/10 space-y-2">
+              <div className="text-xs font-bold text-[#a78bfa] uppercase tracking-wider">
                 Xbox Series X|S UWP WebView2 + DirectX 12 SwapChain Architecture
               </div>
-              <p className="text-xs text-[#b5aeb0] leading-relaxed">
-                This frontend runs natively inside an Xbox Series S|X UWP <strong>WebView2</strong> shell (`ms-appx-web:///dist/index.html`) declared with `&lt;uap10:ExpandedResources /&gt;` and `&lt;rescap:Capability Name="broadFileSystemAccess" /&gt;` in `Package.appxmanifest`. W3C Gamepad API polls Xbox Wireless Controllers directly at 120Hz, and launching a title passes the `D:\Tiramisu\Games\...` path via `chrome.webview.postMessage` to the C++/WinRT DirectX 12 SwapChain host.
+              <p className="text-xs text-[#c4b5fd] leading-relaxed">
+                This frontend runs natively inside an Xbox Series S|X UWP <strong>WebView2</strong> shell (`ms-appx-web:///dist/index.html`) declared with `&lt;uap10:ExpandedResources /&gt;` and `&lt;rescap:Capability Name="broadFileSystemAccess" /&gt;` in `Package.appxmanifest`. W3C Gamepad API polls Xbox Wireless Controllers directly at 120Hz, and launching a title passes the `D:\XPLAY OS\Games\...` path via `chrome.webview.postMessage` to the C++/WinRT DirectX 12 SwapChain host.
               </p>
             </div>
           </div>
-        </TiramisuWindow>
+        </XplayWindow>
       )}
 
       {/* ============================================================================
        * WINDOW 7: Install New Mod Package (.pak / .asi / .dll) Window
        * ========================================================================== */}
       {installModTargetGameId && (
-        <TiramisuWindow
+        <XplayWindow
           title="Mount Virtual Filesystem Mod Package"
           subtitle={`Target Title: ${
             games.find((g) => g.id === installModTargetGameId)?.title || ''
           }`}
-          systemPath={`D:\\Tiramisu\\Mods\\${installModTargetGameId}\\`}
+          systemPath={`D:\\XPLAY OS\\Mods\\${installModTargetGameId}\\`}
           onClose={() => setInstallModTargetGameId(null)}
           maxWidthClass="max-w-xl"
         >
@@ -893,7 +892,7 @@ export default function App() {
             )}
 
             <div>
-              <label className="block text-xs font-semibold text-[#cbbab5] mb-1.5">
+              <label className="block text-xs font-semibold text-[#a78bfa] mb-1.5">
                 Mod Display Name
               </label>
               <input
@@ -901,25 +900,25 @@ export default function App() {
                 value={newModName}
                 onChange={(e) => setNewModName(e.target.value)}
                 placeholder="e.g. 120Hz VRR Dynamic Resolution Unlocker"
-                className="w-full px-4 py-2.5 rounded-xl bg-black/45 border border-white/15 text-xs text-white focus:outline-none focus:border-[#cbbab5]"
+                className="w-full px-4 py-2.5 rounded-xl bg-black/45 border border-white/15 text-xs text-white focus:outline-none focus:border-[#a78bfa]"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[#cbbab5] mb-1.5">
-                Package Filename in D:\Tiramisu\Mods\{installModTargetGameId}\
+              <label className="block text-xs font-semibold text-[#a78bfa] mb-1.5">
+                Package Filename in D:\XPLAY OS\Mods\{installModTargetGameId}\
               </label>
               <input
                 type="text"
                 value={newModFileName}
                 onChange={(e) => setNewModFileName(e.target.value)}
                 placeholder="e.g. vrr_unlock_120hz.asi"
-                className="w-full px-4 py-2.5 rounded-xl bg-black/45 border border-white/15 font-mono text-xs text-white focus:outline-none focus:border-[#cbbab5]"
+                className="w-full px-4 py-2.5 rounded-xl bg-black/45 border border-white/15 font-mono text-xs text-white focus:outline-none focus:border-[#a78bfa]"
               />
             </div>
 
             <div>
-              <span className="block text-xs font-semibold text-[#cbbab5] mb-1.5">
+              <span className="block text-xs font-semibold text-[#a78bfa] mb-1.5">
                 Injection Category
               </span>
               <div className="flex flex-wrap gap-2">
@@ -931,7 +930,7 @@ export default function App() {
                       onClick={() => setNewModCategory(cat)}
                       className={`px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer ${
                         newModCategory === cat
-                          ? 'tiramisu-pill-accent'
+                          ? 'xplay-pill-accent'
                           : 'bg-white/10 text-white'
                       }`}
                     >
@@ -952,13 +951,13 @@ export default function App() {
               </button>
               <button
                 type="submit"
-                className="px-6 py-2 rounded-full tiramisu-pill-accent text-xs font-bold cursor-pointer"
+                className="px-6 py-2 rounded-full xplay-pill-accent text-xs font-bold cursor-pointer"
               >
                 Mount Mod to Load Order
               </button>
             </div>
           </form>
-        </TiramisuWindow>
+        </XplayWindow>
       )}
     </div>
   );
