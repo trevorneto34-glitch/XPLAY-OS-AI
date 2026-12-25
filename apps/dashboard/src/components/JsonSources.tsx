@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { FileJson, Link2, Plus, Trash2, AlertCircle, CheckCircle2, Download } from 'lucide-react';
+import { FileJson, Link2, Plus, Trash2, AlertCircle, CheckCircle2, Download, RefreshCw } from 'lucide-react';
 
 export interface JsonCatalogGame {
   id: string;
@@ -7,6 +7,7 @@ export interface JsonCatalogGame {
   description: string;
   coverUrl: string;
   downloadUrl: string;
+  downloadOptions?: string[];
   executable: string;
   architecture: 'x64' | 'x86' | 'unknown';
   sizeBytes: number;
@@ -71,15 +72,17 @@ function normalizeGame(raw: unknown, index: number, sourceName: string): JsonCat
   const architecture: JsonCatalogGame['architecture'] =
     /^(x64|x86_64|amd64|64-bit)$/.test(architectureRaw) ? 'x64' :
     /^(x86|i386|i686|32-bit)$/.test(architectureRaw) ? 'x86' : 'unknown';
-  const uris = Array.isArray(item.uris) ? item.uris : [];
-  const directUri = uris.map(directArchiveUrl).find(Boolean) || '';
-  const genericUrl = directArchiveUrl(item.downloadUrl ?? item.download ?? item.url);
+  const uris = Array.isArray(item.uris) ? item.uris.map(safeHttpUrl).filter(Boolean) : [];
+  const genericUrl = safeHttpUrl(item.downloadUrl ?? item.download ?? item.url);
+  const downloadOptions = Array.from(new Set([...uris, genericUrl].filter(Boolean)));
+  const directUri = downloadOptions.map(directArchiveUrl).find(Boolean) || '';
   return {
     id: safeText(item.id ?? item.slug, title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || String(index)),
     title,
     description: safeText(item.description ?? item.summary),
     coverUrl: safeHttpUrl(item.cover ?? item.coverUrl ?? item.image ?? item.poster),
-    downloadUrl: directUri || genericUrl,
+    downloadUrl: directUri,
+    downloadOptions,
     executable: safeText(item.executable ?? item.exe ?? item.launch),
     architecture,
     sizeBytes: readSize(item.sizeBytes ?? item.size ?? item.fileSize),
@@ -196,19 +199,40 @@ export function JsonSources({ onAddToLibrary, libraryIds }: JsonSourcesProps) {
       setError(e instanceof Error ? e.message : 'Falha ao carregar o catálogo. O servidor precisa permitir CORS.');
     } finally { setBusy(false); }
   }
-  async function importFile(file?: File) {
-    if (!file) return;
+  async function refreshSource(source: CatalogSource) {
+    if (!source.url) return;
     setBusy(true); setError(''); setNotice('');
     try {
-      if (!file.name.toLowerCase().endsWith('.json')) throw new Error('Selecione um arquivo .json.');
-      if (file.size > 5 * 1024 * 1024) throw new Error('O catálogo excede o limite de 5 MB.');
-      addSource(file.name.replace(/\\.json$/i, ''), '', JSON.parse(await file.text()));
+      const response = await fetch(source.url, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+      if (!response.ok) throw new Error('HTTP ' + response.status + ' ao atualizar ' + source.name + '.');
+      const parsed = extractGames(await response.json(), source.name);
+      const updated = { ...source, name: parsed.name, games: parsed.games, loadedAt: new Date().toISOString() };
+      persist(sources.map((item) => item.id === source.id ? updated : item));
+      setNotice(parsed.games.length + ' jogos atualizados em ' + parsed.name + '.');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'JSON inválido.');
+      setError(e instanceof Error ? e.message : 'Falha ao atualizar a fonte. Verifique CORS.');
     } finally { setBusy(false); }
   }
-  async function startDownload(game: JsonCatalogGame) {
-    if (!game.downloadUrl) return;
+  async function refreshAll() {
+    const remote = sources.filter((source) => source.url);
+    if (!remote.length) { setError('Adicione uma URL de fonte Hydra primeiro.'); return; }
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const updated = await Promise.all(remote.map(async (source) => {
+        const response = await fetch(source.url, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+        if (!response.ok) throw new Error(source.name + ': HTTP ' + response.status);
+        const parsed = extractGames(await response.json(), source.name);
+        return { ...source, name: parsed.name, games: parsed.games, loadedAt: new Date().toISOString() };
+      }));
+      const byId = new Map(updated.map((source) => [source.id, source]));
+      persist(sources.map((source) => byId.get(source.id) || source));
+      setNotice(updated.length + ' fontes atualizadas.');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Falha ao atualizar as fontes.');
+    } finally { setBusy(false); }
+  }
+  async function startDownload(game: JsonCatalogGame, url: string) {
+    if (!directArchiveUrl(url)) { setError('Esta URI não é um link direto ZIP/ISO/IMG/BIN aceito pelo downloader atual.'); return; }
     setError('');
     setNotice('');
     setDownloadStatus({ phase: 'Enviando solicitação', done: 0, total: game.sizeBytes, error: '', message: '' });
@@ -217,7 +241,7 @@ export function JsonSources({ onAddToLibrary, libraryIds }: JsonSourcesProps) {
       const response = await fetch('/api/download-url', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: game.downloadUrl, game: game.title }),
+        body: JSON.stringify({ url, game: game.title }),
       });
       if (!response.ok) throw new Error(await response.text() || 'O Xbox recusou o download (HTTP ' + response.status + ').');
       setNotice('Download de ' + game.title + ' iniciado no Xbox.');
@@ -242,11 +266,8 @@ export function JsonSources({ onAddToLibrary, libraryIds }: JsonSourcesProps) {
           <button disabled={busy} className="rounded-xl px-5 py-3 bg-violet-600 hover:bg-violet-500 disabled:opacity-50 font-semibold text-sm flex items-center justify-center gap-2"><Link2 size={16}/>{busy ? 'Importando…' : 'Adicionar fonte'}</button>
         </form>
         <div className="flex flex-wrap items-center gap-3 mt-3">
-          <label className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-sm cursor-pointer hover:bg-white/10">
-            <FileJson size={16}/> Importar arquivo .json
-            <input type="file" accept=".json,application/json" className="sr-only" disabled={busy} onChange={(e) => { void importFile(e.target.files?.[0]); e.currentTarget.value = ''; }} />
-          </label>
-          <span className="text-xs text-[#b8a8d8]">Formato Hydra: name + downloads[] · limite local 5 MB</span>
+          <button type="button" disabled={busy || !sources.some((source) => source.url)} onClick={() => void refreshAll()} className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-sm hover:bg-white/10 disabled:opacity-40"><RefreshCw size={16}/>{busy ? 'Atualizando…' : 'Atualizar todas as fontes'}</button>
+          <span className="text-xs text-[#b8a8d8]">Formato Hydra: URL pública com name + downloads[]</span>
         </div>
         {error && <p role="alert" className="mt-4 flex gap-2 text-sm text-red-300"><AlertCircle size={17}/>{error}</p>}
         {notice && <p role="status" className="mt-4 flex gap-2 text-sm text-emerald-300"><CheckCircle2 size={17}/>{notice}</p>}
@@ -267,11 +288,11 @@ export function JsonSources({ onAddToLibrary, libraryIds }: JsonSourcesProps) {
         </div>
         {sources.map((source) => (
           <div key={source.id} className="xplay-glass rounded-xl border border-white/10 px-4 py-3 flex items-center justify-between gap-3">
-            <div className="min-w-0"><div className="font-semibold text-sm truncate">{source.name}</div><div className="text-xs text-[#b8a8d8] truncate">{source.url || 'Arquivo local'} · {source.games.length} jogos</div></div>
-            <button type="button" onClick={() => persist(sources.filter((item) => item.id !== source.id))} className="p-2 rounded-lg hover:bg-red-500/15 text-red-300" aria-label={'Remover fonte ' + source.name}><Trash2 size={17}/></button>
+            <div className="min-w-0"><div className="font-semibold text-sm truncate">{source.name}</div><div className="text-xs text-[#b8a8d8] truncate">{source.url} · {source.games.length} jogos · {new Date(source.loadedAt).toLocaleString()}</div></div>
+            <div className="flex items-center gap-1 shrink-0"><button type="button" disabled={busy} onClick={() => void refreshSource(source)} className="p-2 rounded-lg hover:bg-violet-500/15 text-violet-200 disabled:opacity-40" aria-label={'Atualizar fonte ' + source.name}><RefreshCw size={17}/></button><button type="button" onClick={() => persist(sources.filter((item) => item.id !== source.id))} className="p-2 rounded-lg hover:bg-red-500/15 text-red-300" aria-label={'Remover fonte ' + source.name}><Trash2 size={17}/></button></div>
           </div>
         ))}
-        {visibleGames.length === 0 ? <div className="rounded-xl border border-dashed border-white/15 p-8 text-center text-sm text-[#b8a8d8]">Nenhum jogo importado. Adicione uma URL ou arquivo JSON.</div> : (
+        {visibleGames.length === 0 ? <div className="rounded-xl border border-dashed border-white/15 p-8 text-center text-sm text-[#b8a8d8]">Nenhum jogo importado. Adicione uma URL de fonte Hydra.</div> : (
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
             {visibleGames.map((game) => {
               const added = libraryIds.includes(game.id);
@@ -283,7 +304,7 @@ export function JsonSources({ onAddToLibrary, libraryIds }: JsonSourcesProps) {
                   <div className="flex flex-wrap gap-2 text-[11px] text-[#c4b5fd]"><span>{game.architecture === 'unknown' ? 'Arquitetura não informada' : game.architecture.toUpperCase()}</span><span>· {formatSize(game.sizeBytes)}</span>{game.uploadDate && <span>· {game.uploadDate.slice(0, 10)}</span>}</div>
                   <div className="flex items-center gap-2 pt-1">
                     <button type="button" disabled={added} onClick={() => onAddToLibrary(game)} className="flex-1 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:bg-white/10 disabled:text-white/50 px-3 py-2 text-xs font-semibold flex items-center justify-center gap-2"><Plus size={14}/>{added ? 'Na biblioteca' : 'Adicionar à biblioteca'}</button>
-                    {game.downloadUrl ? <button type="button" disabled={Boolean(downloadGame)} onClick={() => void startDownload(game)} className="p-2 rounded-lg border border-white/15 hover:bg-white/10 disabled:opacity-40" aria-label={'Baixar ' + game.title} title="Baixar arquivo direto no Xbox"><Download size={15}/></button> : <span className="text-[10px] text-amber-200">Link não é arquivo direto compatível</span>}
+                    {game.downloadOptions?.length ? <div className="flex flex-wrap gap-1">{game.downloadOptions.map((url, index) => <button key={url} type="button" disabled={Boolean(downloadGame) || !directArchiveUrl(url)} onClick={() => void startDownload(game, url)} className="p-2 rounded-lg border border-white/15 hover:bg-white/10 disabled:opacity-35" aria-label={'Baixar opção ' + (index + 1) + ' de ' + game.title} title={directArchiveUrl(url) ? 'Baixar opção ' + (index + 1) + ' no Xbox' : 'URI externa/magnet não suportada pelo downloader atual'}><Download size={15}/><span className="ml-1 text-[10px]">{index + 1}</span></button>)}</div> : <span className="text-[10px] text-amber-200">Fonte sem URIs HTTP(S)</span>}
                   </div>
                 </div>
               </article>;
@@ -291,7 +312,7 @@ export function JsonSources({ onAddToLibrary, libraryIds }: JsonSourcesProps) {
           </div>
         )}
       </section>
-      <p className="text-[11px] text-[#8f85aa]">O download integrado aceita links HTTP(S) diretos para ZIP/ISO/IMG/BIN e usa o servidor nativo do Xbox. Magnet, páginas de hospedagem e links de terceiros que não sejam arquivos diretos não são baixados. Use apenas arquivos que você tem direito de baixar. A instalação só é confirmada após extração e verificação local; a execução ainda depende da compatibilidade com Tiramisu.</p>
+      <p className="text-[11px] text-[#8f85aa]">O gerenciador aceita URLs públicas de fontes Hydra, permite atualizar e remover fontes e mostra cada URI anunciada. O downloader atual aceita apenas links HTTP(S) diretos para ZIP/ISO/IMG/BIN; magnet e páginas de hospedagem ainda não são suportados. Use apenas arquivos que você tem direito de baixar. A instalação só é confirmada após extração e verificação local; a execução ainda depende da compatibilidade com Tiramisu.</p>
     </main>
   );
 }
