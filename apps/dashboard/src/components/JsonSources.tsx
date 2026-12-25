@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { FileJson, Link2, RefreshCw, Plus, Trash2, AlertCircle, CheckCircle2, Download } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { FileJson, Link2, Plus, Trash2, AlertCircle, CheckCircle2, Download } from 'lucide-react';
 
 export interface JsonCatalogGame {
   id: string;
@@ -11,6 +11,7 @@ export interface JsonCatalogGame {
   architecture: 'x64' | 'x86' | 'unknown';
   sizeBytes: number;
   sourceName: string;
+  uploadDate: string;
 }
 
 interface CatalogSource {
@@ -21,8 +22,15 @@ interface CatalogSource {
   loadedAt: string;
 }
 
+interface DownloadStatus {
+  phase: string;
+  done: number;
+  total: number;
+  error: string;
+  message: string;
+}
+
 const STORAGE_KEY = 'xplay.json.catalog.sources.v1';
-const EMPTY_IMAGE = '';
 
 function safeText(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value.trim().slice(0, 2048) : fallback;
@@ -35,10 +43,18 @@ function safeHttpUrl(value: unknown): string {
     return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : '';
   } catch { return ''; }
 }
+function directArchiveUrl(value: unknown): string {
+  const safe = safeHttpUrl(value);
+  if (!safe) return '';
+  try {
+    const path = new URL(safe).pathname.toLowerCase();
+    return /\\.(zip|iso|img|bin)$/.test(path) ? safe : '';
+  } catch { return ''; }
+}
 function readSize(value: unknown): number {
   if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
   if (typeof value === 'string') {
-    const match = value.trim().match(/^(\d+(?:\.\d+)?)\s*(gb|gib|mb|mib)?$/i);
+    const match = value.trim().match(/^(\\d+(?:\\.\\d+)?)\\s*(gb|gib|mb|mib)?$/i);
     if (!match) return 0;
     const n = Number(match[1]);
     const unit = (match[2] || 'gb').toLowerCase();
@@ -55,26 +71,38 @@ function normalizeGame(raw: unknown, index: number, sourceName: string): JsonCat
   const architecture: JsonCatalogGame['architecture'] =
     /^(x64|x86_64|amd64|64-bit)$/.test(architectureRaw) ? 'x64' :
     /^(x86|i386|i686|32-bit)$/.test(architectureRaw) ? 'x86' : 'unknown';
+  const uris = Array.isArray(item.uris) ? item.uris : [];
+  const directUri = uris.map(directArchiveUrl).find(Boolean) || '';
+  const genericUrl = directArchiveUrl(item.downloadUrl ?? item.download ?? item.url);
   return {
     id: safeText(item.id ?? item.slug, title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || String(index)),
     title,
     description: safeText(item.description ?? item.summary),
     coverUrl: safeHttpUrl(item.cover ?? item.coverUrl ?? item.image ?? item.poster),
-    downloadUrl: safeHttpUrl(item.downloadUrl ?? item.download ?? item.url),
+    downloadUrl: directUri || genericUrl,
     executable: safeText(item.executable ?? item.exe ?? item.launch),
     architecture,
     sizeBytes: readSize(item.sizeBytes ?? item.size ?? item.fileSize),
     sourceName,
+    uploadDate: safeText(item.uploadDate),
   };
 }
-function extractGames(payload: unknown, sourceName: string): JsonCatalogGame[] {
-  const root = Array.isArray(payload) ? payload : payload && typeof payload === 'object'
-    ? ((payload as Record<string, unknown>).games ?? (payload as Record<string, unknown>).catalog ?? (payload as Record<string, unknown>).items)
-    : null;
-  if (!Array.isArray(root)) throw new Error('Formato não reconhecido. Use uma lista JSON ou um objeto com "games", "catalog" ou "items".');
-  const games = root.map((item, index) => normalizeGame(item, index, sourceName)).filter((item): item is JsonCatalogGame => Boolean(item));
-  if (!games.length) throw new Error('O JSON foi lido, mas nenhum jogo válido foi encontrado. Cada jogo precisa de title ou name.');
-  return games;
+function extractGames(payload: unknown, fallbackName: string): { name: string; games: JsonCatalogGame[] } {
+  if (!payload || typeof payload !== 'object') throw new Error('JSON inválido.');
+  const data = payload as Record<string, unknown>;
+  const sourceName = safeText(data.name, fallbackName) || fallbackName;
+  // Hydra download-source schema: { name, downloads: [{ title, fileSize, uris, uploadDate }] }
+  const hydraDownloads = Array.isArray(data.downloads) ? data.downloads : null;
+  const root = Array.isArray(payload) ? payload : hydraDownloads ||
+    (Array.isArray(data.games) ? data.games : Array.isArray(data.catalog) ? data.catalog :
+      Array.isArray(data.items) ? data.items : null);
+  if (!Array.isArray(root)) {
+    throw new Error('Formato não reconhecido. Use o formato Hydra (name + downloads[]) ou um catálogo games[].');
+  }
+  const games = root.map((item, index) => normalizeGame(item, index, sourceName))
+    .filter((item): item is JsonCatalogGame => Boolean(item));
+  if (!games.length) throw new Error('Nenhum jogo válido foi encontrado no JSON.');
+  return { name: sourceName, games };
 }
 function loadSavedSources(): CatalogSource[] {
   try {
@@ -101,9 +129,38 @@ export function JsonSources({ onAddToLibrary, libraryIds }: JsonSourcesProps) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [filter, setFilter] = useState('');
+  const [downloadGame, setDownloadGame] = useState('');
+  const [downloadStatus, setDownloadStatus] = useState<DownloadStatus>({ phase: '', done: 0, total: 0, error: '', message: '' });
 
   const allGames = useMemo(() => sources.flatMap((source) => source.games), [sources]);
   const visibleGames = allGames.filter((game) => game.title.toLowerCase().includes(filter.toLowerCase()));
+
+  useEffect(() => {
+    if (!downloadGame) return;
+    let active = true;
+    const poll = async () => {
+      try {
+        const response = await fetch('/api/status', { cache: 'no-store' });
+        if (!response.ok) return;
+        const status = await response.json();
+        if (!active) return;
+        const phase = safeText(status.download_phase);
+        const errorText = safeText(status.last_error);
+        const message = safeText(status.last_upload);
+        setDownloadStatus({
+          phase,
+          done: Number(status.download_done) || 0,
+          total: Number(status.download_total) || 0,
+          error: errorText,
+          message,
+        });
+        if (!phase && (errorText || message.includes('installed'))) setDownloadGame('');
+      } catch { /* dashboard preview may not be connected to the Xbox host */ }
+    };
+    void poll();
+    const timer = window.setInterval(poll, 1000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [downloadGame]);
 
   function persist(next: CatalogSource[]) {
     setSources(next);
@@ -111,18 +168,17 @@ export function JsonSources({ onAddToLibrary, libraryIds }: JsonSourcesProps) {
     catch { setError('Não foi possível salvar os catálogos neste dispositivo.'); }
   }
   function addSource(name: string, url: string, payload: unknown) {
-    const cleanName = name.trim() || 'Catálogo JSON';
-    const games = extractGames(payload, cleanName);
+    const parsed = extractGames(payload, name.trim() || 'Catálogo JSON');
     const source: CatalogSource = {
       id: (typeof crypto !== 'undefined' && 'randomUUID' in crypto) ? crypto.randomUUID() : String(Date.now()),
-      name: cleanName,
+      name: parsed.name,
       url,
-      games,
+      games: parsed.games,
       loadedAt: new Date().toISOString(),
     };
     const next = [...sources.filter((entry) => !(url && entry.url === url)), source];
     persist(next);
-    setNotice(`${games.length} jogos importados de ${cleanName}.`);
+    setNotice(parsed.games.length + ' jogos importados de ' + parsed.name + '.');
     setError('');
   }
   async function importUrl(event: React.FormEvent) {
@@ -132,13 +188,12 @@ export function JsonSources({ onAddToLibrary, libraryIds }: JsonSourcesProps) {
     setBusy(true); setError(''); setNotice('');
     try {
       const response = await fetch(url, { headers: { Accept: 'application/json' } });
-      if (!response.ok) throw new Error(`Servidor respondeu HTTP ${response.status}.`);
-      const payload = await response.json();
-      addSource(sourceName, url, payload);
+      if (!response.ok) throw new Error('Servidor respondeu HTTP ' + response.status + '.');
+      addSource(sourceName, url, await response.json());
       setSourceUrl('');
       setSourceName('');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Falha ao carregar o catálogo.');
+      setError(e instanceof Error ? e.message : 'Falha ao carregar o catálogo. O servidor precisa permitir CORS.');
     } finally { setBusy(false); }
   }
   async function importFile(file?: File) {
@@ -147,35 +202,63 @@ export function JsonSources({ onAddToLibrary, libraryIds }: JsonSourcesProps) {
     try {
       if (!file.name.toLowerCase().endsWith('.json')) throw new Error('Selecione um arquivo .json.');
       if (file.size > 5 * 1024 * 1024) throw new Error('O catálogo excede o limite de 5 MB.');
-      const payload = JSON.parse(await file.text());
-      addSource(file.name.replace(/\.json$/i, ''), '', payload);
+      addSource(file.name.replace(/\\.json$/i, ''), '', JSON.parse(await file.text()));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'JSON inválido.');
     } finally { setBusy(false); }
   }
+  async function startDownload(game: JsonCatalogGame) {
+    if (!game.downloadUrl) return;
+    setError('');
+    setNotice('');
+    setDownloadStatus({ phase: 'Enviando solicitação', done: 0, total: game.sizeBytes, error: '', message: '' });
+    setDownloadGame(game.title);
+    try {
+      const response = await fetch('/api/download-url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: game.downloadUrl, game: game.title }),
+      });
+      if (!response.ok) throw new Error(await response.text() || 'O Xbox recusou o download (HTTP ' + response.status + ').');
+      setNotice('Download de ' + game.title + ' iniciado no Xbox.');
+    } catch (e) {
+      setDownloadGame('');
+      setDownloadStatus((old) => ({ ...old, phase: '', error: e instanceof Error ? e.message : 'Não foi possível iniciar o download.' }));
+      setError(e instanceof Error ? e.message : 'Não foi possível iniciar o download. Abra o XPLAY OS no Xbox e tente novamente.');
+    }
+  }
 
+  const pct = downloadStatus.total > 0 ? Math.min(100, Math.floor(downloadStatus.done * 100 / downloadStatus.total)) : 0;
   return (
     <main className="space-y-5 text-white">
       <section className="xplay-glass rounded-2xl border border-white/10 p-5 md:p-6">
         <div className="flex items-center gap-3 mb-2">
           <div className="rounded-xl bg-violet-500/15 p-3"><FileJson className="w-6 h-6 text-violet-300" /></div>
-          <div><h1 className="text-xl font-bold">Fontes JSON</h1><p className="text-xs text-[#b8a8d8]">Importe catálogos de jogos para sua biblioteca XPLAY OS.</p></div>
+          <div><h1 className="text-xl font-bold">Fontes JSON / Hydra</h1><p className="text-xs text-[#b8a8d8]">Importe fontes Hydra e catálogos compatíveis.</p></div>
         </div>
         <form onSubmit={importUrl} className="grid grid-cols-1 md:grid-cols-[1fr_2fr_auto] gap-2 mt-5">
           <input value={sourceName} onChange={(e) => setSourceName(e.target.value)} placeholder="Nome da fonte (opcional)" aria-label="Nome da fonte" className="min-w-0 rounded-xl bg-black/40 border border-white/15 px-3 py-3 text-sm" />
-          <input value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} placeholder="https://exemplo.com/catalogo.json" aria-label="URL do catálogo JSON" className="min-w-0 rounded-xl bg-black/40 border border-white/15 px-3 py-3 text-sm" />
-          <button disabled={busy} className="rounded-xl px-5 py-3 bg-violet-600 hover:bg-violet-500 disabled:opacity-50 font-semibold text-sm flex items-center justify-center gap-2"><Link2 size={16}/>{busy ? 'Importando…' : 'Adicionar URL'}</button>
+          <input value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} placeholder="URL direta do arquivo .json" aria-label="URL do catálogo JSON" className="min-w-0 rounded-xl bg-black/40 border border-white/15 px-3 py-3 text-sm" />
+          <button disabled={busy} className="rounded-xl px-5 py-3 bg-violet-600 hover:bg-violet-500 disabled:opacity-50 font-semibold text-sm flex items-center justify-center gap-2"><Link2 size={16}/>{busy ? 'Importando…' : 'Adicionar fonte'}</button>
         </form>
         <div className="flex flex-wrap items-center gap-3 mt-3">
           <label className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-sm cursor-pointer hover:bg-white/10">
             <FileJson size={16}/> Importar arquivo .json
             <input type="file" accept=".json,application/json" className="sr-only" disabled={busy} onChange={(e) => { void importFile(e.target.files?.[0]); e.currentTarget.value = ''; }} />
           </label>
-          <span className="text-xs text-[#b8a8d8]">Limite: 5 MB · HTTP/HTTPS · catálogos JSON</span>
+          <span className="text-xs text-[#b8a8d8]">Formato Hydra: name + downloads[] · limite local 5 MB</span>
         </div>
         {error && <p role="alert" className="mt-4 flex gap-2 text-sm text-red-300"><AlertCircle size={17}/>{error}</p>}
         {notice && <p role="status" className="mt-4 flex gap-2 text-sm text-emerald-300"><CheckCircle2 size={17}/>{notice}</p>}
       </section>
+
+      {(downloadGame || downloadStatus.error) && (
+        <section className="xplay-glass rounded-xl border border-violet-400/30 p-4 space-y-2">
+          <div className="flex justify-between gap-3 text-sm"><b>{downloadStatus.error ? 'Download falhou' : 'Download no Xbox: ' + downloadGame}</b><span>{downloadStatus.total ? pct + '%' : downloadStatus.phase}</span></div>
+          <div className="h-2 rounded-full bg-black/40 overflow-hidden"><div className="h-full bg-violet-500 transition-all" style={{ width: pct + '%' }}/></div>
+          <p className="text-xs text-[#b8a8d8]">{downloadStatus.error || (downloadStatus.total ? formatSize(downloadStatus.done) + ' / ' + formatSize(downloadStatus.total) : downloadStatus.phase || 'Aguardando status do Xbox…')}</p>
+        </section>
+      )}
 
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -185,7 +268,7 @@ export function JsonSources({ onAddToLibrary, libraryIds }: JsonSourcesProps) {
         {sources.map((source) => (
           <div key={source.id} className="xplay-glass rounded-xl border border-white/10 px-4 py-3 flex items-center justify-between gap-3">
             <div className="min-w-0"><div className="font-semibold text-sm truncate">{source.name}</div><div className="text-xs text-[#b8a8d8] truncate">{source.url || 'Arquivo local'} · {source.games.length} jogos</div></div>
-            <button type="button" onClick={() => persist(sources.filter((item) => item.id !== source.id))} className="p-2 rounded-lg hover:bg-red-500/15 text-red-300" aria-label={`Remover fonte ${source.name}`}><Trash2 size={17}/></button>
+            <button type="button" onClick={() => persist(sources.filter((item) => item.id !== source.id))} className="p-2 rounded-lg hover:bg-red-500/15 text-red-300" aria-label={'Remover fonte ' + source.name}><Trash2 size={17}/></button>
           </div>
         ))}
         {visibleGames.length === 0 ? <div className="rounded-xl border border-dashed border-white/15 p-8 text-center text-sm text-[#b8a8d8]">Nenhum jogo importado. Adicione uma URL ou arquivo JSON.</div> : (
@@ -196,11 +279,11 @@ export function JsonSources({ onAddToLibrary, libraryIds }: JsonSourcesProps) {
                 {game.coverUrl ? <img src={game.coverUrl} alt="" loading="lazy" className="w-full aspect-video object-cover bg-black/30"/> : <div className="aspect-video bg-gradient-to-br from-[#24164b] to-[#0b1225] flex items-center justify-center"><FileJson className="w-10 h-10 text-violet-300/60"/></div>}
                 <div className="p-4 space-y-2">
                   <h3 className="font-bold">{game.title}</h3>
-                  <p className="text-xs text-[#b8a8d8] line-clamp-2">{game.description || 'Sem descrição fornecida pela fonte.'}</p>
-                  <div className="flex flex-wrap gap-2 text-[11px] text-[#c4b5fd]"><span>{game.architecture === 'unknown' ? 'Arquitetura não informada' : game.architecture.toUpperCase()}</span><span>· {formatSize(game.sizeBytes)}</span></div>
+                  <p className="text-xs text-[#b8a8d8] line-clamp-2">{game.description || 'Fonte: ' + game.sourceName}</p>
+                  <div className="flex flex-wrap gap-2 text-[11px] text-[#c4b5fd]"><span>{game.architecture === 'unknown' ? 'Arquitetura não informada' : game.architecture.toUpperCase()}</span><span>· {formatSize(game.sizeBytes)}</span>{game.uploadDate && <span>· {game.uploadDate.slice(0, 10)}</span>}</div>
                   <div className="flex items-center gap-2 pt-1">
                     <button type="button" disabled={added} onClick={() => onAddToLibrary(game)} className="flex-1 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:bg-white/10 disabled:text-white/50 px-3 py-2 text-xs font-semibold flex items-center justify-center gap-2"><Plus size={14}/>{added ? 'Na biblioteca' : 'Adicionar à biblioteca'}</button>
-                    {game.downloadUrl && <a href={game.downloadUrl} target="_blank" rel="noreferrer" className="p-2 rounded-lg border border-white/15 hover:bg-white/10" aria-label={`Abrir download de ${game.title}`}><Download size={15}/></a>}
+                    {game.downloadUrl ? <button type="button" disabled={Boolean(downloadGame)} onClick={() => void startDownload(game)} className="p-2 rounded-lg border border-white/15 hover:bg-white/10 disabled:opacity-40" aria-label={'Baixar ' + game.title} title="Baixar arquivo direto no Xbox"><Download size={15}/></button> : <span className="text-[10px] text-amber-200">Link não é arquivo direto compatível</span>}
                   </div>
                 </div>
               </article>;
@@ -208,7 +291,7 @@ export function JsonSources({ onAddToLibrary, libraryIds }: JsonSourcesProps) {
           </div>
         )}
       </section>
-      <p className="text-[11px] text-[#8f85aa]">O JSON fornece metadados e links. A importação não instala nem executa arquivos automaticamente; a execução depende de arquivos locais válidos e da compatibilidade do Tiramisu.</p>
+      <p className="text-[11px] text-[#8f85aa]">O download integrado aceita links HTTP(S) diretos para ZIP/ISO/IMG/BIN e usa o servidor nativo do Xbox. Magnet, páginas de hospedagem e links de terceiros que não sejam arquivos diretos não são baixados. Use apenas arquivos que você tem direito de baixar. A instalação só é confirmada após extração e verificação local; a execução ainda depende da compatibilidade com Tiramisu.</p>
     </main>
   );
 }
