@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { GameSourcesView } from './GameSourcesView';
 import {
   Play,
   Search,
@@ -25,7 +26,7 @@ import {
 import { GamepadTelemetry } from '../utils/useXboxGamepad';
 
 interface SecondaryViewsProps {
-  activeTab: 'library' | 'mods' | 'tools' | 'settings';
+  activeTab: 'library' | 'gamesources' | 'mods' | 'tools' | 'settings';
   allGames: GameItem[];
   mods: ModItem[];
   searchQuery: string;
