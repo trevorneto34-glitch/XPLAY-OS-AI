@@ -217,13 +217,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p third_party/gameinput/include
-          curl --fail --location --retry 3 \
-            https://raw.githubusercontent.com/microsoftconnect/GameInput/6d1f7bfaa3361a7c0d1ba1879c37e02c5828f73a/include/v0/GameInput.h \
-            -o third_party/gameinput/include/GameInput.h
           test -s third_party/gameinput/include/GameInput.h
           grep -q "typedef enum GameInputKind" third_party/gameinput/include/GameInput.h
-          echo "Microsoft GameInput v0 header installed (pinned source commit)."
+          echo "Vendored Microsoft GameInput v0 header validated (pinned source commit 6d1f7bf)."
 
       - name: Build FNA managed assemblies for UWP layout
         shell: bash
