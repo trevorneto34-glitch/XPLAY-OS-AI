@@ -8289,12 +8289,20 @@ static int lookup_arg_count(const char* module, const char* symbol) {
     ARGENTRY("setupapi", "CM_Get_Child", 3)
     ARGENTRY("setupapi", "CM_Get_Sibling", 3)
     ARGENTRY("setupapi", "CM_Get_Device_ID_Size", 3)
+    ARGENTRY("setupapi", "CM_Get_Device_Interface_PropertyW", 6)
+    ARGENTRY("setupapi", "CM_Get_Device_Interface_PropertyA", 6)
+    ARGENTRY("setupapi", "CM_Register_Notification", 4)
+    ARGENTRY("setupapi", "CM_Unregister_Notification", 1)
     ARGENTRY("cfgmgr32", "CM_Get_Device_Interface_List_SizeA", 4)
     ARGENTRY("cfgmgr32", "CM_Get_Device_Interface_ListA", 5)
     ARGENTRY("cfgmgr32", "CM_Get_DevNode_Status", 4)
     ARGENTRY("cfgmgr32", "CM_Get_Child", 3)
     ARGENTRY("cfgmgr32", "CM_Get_Sibling", 3)
     ARGENTRY("cfgmgr32", "CM_Get_Device_ID_Size", 3)
+    ARGENTRY("cfgmgr32", "CM_Get_Device_Interface_PropertyW", 6)
+    ARGENTRY("cfgmgr32", "CM_Get_Device_Interface_PropertyA", 6)
+    ARGENTRY("cfgmgr32", "CM_Register_Notification", 4)
+    ARGENTRY("cfgmgr32", "CM_Unregister_Notification", 1)
 
     if (symbol && symbol[0] == '?') {
         int mn = 0;

@@ -3656,6 +3656,54 @@ static void test_wineport_crt() {
     u32 cm_small = 0;
     check(cm_size && cm_size(&cm_small, nullptr, 0x8000) == 0x04,
           "run385 CM_Get_Device_ID_List_SizeW bad flag CR_INVALID_FLAG");
+    // run401: FieldOrders035 cfgmgr32 notification/interface-property trio.
+    auto cm_iface_prop = resolve_fn<int(TRT_GUEST_ABI*)(
+        const u16*, const void*, u32*, u8*, u32*, u32)>(
+        "cfgmgr32.dll", "CM_Get_Device_Interface_PropertyW");
+    auto cm_iface_list = resolve_fn<int(TRT_GUEST_ABI*)(
+        const void*, const u16*, u16*, u32, u32)>(
+        "cfgmgr32.dll", "CM_Get_Device_Interface_ListW");
+    struct { u32 d1; u16 d2, d3; u8 d4[8]; } hid_guid401 = {
+        0x4d1e55b2, 0xf16f, 0x11cf,
+        {0x88, 0xcb, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30}};
+    static u16 iface401[512];
+    struct { u32 d1; u16 d2, d3; u8 d4[8]; u32 pid; } desc_key401 = {
+        0xa45c254e, 0xdf1c, 0x4efd,
+        {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}, 2};
+    u32 ptype401 = 0, plen401 = 0;
+    check(cm_iface_list && cm_iface_prop &&
+          cm_iface_list(&hid_guid401, nullptr, iface401, 512, 0) == 0 &&
+          iface401[0] != 0 &&
+          cm_iface_prop(iface401, &desc_key401, &ptype401, nullptr,
+                        &plen401, 0) == 0x1A && plen401 > 2,
+          "run401 CM_Get_Device_Interface_PropertyW sizes DeviceDesc");
+    static const u16 k_bogus_iface[] = {'n','o','p','e',0};
+    plen401 = 64;
+    check(cm_iface_prop &&
+          cm_iface_prop(k_bogus_iface, &desc_key401, &ptype401, nullptr,
+                        &plen401, 0) == 0x37 && plen401 == 0,
+          "run401 unknown interface CR_NO_SUCH_DEVICE_INTERFACE");
+    auto cm_reg = resolve_fn<int(TRT_GUEST_ABI*)(
+        const void*, void*, void*, void**)>(
+        "cfgmgr32.dll", "CM_Register_Notification");
+    auto cm_unreg = resolve_fn<int(TRT_GUEST_ABI*)(void*)>(
+        "cfgmgr32.dll", "CM_Unregister_Notification");
+    u32 filter401[16] = {64, 0, 0};  // cbSize, Flags, DEVICEINTERFACE
+    void* notify401 = nullptr;
+    check(cm_reg && cm_unreg &&
+          cm_reg(filter401, nullptr, (void*)(uintptr_t)1, &notify401) == 0 &&
+          notify401 != nullptr && cm_unreg(notify401) == 0 &&
+          cm_unreg(notify401) == 0x03 && cm_unreg(nullptr) == 0x03,
+          "run401 CM notification register/unregister lifecycle");
+    u32 bad_filter401[16] = {4, 0, 0};
+    check(cm_reg && cm_reg(bad_filter401, nullptr,
+                           (void*)(uintptr_t)1, &notify401) == 0x3B,
+          "run401 CM_Register_Notification bad cbSize CR_INVALID_STRUCTURE_SIZE");
+    check(trt_abi_arg_count("cfgmgr32",
+                            "CM_Get_Device_Interface_PropertyW") == 6 &&
+          trt_abi_arg_count("cfgmgr32", "CM_Register_Notification") == 4 &&
+          trt_abi_arg_count("cfgmgr32", "CM_Unregister_Notification") == 1,
+          "run401 ABI arity for cfgmgr32 trio");
     auto setup_loc = resolve_fn<int(TRT_GUEST_ABI*)(const u16*, void*,
         const u16*, u16*, u32, u32*)>(
         "setupapi.dll", "SetupGetInfDriverStoreLocationW");

@@ -2186,6 +2186,87 @@ i32 TRT_GUEST_ABI hid_CM_Get_DevNode_PropertyW(u32 dn, const void* key,
   *buflen = need;
   return (i32)(rc < 0 ? kCrBufferSmall : kCrSuccess);
 }
+// run401 (FieldOrders035 Godot, 0.2.71.0): cfgmgr32 notification +
+// device-interface property surface named in telemetry os-fallback.
+// CM_Get_Device_Interface_Property{W,A}: resolves the interface path to a
+// present HID device (hid_dev_from_path) and answers DEVPKEY_Device_*
+// properties through the same value table as CM_Get_DevNode_PropertyW.
+// A path that is not one of our present interfaces is
+// CR_NO_SUCH_DEVICE_INTERFACE (0x37); a known interface with an unknown
+// key is CR_NO_SUCH_VALUE. Nothing is invented.
+// CM_Register_Notification / CM_Unregister_Notification: validated handle
+// registry. The runtime has no device arrival/removal, so a registered
+// callback honestly never fires; unregistering a live handle succeeds,
+// a stale/foreign handle fails CR_INVALID_POINTER.
+constexpr u32 kCrNoSuchDeviceInterface = 0x37;
+constexpr u32 kCrInvalidStructureSize = 0x3B;
+i32 TRT_GUEST_ABI hid_CM_Get_Device_Interface_PropertyW(
+    const u16* iface, const void* key, u32* ptype, u8* buf, u32* buflen,
+    u32 flags) {
+  (void)flags;
+  if (!iface || !key || !buflen) return (i32)kCrInvalidPointer;
+  int idx = hid_dev_from_path(iface);
+  if (idx < 0 || !hid_device_present(idx)) {
+    *buflen = 0;
+    return (i32)kCrNoSuchDeviceInterface;
+  }
+  u32 need = 0;
+  int rc = hid_devprop_value(idx, (const devpropkey*)key, ptype, buf,
+                             *buflen, &need);
+  if (rc == 0) { *buflen = 0; return (i32)kCrNoSuchValue; }
+  *buflen = need;
+  return (i32)(rc < 0 ? kCrBufferSmall : kCrSuccess);
+}
+i32 TRT_GUEST_ABI hid_CM_Get_Device_Interface_PropertyA(
+    const char* iface, const void* key, u32* ptype, u8* buf, u32* buflen,
+    u32 flags) {
+  if (!iface) return (i32)kCrInvalidPointer;
+  u16 wide[256];
+  u32 i = 0;
+  for (; iface[i] && i + 1 < 256; ++i) wide[i] = (u16)(u8)iface[i];
+  wide[i] = 0;
+  return hid_CM_Get_Device_Interface_PropertyW(wide, key, ptype, buf,
+                                               buflen, flags);
+}
+struct cm_notification {
+  u32 magic;  // 'TRTN'
+  void* callback;
+  void* context;
+  u32 filter_type;
+};
+constexpr u32 kCmNotifyMagic = 0x4E545254u;
+cm_notification g_cm_notifications[64];
+i32 TRT_GUEST_ABI hid_CM_Register_Notification(const void* filter,
+                                               void* context,
+                                               void* callback,
+                                               void** out_handle) {
+  if (!filter || !callback || !out_handle) return (i32)kCrInvalidPointer;
+  const u32* f = (const u32*)filter;  // cbSize, Flags, FilterType, ...
+  if (f[0] < 16) return (i32)kCrInvalidStructureSize;
+  if (f[2] > 2) return (i32)kCrInvalidStructureSize;  // DEVICEINTERFACE/HANDLE/INSTANCE
+  for (auto& n : g_cm_notifications) {
+    if (n.magic == kCmNotifyMagic) continue;
+    n.magic = kCmNotifyMagic;
+    n.callback = callback;
+    n.context = context;
+    n.filter_type = f[2];
+    *out_handle = &n;
+    return (i32)kCrSuccess;
+  }
+  return (i32)0x02;  // CR_OUT_OF_MEMORY: registry full
+}
+i32 TRT_GUEST_ABI hid_CM_Unregister_Notification(void* handle) {
+  if (!handle) return (i32)kCrInvalidPointer;
+  for (auto& n : g_cm_notifications) {
+    if (&n != (cm_notification*)handle) continue;
+    if (n.magic != kCmNotifyMagic) return (i32)kCrInvalidPointer;
+    n.magic = 0;
+    n.callback = nullptr;
+    n.context = nullptr;
+    return (i32)kCrSuccess;
+  }
+  return (i32)kCrInvalidPointer;
+}
 int TRT_GUEST_ABI trt_SetupDiGetDevicePropertyW(void* dev_info, void* dev_data,
                                                 const void* key, u32* ptype,
                                                 u8* buf, u32 size,
@@ -2989,6 +3070,10 @@ int trt_bridge_register_hid(void) {
       {"CM_Get_Device_IDA", (void*)&hid_CM_Get_Device_IDA},
       {"CM_Get_Device_IDW", (void*)&hid_CM_Get_Device_IDW},
       {"CM_Get_DevNode_PropertyW", (void*)&hid_CM_Get_DevNode_PropertyW},
+      {"CM_Get_Device_Interface_PropertyW", (void*)&hid_CM_Get_Device_Interface_PropertyW},
+      {"CM_Get_Device_Interface_PropertyA", (void*)&hid_CM_Get_Device_Interface_PropertyA},
+      {"CM_Register_Notification", (void*)&hid_CM_Register_Notification},
+      {"CM_Unregister_Notification", (void*)&hid_CM_Unregister_Notification},
       {"CM_Get_Device_Interface_List_SizeW", (void*)&hid_CM_Get_Device_Interface_List_SizeW},
       {"CM_Get_Device_Interface_ListW", (void*)&hid_CM_Get_Device_Interface_ListW},
       {"CM_Get_Device_Interface_List_SizeA", (void*)&hid_CM_Get_Device_Interface_List_SizeA},
@@ -3010,6 +3095,10 @@ int trt_bridge_register_hid(void) {
       {"CM_Get_Device_IDW", (void*)&hid_CM_Get_Device_IDW},
       {"CM_MapCrToWin32Err", (void*)&hid_CM_MapCrToWin32Err},
       {"CM_Get_DevNode_PropertyW", (void*)&hid_CM_Get_DevNode_PropertyW},
+      {"CM_Get_Device_Interface_PropertyW", (void*)&hid_CM_Get_Device_Interface_PropertyW},
+      {"CM_Get_Device_Interface_PropertyA", (void*)&hid_CM_Get_Device_Interface_PropertyA},
+      {"CM_Register_Notification", (void*)&hid_CM_Register_Notification},
+      {"CM_Unregister_Notification", (void*)&hid_CM_Unregister_Notification},
       {"CM_Get_Device_Interface_List_SizeW", (void*)&hid_CM_Get_Device_Interface_List_SizeW},
       {"CM_Get_Device_Interface_ListW", (void*)&hid_CM_Get_Device_Interface_ListW},
       {"CM_Get_Device_Interface_List_SizeA", (void*)&hid_CM_Get_Device_Interface_List_SizeA},
