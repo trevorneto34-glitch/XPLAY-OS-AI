@@ -99,6 +99,8 @@ export const SecondaryViews: React.FC<SecondaryViewsProps> = ({
     filteredLibraryGames[0] ||
     allGames[0];
 
+  if (activeTab === 'gamesources') return <GameSourcesView />;
+
   /* ============================================================================
    * 1. LIBRARY MENU — 2-Pane Xbox Dev Mode Game Browser + Top Inspector Window
    * ========================================================================== */
