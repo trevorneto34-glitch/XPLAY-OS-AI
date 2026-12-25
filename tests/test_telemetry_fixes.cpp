@@ -15726,6 +15726,25 @@ static void test_run388_wallpaper_and_tlou_fault_surface(void) {
   }
 }
 
+
+static void test_run397_fontinfo_cexit(void) {
+  printf("[test_run397] GetFontResourceInfoW + _c_exit\n");
+  using GfriFn = int(TRT_GUEST_ABI*)(const u16*, u32*, void*, u32);
+  auto gfri = resolve_fn<GfriFn>("gdi32.dll", "GetFontResourceInfoW");
+  auto cexit = resolve_fn<void(TRT_GUEST_ABI*)()>("msvcrt.dll", "_c_exit");
+  check(gfri && cexit, "run397: GetFontResourceInfoW + _c_exit resolve");
+  if (gfri) {
+    const u16 missing[] = {'Z',':','\\','n','o','-','f','o','n','t','.','t','t','f',0};
+    u32 size = 4; u32 num = 0;
+    check(gfri(missing, &size, &num, 3) == 0,
+          "run397: GetFontResourceInfoW missing file FALSE");
+    check(gfri(nullptr, &size, &num, 3) == 0,
+          "run397: GetFontResourceInfoW null name FALSE");
+  }
+  if (cexit) cexit();  // flush + return, must not exit or run atexit
+  check(true, "run397: _c_exit returns to caller");
+}
+
 int main(int argc, char** argv) {
   unsigned soak_seconds = 0;
   if (argc != 1) {
@@ -16061,6 +16080,7 @@ int main(int argc, char** argv) {
   test_run391_onyx_libstdcxx_streams();
   test_run392_rigs_msvcp140_and_mugen_modules();
   test_run395_rfactor_backyard_surface();
+  test_run397_fontinfo_cexit();
   test_wine_crt_posix_msix_lane3();
 
   printf("RESULT: %zu passed, %zu failed\n", g_pass, g_fail);

@@ -444,6 +444,14 @@ void* TRT_GUEST_ABI crt__onexit(void* fn) {
 }
 
 void TRT_GUEST_ABI crt__cexit(void) { run_atexit(); }
+// _c_exit: flush stdio buffers and clean up WITHOUT running atexit
+// handlers, then return to the caller (BatteryInfoView/SplinterCell
+// family). Unlike _cexit it must not run atexit; unlike _exit it
+// does not terminate the process.
+void TRT_GUEST_ABI crt__c_exit(void) {
+  fflush(nullptr);
+  trt_core_log("msvcrt: _c_exit (flush, no atexit, return)");
+}
 
 // e127log: the CRT exit family used to hop through k32_sym("ExitProcess"),
 // so exit_caller named this bridge instead of the guest and the exit API
@@ -4394,6 +4402,7 @@ const trt_named_fn k_msvcrt_fns[] = {
     {"_endthreadex",       (void*)&crt__endthreadex},
     {"atexit",             (void*)&crt_atexit},
     {"_cexit",             (void*)&crt__cexit},
+    {"_c_exit",            (void*)&crt__c_exit},
     {"exit",               (void*)&crt_exit},
     {"_exit",              (void*)&crt__exit},
     {"_Exit",              (void*)&crt__Exit},
@@ -6281,6 +6290,7 @@ extern "C" int trt_bridge_register_msvcrt(void) {
       {"_XcptFilter", (void*)&crt__XcptFilter},
       {"_exit", (void*)&crt__exit},
       {"_cexit", (void*)&crt__cexit},
+      {"_c_exit", (void*)&crt__c_exit},
       {"__wgetmainargs", (void*)&crt___wgetmainargs},
       {"_wcsicmp", (void*)&crt__wcsicmp},
       {"__setusermatherr", (void*)&crt___setusermatherr},
@@ -6559,6 +6569,7 @@ extern "C" int trt_bridge_register_msvcrt(void) {
     {"__setusermatherr", (void*)&crt___setusermatherr},
     {"__wgetmainargs", (void*)&crt___wgetmainargs},
     {"_cexit", (void*)&crt__cexit},
+      {"_c_exit", (void*)&crt__c_exit},
     {"_configthreadlocale", (void*)&crt__configthreadlocale},
     {"_controlfp_s", (void*)&crt__controlfp_s},
     {"_exit", (void*)&crt__exit},

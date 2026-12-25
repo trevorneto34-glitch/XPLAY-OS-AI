@@ -3111,7 +3111,7 @@ static int lookup_arg_count(const char* module, const char* symbol) {
         {"gdi32","GetGlyphOutlineA",7},
         {"gdi32","GetCharacterPlacementW",6},
         {"gdi32","GetCharacterPlacementA",6},
-        {"gdi32","GetFontLanguageInfo",1},
+        {"gdi32","GetFontLanguageInfo",1},{"gdi32","GetFontResourceInfoW",4},
         {"gdi32","EnumFontFamiliesExW",5},
         {"gdi32","CreateFontIndirectW",1},
         {"gdi32","GetGlyphIndicesW",5},

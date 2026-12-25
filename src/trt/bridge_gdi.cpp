@@ -4257,6 +4257,56 @@ int TRT_GUEST_ABI trt_RemoveFontResourceA(const char* name) {
   return font_widen_a(name, w, 512) ? font_remove_resource_w(w) : 0;
 }
 
+// GetFontResourceInfoW(filename, *size, buffer, type): OpenTTD probes a
+// font file before adding it. GFRI_DESCRIPTION=1 (WCHAR description,
+// family + style), GFRI_LOGFONTS=2 (LOGFONTW array), GFRI_NUMFONTS=3
+// (DWORD count). *size is in/out bytes. Real sfnt parse via the same
+// path as AddFontResource; missing/non-sfnt file -> FALSE.
+int TRT_GUEST_ABI trt_GetFontResourceInfoW(const u16* name, u32* size,
+                                           void* buffer, u32 type) {
+  if (!name || !name[0] || !size) return 0;
+  std::vector<u8> bytes;
+  if (!font_read_guest_file(name, &bytes)) return 0;
+  std::vector<sfnt_face> faces;
+  const int n = sfnt_parse_all(bytes.data(), bytes.size(), &faces);
+  if (n == 0) return 0;
+  if (type == 3 /*GFRI_NUMFONTS*/) {
+    if (*size < 4 || !buffer) { *size = 4; return buffer ? 0 : 1; }
+    *(u32*)buffer = (u32)n;
+    *size = 4;
+    return 1;
+  }
+  if (type == 1 /*GFRI_DESCRIPTION*/) {
+    std::string desc = faces[0].family;
+    if (!faces[0].style.empty()) desc += " " + faces[0].style;
+    const u32 need = (u32)(desc.size() + 1) * 2;
+    if (!buffer || *size < need) { *size = need; return buffer ? 0 : 1; }
+    u16* out = (u16*)buffer;
+    for (size_t i = 0; i < desc.size(); ++i) out[i] = (u16)(u8)desc[i];
+    out[desc.size()] = 0;
+    *size = need;
+    return 1;
+  }
+  if (type == 2 /*GFRI_LOGFONTS*/) {
+    const u32 lf_size = 92;  // sizeof(LOGFONTW)
+    const u32 need = lf_size * (u32)n;
+    if (!buffer || *size < need) { *size = need; return buffer ? 0 : 1; }
+    for (int i = 0; i < n; ++i) {
+      u8* lf = (u8*)buffer + (size_t)i * lf_size;
+      memset(lf, 0, lf_size);
+      lf[23] = faces[i].charset;  // lfCharSet offset in LOGFONTW
+      u16* face = (u16*)(lf + 28);  // lfFaceName[32]
+      const std::string& fam = faces[i].family;
+      size_t k = 0;
+      for (; k < fam.size() && k < 31; ++k) face[k] = (u16)(u8)fam[k];
+      face[k] = 0;
+    }
+    *size = need;
+    return 1;
+  }
+  return 0;
+}
+
 // ---- EnumFontFamiliesExW: real callbacks over the registry --------------
 // Callback: int CALLBACK(const ENUMLOGFONTEXW*, const NEWTEXTMETRICEXW*,
 // DWORD FontType, LPARAM). Enumeration stops when it returns 0; the
@@ -9772,6 +9822,7 @@ int trt_bridge_register_gdi(void) {
       {"GetSystemPaletteEntries", (void*)&trt_GetSystemPaletteEntries},
       {"GetNearestPaletteIndex", (void*)&trt_GetNearestPaletteIndex},
       {"GetFontData", (void*)&trt_GetFontData},
+      {"GetFontResourceInfoW", (void*)&trt_GetFontResourceInfoW},
       {"SetGraphicsMode", (void*)&trt_SetGraphicsMode},
       {"SetWorldTransform", (void*)&trt_SetWorldTransform},
       {"GetWorldTransform", (void*)&trt_GetWorldTransform},
