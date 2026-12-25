@@ -2781,6 +2781,29 @@ bool handle_one_request(sock_t s, bool* out_keep_alive) {
     return false;
   }
 #ifdef TIRAMISU_UWP_HOST
+  if (strcmp(method, "GET") == 0 && url_path == "/api/library/unified") {
+    // One read endpoint for the console library: locally installed games and
+    // the linked Steam account library remain separate, typed collections.
+    // Keeping source metadata avoids pretending that a cloud-owned title is
+    // already installed on the Xbox.
+    const auto steam_items = steam_client_items();
+    std::string out = "{\"installed\":" + games_json() + ",\"steam\":[";
+    for (size_t i = 0; i < steam_items.size(); ++i) {
+      if (i) out += ",";
+      const auto& item = steam_items[i];
+      out += "{\"source\":\"steam\",\"appid\":" + std::to_string(item.app_id) +
+             ",\"title\":\"" + json_escape(item.title) +
+             "\",\"installed\":" + std::string(item.installed ? "true" : "false") +
+             ",\"downloading\":" + std::string(item.downloading ? "true" : "false") +
+             ",\"queued\":" + std::string(item.queued ? "true" : "false") +
+             ",\"progress\":" + std::to_string(std::clamp(item.download_pct, 0.0f, 1.0f)) +
+             ",\"status\":\"" + json_escape(item.status_text) +
+             "\",\"install_dir\":\"" + json_escape(item.install_dir) + "\"}";
+    }
+    out += "]}";
+    respond(s, "200 OK", "application/json", out);
+    return false;
+  }
   if (strcmp(method, "GET") == 0 && url_path == "/api/steam/status") {
     const auto acct = steam_client_account();
     const auto items = steam_client_items();
