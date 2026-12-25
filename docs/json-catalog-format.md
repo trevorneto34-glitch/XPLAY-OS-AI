@@ -1,54 +1,57 @@
-# XPLAY OS JSON catalog format
+# XPLAY OS JSON and Hydra download sources
 
-A JSON source is a catalog of game metadata. It is not an installer and it does not make a game executable by itself.
+XPLAY OS accepts its simple catalog format and the official Hydra download-source structure. A source is metadata plus one or more download URIs; it is not proof of ownership or compatibility.
 
-The importer accepts either a top-level array:
-
-```json
-[
-  {
-    "id": "sample-game",
-    "title": "Sample Game",
-    "description": "Optional description",
-    "cover": "https://example.org/cover.jpg",
-    "downloadUrl": "https://example.org/owned-game-archive.zip",
-    "executable": "Game.exe",
-    "architecture": "x64",
-    "size": "2.4 GB"
-  }
-]
-```
-
-Or an object containing a `games`, `catalog`, or `items` array:
+## Hydra format
 
 ```json
 {
-  "name": "My catalog",
-  "version": 1,
-  "games": [
+  "name": "My backups",
+  "downloads": [
     {
-      "name": "Another Game",
-      "image": "https://example.org/another-cover.jpg",
-      "download": "https://example.org/another-game.zip",
-      "exe": "bin/AnotherGame.exe",
-      "arch": "x64",
-      "fileSize": "850 MB"
+      "title": "Game Title",
+      "fileSize": "6.98 GB",
+      "uris": ["https://example.org/my-owned-game.zip"],
+      "uploadDate": "2026-11-12T00:00:00.000Z"
     }
   ]
 }
 ```
 
-## Recognized fields
+The importer reads `name`, `downloads[]`, `title`, `fileSize`, `uris[]`, and `uploadDate`. Each download entry becomes a catalog card.
 
-- Name: `title`, `name`, or `game` (required).
-- Identifier: `id` or `slug` (otherwise generated from the title).
-- Description: `description` or `summary`.
-- Cover: `cover`, `coverUrl`, `image`, or `poster`.
-- Download page/file: `downloadUrl`, `download`, or `url`.
-- Executable relative path: `executable`, `exe`, or `launch`.
-- Architecture: `architecture`, `arch`, or `platform` (`x64` / `x86`).
-- Size: `sizeBytes`, `size`, or `fileSize` (numeric bytes, or strings such as `2.4 GB` and `850 MB`).
+## Download integration
 
-Only HTTP(S) cover and download links are retained. URL import requires the remote server to permit browser CORS requests. Local JSON files up to 5 MB are supported. Imported sources are saved in browser storage.
+The Xbox host already exposes `POST /api/download-url` and `GET /api/status`. XPLAY OS uses these endpoints to request a download on the console and display the host's download progress. The native downloader stages the file, checks the transfer length, and for ZIP files extracts and verifies that a Windows executable or supported disc image exists before publishing it to the local games folder.
 
-Adding an entry to the XPLAY OS library adds its catalog metadata only. The game remains uninstalled until its files are actually present and verified. The current importer does not silently download, extract, install, bypass store licensing, or guarantee that the executable is compatible with Tiramisu.
+For safety and compatibility, the dashboard only offers integrated download for direct HTTP(S) file URLs ending in `.zip`, `.iso`, `.img`, or `.bin`. Magnet links, torrent links, and web pages for third-party file hosts are not direct file downloads and are not passed to the native downloader. The user must have the right to download the file. This does not bypass store licensing or guarantee that Tiramisu can run the game.
+
+## Simple catalog format
+
+A top-level array or an object containing `games`, `catalog`, or `items` is also accepted:
+
+```json
+{
+  "name": "My catalog",
+  "games": [
+    {
+      "id": "sample-game",
+      "title": "Sample Game",
+      "description": "Optional description",
+      "cover": "https://example.org/cover.jpg",
+      "downloadUrl": "https://example.org/owned-game.zip",
+      "executable": "Game.exe",
+      "architecture": "x64",
+      "size": "2.4 GB"
+    }
+  ]
+}
+```
+
+## Notes
+
+- URL import requires the remote server to permit browser CORS requests.
+- Local JSON files up to 5 MB are supported.
+- Imported sources are saved in browser storage.
+- Adding a catalog item to the library adds metadata only. It is not marked installed until the native host detects the files.
+- The native URL downloader is Xbox-UWP-only; dashboard preview builds cannot download to an Xbox unless served by the running XPLAY host.
