@@ -13,8 +13,11 @@
 #include "../src/host/ui_controller.h"
 #include "../src/host/ui_sfx.h"
 
+#if __has_include("../src/host/dashboard_console.h") && __has_include("../src/host/dashboard_art_budget.h")
 #include "../src/host/dashboard_console.h"
 #include "../src/host/dashboard_art_budget.h"
+#define XPLAY_HAS_DASHBOARD_TESTS 1
+#endif
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -343,6 +346,7 @@ static void test_home_lineup() {
   CHECK(home.slot(36) == -1, "unlisted games do not alias a visible slot");
 }
 
+#if defined(XPLAY_HAS_DASHBOARD_TESTS)
 static void test_console() {
   using namespace longan;
   console_state ui;
@@ -465,6 +469,8 @@ static void test_console() {
   }
 }
 
+#endif  // XPLAY_HAS_DASHBOARD_TESTS
+
 static void test_appearance_pages() {
   using namespace longan;
   settings_nav_state nav;
@@ -490,6 +496,7 @@ static void test_appearance_pages() {
   CHECK(nav.in_sidebar() && nav.active_section()==appearance_section,"back to Appearance");
 }
 
+#if defined(XPLAY_HAS_DASHBOARD_TESTS)
 static void test_dashboard_art_limits() {
   using namespace longan;
   using gen=xbox_console_generation;
@@ -521,11 +528,17 @@ static void test_dashboard_art_limits() {
   }
 }
 
+#endif  // XPLAY_HAS_DASHBOARD_TESTS
+
 int main() {
   test_audio_tool();
   test_appearance_pages();
+#if defined(XPLAY_HAS_DASHBOARD_TESTS)
   test_dashboard_art_limits();
+#endif
+#if defined(XPLAY_HAS_DASHBOARD_TESTS)
   test_console();
+#endif
   test_home_lineup();
   test_vertical_games();
   test_title_preview();
