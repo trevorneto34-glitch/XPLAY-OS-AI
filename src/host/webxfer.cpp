@@ -2704,6 +2704,55 @@ bool handle_one_request(sock_t s, bool* out_keep_alive) {
     return false;
   }
 
+  if (strcmp(method, "POST") == 0 && url_path == "/api/game-sources") {
+#ifdef TIRAMISU_UWP_HOST
+    std::string body;
+    if (content_len == 0 || content_len > 65536 ||
+        !recv_exact_all(s, pre, pre_len, content_len, &body)) {
+      respond(s, "400 Bad Request", "text/plain", "Invalid game sources JSON");
+      return false;
+    }
+    if (g_local_state_dir.empty()) {
+      respond(s, "503 Service Unavailable", "text/plain", "Xbox LocalState is unavailable");
+      return false;
+    }
+    try {
+      const auto root = winrt::Windows::Data::Json::JsonObject::Parse(winrt::to_hstring(body));
+      if (!root.HasKey(L"sources") ||
+          root.GetNamedValue(L"sources").ValueType() != winrt::Windows::Data::Json::JsonValueType::Array) {
+        respond(s, "422 Unprocessable Entity", "text/plain", "JSON must contain a sources array");
+        return false;
+      }
+      const std::string path = g_local_state_dir + "\\game_sources.json";
+      const std::string temp = path + ".tmp";
+      FILE* file = fopen(temp.c_str(), "wb");
+      if (!file) {
+        respond(s, "500 Internal Server Error", "text/plain", "Cannot write game sources");
+        return false;
+      }
+      const bool written = fwrite(body.data(), 1, body.size(), file) == body.size();
+      const bool closed = fclose(file) == 0;
+      if (!written || !closed ||
+          !MoveFileExA(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        remove(temp.c_str());
+        respond(s, "500 Internal Server Error", "text/plain", "Could not save game sources");
+        return false;
+      }
+      {
+        std::lock_guard<std::mutex> lock(g_mu);
+        g.rescan_requested = true;
+        g.rescan_game.clear();
+      }
+      respond(s, "200 OK", "application/json", R"({"ok":true,"saved":true})");
+    } catch (...) {
+      respond(s, "422 Unprocessable Entity", "text/plain", "Invalid game sources JSON");
+    }
+#else
+    respond(s, "501 Not Implemented", "text/plain", "Game source storage requires Xbox UWP host");
+#endif
+    return false;
+  }
+
   if (strcmp(method, "POST") == 0 && url_path == "/api/catalog") {
 #ifdef TIRAMISU_UWP_HOST
     const auto get_header = [&](const char* name) {
