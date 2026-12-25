@@ -37,15 +37,17 @@ struct ui_usb_item {
   bool installed_internal = false;
 };
 
-// 5 primary XPLAY OS dashboard tabs:
-// Home | Library | Steam | Tools (Transfer & Logs) | Settings
+// 7 primary XPLAY OS dashboard tabs:
+// Home | Library | Steam | Epic | JSON | Tools (Transfer & Logs) | Settings
 enum ui_screen {
   UI_SHELF = 0,     // Home (Hero spotlight + Library/Storage cards + Continue Playing)
   UI_LIBRARY = 1,   // Full cover-art library grid & inspector
   UI_STEAM = 2,     // On-console Steam library, QR auth & native depot downloader
-  UI_TOOLS = 3,     // LAN File Transfer + QR Code + System Health + Live Log
-  UI_SETTINGS = 4,  // Xbox Console & Runtime Settings
-  UI_TAB_COUNT = 5,
+  UI_EPIC = 3,      // Epic Games source hub (integration entry point)
+  UI_JSON = 4,      // User JSON catalog/import hub
+  UI_TOOLS = 5,     // LAN File Transfer + QR Code + System Health + Live Log
+  UI_SETTINGS = 6,  // Xbox Console & Runtime Settings
+  UI_TAB_COUNT = 7,
   UI_QUICKMENU = UI_TAB_COUNT,  // In-game Steam Community & Quick Overlay
   // Legacy aliases kept so older callers stay readable:
   UI_SETUP = UI_TOOLS,
