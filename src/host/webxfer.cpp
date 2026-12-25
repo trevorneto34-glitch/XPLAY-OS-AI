@@ -2704,6 +2704,70 @@ bool handle_one_request(sock_t s, bool* out_keep_alive) {
     return false;
   }
 
+  if (strcmp(method, "POST") == 0 && url_path == "/api/catalog") {
+#ifdef TIRAMISU_UWP_HOST
+    const auto get_header = [&](const char* name) {
+      const std::string field = std::string("\r\n") + name + ":";
+      const size_t start = hdrs_low.find(field);
+      if (start == std::string::npos) return std::string{};
+      const size_t value = start + field.size();
+      return trim_ws(hdrs_low.substr(value, hdrs_low.find("\r\n", value) - value));
+    };
+    const std::string origin = get_header("origin");
+    if (!origin.empty() && origin != "http://" + get_header("host")) {
+      respond(s, "403 Forbidden", "text/plain", "Use the XPLAY dashboard to load catalogs");
+      return false;
+    }
+    std::string body;
+    if (content_len == 0 || content_len > 4096 ||
+        !recv_exact_all(s, pre, pre_len, content_len, &body)) {
+      respond(s, "400 Bad Request", "text/plain", "Invalid catalog request");
+      return false;
+    }
+    std::string url;
+    if (!parse_json_str_field(body, "url", &url) ||
+        (url.rfind("https://", 0) != 0 && url.rfind("http://", 0) != 0)) {
+      respond(s, "400 Bad Request", "text/plain", "Provide an HTTP or HTTPS catalog URL");
+      return false;
+    }
+    try {
+      winrt::init_apartment(winrt::apartment_type::multi_threaded);
+      struct catalog_apartment_guard { ~catalog_apartment_guard() { winrt::uninit_apartment(); } } apartment;
+      const winrt::Windows::Foundation::Uri uri(winrt::to_hstring(url));
+      if (uri.Host().empty() || !uri.UserName().empty() || !uri.Password().empty()) {
+        respond(s, "400 Bad Request", "text/plain", "Invalid catalog URL");
+        return false;
+      }
+      using namespace winrt::Windows::Web::Http;
+      HttpClient http;
+      const auto response = http.GetAsync(uri, HttpCompletionOption::ResponseHeadersRead).get();
+      if (!response.IsSuccessStatusCode()) {
+        respond(s, "502 Bad Gateway", "text/plain", "Catalog HTTP " + std::to_string((int)response.StatusCode()));
+        return false;
+      }
+      const auto content = winrt::to_string(response.Content().ReadAsStringAsync().get());
+      if (content.empty() || content.size() > 1024 * 1024) {
+        respond(s, "413 Payload Too Large", "text/plain", "Catalog is empty or exceeds 1 MB");
+        return false;
+      }
+      const auto catalog = winrt::Windows::Data::Json::JsonObject::Parse(winrt::to_hstring(content));
+      if (!catalog.HasKey(L"games") ||
+          catalog.GetNamedValue(L"games").ValueType() != winrt::Windows::Data::Json::JsonValueType::Array) {
+        respond(s, "422 Unprocessable Entity", "text/plain", "Catalog JSON must contain a games array");
+        return false;
+      }
+      respond(s, "200 OK", "application/json; charset=utf-8", content);
+    } catch (const winrt::hresult_error& e) {
+      respond(s, "502 Bad Gateway", "text/plain", "Catalog request failed: " + winrt::to_string(e.message()));
+    } catch (...) {
+      respond(s, "502 Bad Gateway", "text/plain", "Catalog request failed");
+    }
+#else
+    respond(s, "501 Not Implemented", "text/plain", "Remote catalogs require Xbox UWP host");
+#endif
+    return false;
+  }
+
   if (strcmp(method, "POST") == 0 && url_path == "/api/download-url") {
     const auto get_header = [&](const char* name) {
       const std::string field = std::string("\r\n") + name + ":";
