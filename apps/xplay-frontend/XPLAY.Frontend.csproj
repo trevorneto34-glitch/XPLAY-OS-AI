@@ -4,7 +4,7 @@
   <PropertyGroup>
     <MinimumVisualStudioVersion>15.0</MinimumVisualStudioVersion><TargetPlatformVersion>10.0.19041.0</TargetPlatformVersion><TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion><DefaultLanguage>en-US</DefaultLanguage>
     <AppxPackage>true</AppxPackage><AppxBundle>Never</AppxBundle><AppxBundlePlatforms>x64</AppxBundlePlatforms><AppxPackageSigningEnabled>false</AppxPackageSigningEnabled><GenerateAppInstallerFile>false</GenerateAppInstallerFile>
-    <ProjectGuid>{8D1B7F11-5A1D-4A79-9D72-4C2F6D82A1A1}</ProjectGuid><OutputType>AppContainerExe</OutputType><RootNamespace>XPLAY.Frontend</RootNamespace><AssemblyName>XPLAY.Frontend</AssemblyName><TargetFrameworkVersion>v5.0</TargetFrameworkVersion><FileAlignment>512</FileAlignment>
+    <ProjectGuid>{8D1B7F11-5A1D-4A79-9D72-4C2F6D82A1A1}</ProjectGuid><OutputType>AppContainerExe</OutputType><RootNamespace>XPLAY.Frontend</RootNamespace><AssemblyName>XPLAY.Frontend</AssemblyName><TargetFrameworkIdentifier>.NETCore</TargetFrameworkIdentifier><TargetPlatformIdentifier>UAP</TargetPlatformIdentifier><NuGetTargetMoniker>UAP,Version=v10.0</NuGetTargetMoniker><TargetFrameworkVersion>v5.0</TargetFrameworkVersion><FileAlignment>512</FileAlignment>
     <ProjectTypeGuids>{BC8A1FFA-BEE3-4634-8014-F334798102B3};{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}</ProjectTypeGuids><LangVersion>7.3</LangVersion><AppxManifest>Package.appxmanifest</AppxManifest><RestoreProjectStyle>PackageReference</RestoreProjectStyle>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'"><DebugSymbols>true</DebugSymbols><DebugType>full</DebugType><Optimize>false</Optimize><OutputPath>bin\x64\Debug\</OutputPath><DefineConstants>DEBUG;TRACE;NETFX_CORE</DefineConstants></PropertyGroup>
