@@ -1,6 +1,6 @@
 # XPLAY OS JSON and Hydra download sources
 
-XPLAY OS accepts its simple catalog format and the official Hydra download-source structure. A source is metadata plus one or more download URIs; it is not proof of ownership or compatibility.
+XPLAY OS accepts public source URLs that return the official Hydra download-source JSON structure. The user adds the source URL; XPLAY OS stores it, refreshes it on request, and displays each game's advertised URI. A source is metadata plus one or more download URIs; it is not proof of ownership or compatibility.
 
 ## Hydra format
 
@@ -18,7 +18,7 @@ XPLAY OS accepts its simple catalog format and the official Hydra download-sourc
 }
 ```
 
-The importer reads `name`, `downloads[]`, `title`, `fileSize`, `uris[]`, and `uploadDate`. Each download entry becomes a catalog card.
+The source manager reads `name`, `downloads[]`, `title`, `fileSize`, `uris[]`, and `uploadDate`. Each download entry becomes a catalog card. Sources can be refreshed individually or together, and removed from the list. Local JSON file upload is not the intended source workflow.
 
 ## Download integration
 
@@ -50,8 +50,8 @@ A top-level array or an object containing `games`, `catalog`, or `items` is also
 
 ## Notes
 
-- URL import requires the remote server to permit browser CORS requests.
-- Local JSON files up to 5 MB are supported.
-- Imported sources are saved in browser storage.
+- URL import and refresh currently use browser `fetch`; the remote source must permit CORS. If it does not, a native Xbox-side source proxy is still needed.
+- Source URLs and cached catalog data are saved in browser storage.
 - Adding a catalog item to the library adds metadata only. It is not marked installed until the native host detects the files.
-- The native URL downloader is Xbox-UWP-only; dashboard preview builds cannot download to an Xbox unless served by the running XPLAY host.
+- Each URI is shown as an option. The current native URL downloader is Xbox-UWP-only and only accepts direct HTTP(S) ZIP/ISO/IMG/BIN URLs; magnet links, torrent protocols, and host landing pages require additional downloader integrations.
+- Dashboard preview builds cannot download to an Xbox unless served by the running XPLAY host.
