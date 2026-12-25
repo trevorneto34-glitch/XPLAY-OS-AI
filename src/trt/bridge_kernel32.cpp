@@ -3906,10 +3906,26 @@ static void record_failed_load(const u16* path, u32 err) {
   trt_failed_gpa_record(entry);
 }
 
+// e127log: a LoadLibrary that SUCCEEDED with a synthesized system-module
+// handle is the mirror image of record_failed_load: the guest asked for a
+// DLL, got our bridge surface instead of a file, and may die inside it
+// (empty failure ring, exit 127). Name the module (synthetic name is a
+// leaf by construction; no guest path). Real image loads stay unrecorded:
+// loaded_modules already names those.
+static void record_synth_load(void* h) {
+  if (!h || !trt_images_is_synthetic(h)) return;
+  const char* mod = trt_images_synth_name(h);
+  if (!mod || !mod[0]) return;
+  char entry[96];
+  snprintf(entry, sizeof(entry), "synth-load:%.64s", path_basename(mod));
+  trt_failed_gpa_record(entry);
+}
+
 void* TRT_STDCALL trt_LoadLibraryW(const u16* path) {
   gap_trace_record("LoadLibraryW");
   void* h = load_library_impl(path, 0);
   if (!h) record_failed_load(path, err_for_current_thread());
+  else record_synth_load(h);
   static u32 s_llw_log = 0;
   // Failures always log (a missing DLL after 64 calls is still news);
   // the cap bounds only the success chatter.
@@ -3922,6 +3938,7 @@ void* TRT_STDCALL trt_LoadLibraryExW(const u16* path, void* file, u32 flags) {
   (void)file;
   void* h = load_library_impl(path, flags);
   if (!h) record_failed_load(path, err_for_current_thread());
+  else record_synth_load(h);
   { char st_u8[136]; char st_line[320]; const char* st_n = "(null)"; if (path) { if (trt_utf16_to_utf8(path, st_u8, sizeof(st_u8)) == 0) st_n = st_u8; else st_n = "(unconvertible)"; } if (h) snprintf(st_line, sizeof(st_line), "modtrace: LoadLibraryExW -> \"%s\" flags=0x%x handle=%p", st_n, flags, h); else snprintf(st_line, sizeof(st_line), "modtrace: LoadLibraryExW -> \"%s\" flags=0x%x handle=NULL", st_n, flags); trt_core_log(st_line); }
   return h;
 }
@@ -3996,7 +4013,25 @@ void* TRT_STDCALL trt_GetProcAddress(void* handle, const char* name) {
       err_ref_for_current_thread() = 6;  // ERROR_INVALID_HANDLE
       return nullptr;
     }
-    if (void* fn = trt_resolve_export(mod, by_ordinal ? nullptr : name, ordinal)) return fn;
+    if (void* fn = trt_resolve_export(mod, by_ordinal ? nullptr : name, ordinal)) {
+      // e127log: handing out a recorded/named-silent bridge fn is a stub
+      // success -- the guest proceeds on a truthful-empty answer and may
+      // exit 127 internally with no failure to name. Record it (dedup
+      // move-to-newest bounds repeats). REAL impls and STUB-route modules
+      // (fn there is the console system export, not our stub) stay out.
+      int cls = TRT_IMPL_REAL;
+      char ordinal_name[16];
+      if (by_ordinal)
+        snprintf(ordinal_name, sizeof(ordinal_name), "#%u", unsigned(ordinal));
+      const char* sym_disp = by_ordinal ? ordinal_name : name;
+      if (trt_module_route(mod) != TRT_ROUTE_STUB &&
+          trt_symbol_class(mod, sym_disp, &cls) && cls != TRT_IMPL_REAL) {
+        char stub_entry[128];
+        snprintf(stub_entry, sizeof(stub_entry), "stub:%.48s!%.40s", mod, sym_disp);
+        trt_failed_gpa_record(stub_entry);
+      }
+      return fn;
+    }
     char ordinal_name[16];
     if (by_ordinal) snprintf(ordinal_name, sizeof(ordinal_name), "#%u", unsigned(ordinal));
     char line[256];
@@ -4077,6 +4112,10 @@ void* TRT_STDCALL trt_GetProcAddress(void* handle, const char* name) {
   return fn;
 }
 
+// e127log: host-side probes (the IL2CPP exception formatter asking for
+// GameAssembly.dll) must not write guest evidence into the ring.
+static thread_local bool t_gmh_record_suppress = false;
+
 void* TRT_STDCALL trt_GetModuleHandleW(const u16* name) {
   gap_trace_record("GetModuleHandleW");
   void* h = nullptr;
@@ -4108,7 +4147,20 @@ void* TRT_STDCALL trt_GetModuleHandleW(const u16* name) {
   snprintf(line, sizeof(line), "modtrace: GetModuleHandleW -> \"%.252s\" handle=%p",
            st_base, h);
   trt_core_log(line);
-  if (!h) err_ref_for_current_thread() = 126;  // ERROR_MOD_NOT_FOUND
+  if (!h) {
+    err_ref_for_current_thread() = 126;  // ERROR_MOD_NOT_FOUND
+    // e127log: Baldi on 0.2.71.0 exits 127 via ExitProcess right after
+    // GetModuleHandleW with only synth-load entries in the ring -- the
+    // probed module name was the missing evidence. Leaf only, like
+    // record_failed_load: no guest paths in telemetry. GetModuleHandleA
+    // and GetModuleHandleExW funnel through here, so one site covers all.
+    if (name && name[0] && !t_gmh_record_suppress &&
+        strcmp(st_base, "(null)") != 0) {
+      char entry[96];
+      snprintf(entry, sizeof(entry), "gmh-fail:%.64s", st_base);
+      trt_failed_gpa_record(entry);
+    }
+  }
   return h;
 }
 
@@ -5574,10 +5626,24 @@ void trt_telemetry_reset_guest_dbg(void) {
   g_guest_dbg_last[0] = '\0';
 }
 
+// e127log: final ring entry naming the exit API the guest called. via is
+// a static literal at every call site (never guest text), so the entry is
+// launch metadata only. Recorded before log_exit_diag so the diag line
+// and the telemetry exit_gpa tail both end with it.
+static void record_exit_via(const char* via) {
+  if (!via || !via[0]) return;
+  char entry[64];
+  snprintf(entry, sizeof(entry), "exit:via=%.48s", via);
+  trt_failed_gpa_record(entry);
+}
+
 static void log_exit_diag(u32 code, u64 caller) {
   char gpa_buf[32 * 128];
   const int gpa_n = trt_telemetry_failed_gpa_tail(gpa_buf, (int)sizeof(gpa_buf));
-  if (code == 0 && gpa_n == 0) return;
+  // Clean exits stay silent even though the ring now also holds success
+  // entries (synth-load/stub/exit:via): the diag line is failure evidence.
+  if (code == 0) return;
+  (void)gpa_n;
   char line[1280];
   trt_exit_diag_format(line, sizeof(line), code, caller,
                        trt_telemetry_last_api(), gpa_buf);
@@ -5599,6 +5665,11 @@ static void log_exit_diag(u32 code, u64 caller) {
 }
 
 void trt_ExitProcess_with_caller(u32 code, u64 exit_caller) {
+  trt_ExitProcess_with_caller_via(code, exit_caller, "ExitProcess");
+}
+
+void trt_ExitProcess_with_caller_via(u32 code, u64 exit_caller, const char* via) {
+  record_exit_via(via);
   g_exit_caller_addr.store(exit_caller, std::memory_order_relaxed);
   g_exit_last_error.store(err_ref_for_current_thread(), std::memory_order_relaxed);
   log_exit_diag(code, exit_caller);
@@ -5629,10 +5700,16 @@ void TRT_STDCALL trt_FatalExit(u32 code) {
   char line[128];
   snprintf(line, sizeof(line), "kernel32: FatalExit(%u) called -- treated as ExitProcess", code);
   boot_log(line);
-  trt_ExitProcess_with_caller(code, exit_caller);
+  trt_ExitProcess_with_caller_via(code, exit_caller, "FatalExit");
 }
 
 int trt_TerminateProcess_with_caller(void* proc, u32 code, u64 exit_caller) {
+  return trt_TerminateProcess_with_caller_via(proc, code, exit_caller,
+                                              "TerminateProcess");
+}
+
+int trt_TerminateProcess_with_caller_via(void* proc, u32 code, u64 exit_caller,
+                                         const char* via) {
   // Only the guest current-process handle has terminate rights. The zero
   // extension is the 32-bit encoding of the same pseudo handle.
   if (proc != trt_GetCurrentProcess() && reinterpret_cast<uintptr_t>(proc) != 0xffffffffu) {
@@ -5641,6 +5718,7 @@ int trt_TerminateProcess_with_caller(void* proc, u32 code, u64 exit_caller) {
     return 0;
   }
   gap_trace_record("TerminateProcess.current_process");
+  record_exit_via(via);  // only a validated self-terminate is an exit
   // e127log: TerminateProcess self-exits (Pikuniku-style) never stored an
   // exit caller before, so the telemetry record's exit_caller was empty.
   // Capture it here, same as trt_ExitProcess, and emit the exit summary.
@@ -5976,63 +6054,297 @@ int TRT_STDCALL trt_GetStringTypeW(u32 type, const u16* src, int count,
   return 1;
 }
 
-int TRT_STDCALL trt_LCMapStringW(u32 lcid, u32 flags, const u16* src, int srclen,
-                                 u16* dst, int dstlen) {
-  (void)lcid;
-  if (!src || (srclen < 0 && srclen != -1)) return 0;
-  const int n = srclen == -1 ? (int)wcslen16(src) : srclen;
-  const int needed = n + (srclen == -1 ? 1 : 0);
-  if (!dst || dstlen <= 0) return needed > 0 ? needed : 1;
-  int i = 0;
-  const int limit = (srclen == -1) ? (dstlen - 1) : dstlen;
-  for (; i < n && i < limit; ++i) {
-    u16 c = src[i];
-    if (flags & 0x200 /*LCMAP_LOWERCASE*/ && c >= 'A' && c <= 'Z') c += 32;
-    if (flags & 0x100 /*LCMAP_UPPERCASE*/ && c >= 'a' && c <= 'z') c -= 32;
-    dst[i] = c;
-  }
-  if (srclen == -1) {
-    dst[i] = 0;
-    return i + 1;
-  }
-  return i;
+// ---- LCMapString / CompareString (fonts-ime-locale lcmap) --------------
+// Case mapping covers ASCII, Latin-1, Latin Extended-A pairs, Greek and
+// Cyrillic; kana width/type conversion and full/half-width are real.
+// LCMAP_SORTKEY / SIMPLIFIED_CHINESE / TRADITIONAL_CHINESE need a
+// collation/conversion table we do not have: they FAIL named
+// (ERROR_INVALID_FLAGS) instead of silently copying the input, which
+// is what the old ASCII-only version did for every flag it ignored.
+// A too-small destination is 0 + ERROR_INSUFFICIENT_BUFFER, not a
+// truncated "success".
+namespace {
+u16 lc_upper(u16 c, bool turkic) {
+  if (turkic && c == 'i') return 0x0130;  // i -> İ
+  if (c >= 'a' && c <= 'z') return (u16)(c - 32);
+  if (c >= 0x00E0 && c <= 0x00FE && c != 0x00F7) return (u16)(c - 32);
+  if (c == 0x00FF) return 0x0178;                    // ÿ -> Ÿ
+  if (c >= 0x0101 && c <= 0x012F && (c & 1)) return (u16)(c - 1);
+  if (c >= 0x0133 && c <= 0x0137 && (c & 1)) return (u16)(c - 1);
+  if (c >= 0x013A && c <= 0x0148 && !(c & 1)) return (u16)(c - 1);
+  if (c >= 0x014B && c <= 0x0177 && (c & 1)) return (u16)(c - 1);
+  if (c >= 0x017A && c <= 0x017E && !(c & 1)) return (u16)(c - 1);
+  if (c == 0x03C2) return 0x03A3;                    // ς -> Σ
+  if (c >= 0x03B1 && c <= 0x03C1) return (u16)(c - 32);
+  if (c >= 0x03C3 && c <= 0x03CB) return (u16)(c - 32);
+  if (c >= 0x0430 && c <= 0x044F) return (u16)(c - 32);
+  if (c >= 0x0450 && c <= 0x045F) return (u16)(c - 80);
+  return c;
 }
+u16 lc_lower(u16 c, bool turkic) {
+  if (turkic && c == 'I') return 0x0131;  // I -> ı
+  if (turkic && c == 0x0130) return 'i';
+  if (c >= 'A' && c <= 'Z') return (u16)(c + 32);
+  if (c >= 0x00C0 && c <= 0x00DE && c != 0x00D7) return (u16)(c + 32);
+  if (c == 0x0178) return 0x00FF;
+  if (c >= 0x0100 && c <= 0x012E && !(c & 1)) return (u16)(c + 1);
+  if (c >= 0x0132 && c <= 0x0136 && !(c & 1)) return (u16)(c + 1);
+  if (c >= 0x0139 && c <= 0x0147 && (c & 1)) return (u16)(c + 1);
+  if (c >= 0x014A && c <= 0x0176 && !(c & 1)) return (u16)(c + 1);
+  if (c >= 0x0179 && c <= 0x017D && (c & 1)) return (u16)(c + 1);
+  if (c >= 0x0391 && c <= 0x03A1) return (u16)(c + 32);
+  if (c >= 0x03A3 && c <= 0x03AB) return (u16)(c + 32);
+  if (c >= 0x0410 && c <= 0x042F) return (u16)(c + 32);
+  if (c >= 0x0400 && c <= 0x040F) return (u16)(c + 80);
+  return c;
+}
+// Halfwidth katakana U+FF61..U+FF9F -> fullwidth (JIS X 0201 -> 0208).
+u16 lc_halfwidth_kana_to_full(u16 c) {
+  static const u16 k_map[] = {
+      0x3002,0x300C,0x300D,0x3001,0x30FB,0x30F2,0x30A1,0x30A3,
+      0x30A5,0x30A7,0x30A9,0x30E3,0x30E5,0x30E7,0x30C3,0x30FC,
+      0x30A2,0x30A4,0x30A6,0x30A8,0x30AA,0x30AB,0x30AD,0x30AF,
+      0x30B1,0x30B3,0x30B5,0x30B7,0x30B9,0x30BB,0x30BD,0x30BF,
+      0x30C1,0x30C4,0x30C6,0x30C8,0x30CA,0x30CB,0x30CC,0x30CD,
+      0x30CE,0x30CF,0x30D2,0x30D5,0x30D8,0x30DB,0x30DE,0x30DF,
+      0x30E0,0x30E1,0x30E2,0x30E4,0x30E6,0x30E8,0x30E9,0x30EA,
+      0x30EB,0x30EC,0x30ED,0x30EF,0x30F3,0x3099,0x309A};
+  if (c >= 0xFF61 && c <= 0xFF9F) return k_map[c - 0xFF61];
+  return c;
+}
+u16 lc_fullwidth_kana_to_half(u16 c) {
+  for (u16 h = 0xFF61; h <= 0xFF9F; ++h)
+    if (lc_halfwidth_kana_to_full(h) == c) return h;
+  return c;
+}
+bool lc_is_turkic(u32 lcid, const u16* locale_name) {
+  if ((lcid & 0xFFFFu) == 0x041F) return true;  // tr-TR
+  if (locale_name && locale_name[0] == 't' && locale_name[1] == 'r' &&
+      (locale_name[2] == '-' || locale_name[2] == 0))
+    return true;
+  return false;
+}
+}  // namespace
 
-int TRT_STDCALL trt_CompareStringW(u32 lcid, u32 flags, const u16* a, int alen,
-                                   const u16* b, int blen) {
-  (void)lcid;
-  if (!a || !b) {
+static int lc_map_string_w(u32 lcid, const u16* locale_name, u32 flags,
+                           const u16* src, int srclen, u16* dst,
+                           int dstlen) {
+  constexpr u32 kLower = 0x00000200, kUpper = 0x00000100,
+                kSortKey = 0x00000400, kByteRev = 0x00000800,
+                kHiragana = 0x00100000, kKatakana = 0x00200000,
+                kHalfwidth = 0x00400000, kFullwidth = 0x00800000,
+                kLinguistic = 0x01000000, kSimplified = 0x02000000,
+                kTraditional = 0x04000000;
+  constexpr u32 kKnown = kLower | kUpper | kSortKey | kByteRev | kHiragana |
+                         kKatakana | kHalfwidth | kFullwidth | kLinguistic |
+                         kSimplified | kTraditional;
+  if (!src || srclen == 0 || srclen < -1 || dstlen < 0) {
     err_ref_for_current_thread() = 87;
     return 0;
   }
+  if ((flags & ~kKnown) || ((flags & kLower) && (flags & kUpper)) ||
+      ((flags & kHiragana) && (flags & kKatakana)) ||
+      ((flags & kHalfwidth) && (flags & kFullwidth))) {
+    err_ref_for_current_thread() = 1004;  // ERROR_INVALID_FLAGS
+    return 0;
+  }
+  if (flags & (kSortKey | kSimplified | kTraditional)) {
+    static bool named = false;
+    if (!named) {
+      named = true;
+      trt_core_log("kernel32: LCMapString SORTKEY/SIMPLIFIED/TRADITIONAL "
+                   "-> 0 ERROR_INVALID_FLAGS (no collation/conversion "
+                   "table; input is NOT silently copied)");
+    }
+    err_ref_for_current_thread() = 1004;
+    return 0;
+  }
+  const int n = srclen == -1 ? (int)wcslen16(src) : srclen;
+  const int needed = n + (srclen == -1 ? 1 : 0);
+  if (!dst || dstlen == 0) return needed;
+  if (dstlen < needed) {
+    err_ref_for_current_thread() = 122;  // ERROR_INSUFFICIENT_BUFFER
+    return 0;
+  }
+  const bool turkic = (flags & kLinguistic) && lc_is_turkic(lcid, locale_name);
+  for (int i = 0; i < n; ++i) {
+    u16 c = src[i];
+    if (flags & kUpper) c = lc_upper(c, turkic);
+    else if (flags & kLower) c = lc_lower(c, turkic);
+    if (flags & kKatakana) {
+      if (c >= 0x3041 && c <= 0x3096) c = (u16)(c + 0x60);
+      else c = lc_halfwidth_kana_to_full(c);
+    } else if (flags & kHiragana) {
+      c = lc_halfwidth_kana_to_full(c);
+      if (c >= 0x30A1 && c <= 0x30F6) c = (u16)(c - 0x60);
+    }
+    if (flags & kFullwidth) {
+      if (c >= 0x0021 && c <= 0x007E) c = (u16)(c + 0xFEE0);
+      else if (c == 0x0020) c = 0x3000;
+      else c = lc_halfwidth_kana_to_full(c);
+    } else if (flags & kHalfwidth) {
+      if (c >= 0xFF01 && c <= 0xFF5E) c = (u16)(c - 0xFEE0);
+      else if (c == 0x3000) c = 0x0020;
+      else c = lc_fullwidth_kana_to_half(c);
+    }
+    if (flags & kByteRev) c = (u16)((c << 8) | (c >> 8));
+    dst[i] = c;
+  }
+  if (srclen == -1) dst[n] = 0;
+  return needed;
+}
+
+int TRT_STDCALL trt_LCMapStringW(u32 lcid, u32 flags, const u16* src,
+                                 int srclen, u16* dst, int dstlen) {
+  return lc_map_string_w(lcid, nullptr, flags, src, srclen, dst, dstlen);
+}
+
+int TRT_STDCALL trt_LCMapStringEx(const u16* locale, u32 flags,
+                                  const u16* src, int srclen, u16* dst,
+                                  int dstlen, void*, void*, void*) {
+  return lc_map_string_w(0, locale, flags, src, srclen, dst, dstlen);
+}
+
+// CompareString: primary comparison on base letters (accents folded),
+// case/accent differences as tiebreakers unless the NORM_IGNORE*
+// flags erase them. NORM_IGNORENONSPACE drops combining marks and
+// folds precomposed accents; IGNORESYMBOLS skips punctuation/symbols;
+// IGNOREWIDTH folds fullwidth; IGNOREKANATYPE folds katakana to
+// hiragana; SORT_STRINGSORT orders symbols before alphanumerics.
+namespace {
+u16 cmp_base_letter(u16 c) {
+  // Fold precomposed Latin letters to their base (accent-insensitive
+  // primary weight), via ranges.
+  if (c >= 0x00C0 && c <= 0x00C5) return 'A';
+  if (c == 0x00C6) return 'A';
+  if (c == 0x00C7) return 'C';
+  if (c >= 0x00C8 && c <= 0x00CB) return 'E';
+  if (c >= 0x00CC && c <= 0x00CF) return 'I';
+  if (c == 0x00D0) return 'D';
+  if (c == 0x00D1) return 'N';
+  if ((c >= 0x00D2 && c <= 0x00D6) || c == 0x00D8) return 'O';
+  if (c >= 0x00D9 && c <= 0x00DC) return 'U';
+  if (c == 0x00DD) return 'Y';
+  if (c >= 0x00E0 && c <= 0x00E5) return 'a';
+  if (c == 0x00E6) return 'a';
+  if (c == 0x00E7) return 'c';
+  if (c >= 0x00E8 && c <= 0x00EB) return 'e';
+  if (c >= 0x00EC && c <= 0x00EF) return 'i';
+  if (c == 0x00F0) return 'd';
+  if (c == 0x00F1) return 'n';
+  if ((c >= 0x00F2 && c <= 0x00F6) || c == 0x00F8) return 'o';
+  if (c >= 0x00F9 && c <= 0x00FC) return 'u';
+  if (c == 0x00FD || c == 0x00FF) return 'y';
+  if (c >= 0x0100 && c <= 0x017F) {
+    // Latin Extended-A: pair-fold to the ASCII-ish base by block.
+    static const char k_base[] =
+        "AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiJjKk"
+        "LlLlLlLlLlNnNnNnNnOoOoOoRrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUu"
+        "YyYyZzZzZz";
+    const int idx = c - 0x0100;
+    if (idx < (int)sizeof(k_base) - 1) return (u16)k_base[idx];
+  }
+  return c;
+}
+bool cmp_is_symbol(u16 c) {
+  if (c < 0x30) return c != 0;
+  if (c >= 0x3A && c <= 0x40) return true;
+  if (c >= 0x5B && c <= 0x60) return true;
+  if (c >= 0x7B && c <= 0x7E) return true;
+  if (c >= 0x2000 && c <= 0x2BFF) return true;  // punctuation/symbols
+  return false;
+}
+struct cmp_key {
+  u16 primary;
+  u16 original;
+};
+}  // namespace
+
+static int cmp_string_w(u32 flags, const u16* a, int alen, const u16* b,
+                        int blen) {
+  constexpr u32 kIgnoreCase = 0x00000001, kIgnoreNonspace = 0x00000002,
+                kIgnoreSymbols = 0x00000004, kLingIgnoreCase = 0x00000010,
+                kStringSort = 0x00001000, kIgnoreKana = 0x00010000,
+                kIgnoreWidth = 0x00020000;
+  constexpr u32 kKnown = kIgnoreCase | kIgnoreNonspace | kIgnoreSymbols |
+                         kLingIgnoreCase | kStringSort | kIgnoreKana |
+                         kIgnoreWidth | 0x00000008u /*NORM_IGNORE... reserved*/;
+  if (!a || !b || alen < -1 || blen < -1) {
+    err_ref_for_current_thread() = 87;
+    return 0;
+  }
+  if (flags & ~kKnown) {
+    err_ref_for_current_thread() = 1004;
+    return 0;
+  }
+  const bool nocase = (flags & (kIgnoreCase | kLingIgnoreCase)) != 0;
   const int na = alen == -1 ? (int)wcslen16(a) : alen;
   const int nb = blen == -1 ? (int)wcslen16(b) : blen;
-  const bool nocase = (flags & 0x1u /*NORM_IGNORECASE*/) != 0;
-  for (int i = 0; i < na && i < nb; ++i) {
-    u16 ca = a[i];
-    u16 cb = b[i];
-    if (nocase) {
-      if (ca >= 'A' && ca <= 'Z') ca += 32;
-      if (cb >= 'A' && cb <= 'Z') cb += 32;
+  auto build = [&](const u16* s, int n) {
+    std::vector<cmp_key> keys;
+    for (int i = 0; i < n; ++i) {
+      u16 c = s[i];
+      if ((flags & kIgnoreNonspace) && c >= 0x0300 && c <= 0x036F)
+        continue;
+      if (flags & kIgnoreWidth) {
+        if (c >= 0xFF01 && c <= 0xFF5E) c = (u16)(c - 0xFEE0);
+        else if (c == 0x3000) c = 0x0020;
+        else c = lc_fullwidth_kana_to_half(c);
+        c = lc_halfwidth_kana_to_full(c);
+      }
+      if ((flags & kIgnoreKana) && c >= 0x30A1 && c <= 0x30F6)
+        c = (u16)(c - 0x60);
+      if ((flags & kIgnoreSymbols) && cmp_is_symbol(c)) continue;
+      u16 primary = cmp_base_letter(c);
+      primary = lc_lower(primary, false);
+      keys.push_back({primary, c});
     }
-    if (ca != cb) return ca < cb ? 1 : 3;  // CSTR_LESS_THAN / GREATER
+    return keys;
+  };
+  const std::vector<cmp_key> ka = build(a, na);
+  const std::vector<cmp_key> kb = build(b, nb);
+  const size_t n = ka.size() < kb.size() ? ka.size() : kb.size();
+  for (size_t i = 0; i < n; ++i) {
+    u16 pa = ka[i].primary, pb = kb[i].primary;
+    if (flags & kStringSort) {
+      // Symbols sort before alphanumerics in string sort.
+      const bool sa = cmp_is_symbol(ka[i].original);
+      const bool sb = cmp_is_symbol(kb[i].original);
+      if (sa != sb) return sa ? 1 : 3;
+    }
+    if (pa != pb) return pa < pb ? 1 : 3;
   }
-  if (na == nb) return 2;                  // CSTR_EQUAL
-  return na < nb ? 1 : 3;
+  if (ka.size() != kb.size()) return ka.size() < kb.size() ? 1 : 3;
+  // Primary-equal: accents/case decide unless ignored.
+  for (size_t i = 0; i < n; ++i) {
+    u16 oa = ka[i].original, ob = kb[i].original;
+    if (nocase) { oa = lc_lower(oa, false); ob = lc_lower(ob, false); }
+    if ((flags & kIgnoreNonspace) &&
+        cmp_base_letter(oa) == cmp_base_letter(ob))
+      continue;
+    if (oa != ob) {
+      // Unaccented sorts before accented; lowercase before uppercase
+      // is the usual tertiary order, approximated by codepoint with
+      // case folded when only case differs.
+      if (lc_lower(oa, false) == lc_lower(ob, false))
+        return oa > ob ? 1 : 3;  // 'a' (0x61) before 'A' (0x41)
+      return oa < ob ? 1 : 3;
+    }
+  }
+  return 2;  // CSTR_EQUAL
 }
 
-int TRT_STDCALL trt_CompareStringEx(const u16* locale, u32 flags, const u16* a,
-                                    int alen, const u16* b, int blen, void*,
-                                    void*, void*) {
-  (void)locale;
-  return trt_CompareStringW(0, flags, a, alen, b, blen);
+int TRT_STDCALL trt_CompareStringW(u32 lcid, u32 flags, const u16* a,
+                                   int alen, const u16* b, int blen) {
+  (void)lcid;  // collation table is locale-independent in this bridge
+  return cmp_string_w(flags, a, alen, b, blen);
 }
 
-int TRT_STDCALL trt_LCMapStringEx(const u16* locale, u32 flags, const u16* src,
-                                  int srclen, u16* dst, int dstlen, void*,
-                                  void*, void*) {
+int TRT_STDCALL trt_CompareStringEx(const u16* locale, u32 flags,
+                                    const u16* a, int alen, const u16* b,
+                                    int blen, void*, void*, void*) {
   (void)locale;
-  return trt_LCMapStringW(0, flags, src, srclen, dst, dstlen);
+  return cmp_string_w(flags, a, alen, b, blen);
 }
 
 int TRT_STDCALL trt_GetStringTypeA(u32 lcid, u32 type, const char* src,
@@ -6048,19 +6360,33 @@ int TRT_STDCALL trt_GetStringTypeA(u32 lcid, u32 type, const char* src,
 
 int TRT_STDCALL trt_LCMapStringA(u32 lcid, u32 flags, const char* src,
                                  int srclen, char* dst, int dstlen) {
-  if (!src || (srclen < 0 && srclen != -1)) return 0;
-  const int n = (srclen == -1) ? (int)strlen(src) : srclen;
-  if (n > 4095) return 0;
-  u16 wsrc[4096]{};
-  for (int i = 0; i < n; ++i) wsrc[i] = (u16)(u8)src[i];
-  if (!dst || dstlen <= 0) {
-    return trt_LCMapStringW(lcid, flags, wsrc, srclen, nullptr, 0);
+  // Decode through the ANSI codepage (DBCS pairs stay one character),
+  // map wide, encode back. The old byte-wise version mangled DBCS.
+  if (!src || srclen == 0 || srclen < -1 || dstlen < 0) {
+    err_ref_for_current_thread() = 87;
+    return 0;
   }
-  u16 wdst[4096]{};
-  const int wlen = (dstlen < 4096) ? dstlen : 4096;
-  const int got = trt_LCMapStringW(lcid, flags, wsrc, srclen, wdst, wlen);
-  for (int i = 0; i < got && i < dstlen; ++i) dst[i] = (char)(u8)wdst[i];
-  return got;
+  const int wneed = trt_cp_mb_to_wide(0 /*CP_ACP*/, 0, src, srclen,
+                                      nullptr, 0);
+  if (wneed <= 0) return 0;
+  std::vector<u16> wsrc((size_t)wneed);
+  trt_cp_mb_to_wide(0, 0, src, srclen, wsrc.data(), wneed);
+  const int wchars = srclen == -1 ? wneed - 1 : wneed;
+  std::vector<u16> wdst((size_t)wneed);
+  const int mapped = lc_map_string_w(lcid, nullptr, flags, wsrc.data(),
+                                     srclen == -1 ? -1 : wchars,
+                                     wdst.data(), wneed);
+  if (mapped <= 0) return 0;
+  const int need = trt_cp_wide_to_mb(0, 0, wdst.data(), mapped, nullptr, 0,
+                                     nullptr, nullptr);
+  if (need <= 0) return 0;
+  if (!dst || dstlen == 0) return need;
+  if (dstlen < need) {
+    err_ref_for_current_thread() = 122;
+    return 0;
+  }
+  return trt_cp_wide_to_mb(0, 0, wdst.data(), mapped, dst, dstlen, nullptr,
+                           nullptr);
 }
 
 char* TRT_STDCALL trt_lstrcpyA(char* dst, const char* src) {
@@ -7836,7 +8162,9 @@ extern "C" __attribute__((used)) void trt_raise_exception_sysv(
   if (code == 0xe06d7363u && ex.num_params >= 3 && ex.info[2] &&
       is_guest_exec_pc(ex.info[2]) && !s_formatting) {
     s_formatting = true;
+    t_gmh_record_suppress = true;
     void* ga = trt_GetModuleHandleA("GameAssembly.dll");
+    t_gmh_record_suppress = false;
     void* fmt = ga ? trt_GetProcAddress(ga, "il2cpp_format_exception") : nullptr;
     if (fmt) {
       static char buf[1536];
@@ -10052,10 +10380,13 @@ u64 g_gap_seq = 0;        // total records (seq of the last entry)
 u64 g_gap_launch_start = 0;
 u64 g_gap_entries = 0;    // non-duplicate entries ever written
 std::mutex g_gap_mu;
-// e127log: last failed dynamic resolutions, same mutex as the gap ring.
-// Entries are "mod!sym" (failed GetProcAddress, or "mod!#ord" /
-// "handle=0x...!sym"), "load:<leaf>:err=<n>" (failed LoadLibrary/Ex) and
-// "delay:<mod>!<sym>" (called delay-load thunk that never resolved).
+// e127log: last resolution events, same mutex as the gap ring. Entries
+// are "mod!sym" (failed GetProcAddress, or "mod!#ord" /
+// "handle=0x...!sym"), "load:<leaf>:err=<n>" (failed LoadLibrary/Ex),
+// "delay:<mod>!<sym>" (called delay-load thunk that never resolved),
+// "import:<mod>!<sym>" (static-import bind miss), "stub:<mod>!<sym>" and
+// "synth-load:<mod>" (stub/synthesized successes preceding an internal
+// exit), and the final "exit:via=<api>".
 // 32 slots, deduplicated with move-to-newest: the exit-127 cluster stayed
 // nameless partly because 8 slots filled with one repeated name
 // (SetSearchPathMode x8) and failed loads/delay-loads were never recorded.
@@ -12106,29 +12437,25 @@ int TRT_STDCALL trt_CompareStringOrdinal(const u16* s1, int c1,
   return 2;  // CSTR_EQUAL
 }
 
-int TRT_STDCALL trt_CompareStringA(u32 lcid, u32 flags, const char* a, int alen,
-                                   const char* b, int blen) {
-  if (!a || !b) {
+int TRT_STDCALL trt_CompareStringA(u32 lcid, u32 flags, const char* a,
+                                   int alen, const char* b, int blen) {
+  (void)lcid;
+  if (!a || !b || alen < -1 || blen < -1) {
     err_ref_for_current_thread() = 87;
     return 0;
   }
-  const int na = alen < 0 ? (int)strlen(a) : alen;
-  const int nb = blen < 0 ? (int)strlen(b) : blen;
-  u16 sbuf_a[512], sbuf_b[512];
-  u16* wa = (na < 512) ? sbuf_a : (u16*)malloc((size_t)(na + 1) * 2);
-  u16* wb = (nb < 512) ? sbuf_b : (u16*)malloc((size_t)(nb + 1) * 2);
-  if (!wa || !wb) {
-    if (wa && wa != sbuf_a) free(wa);
-    if (wb && wb != sbuf_b) free(wb);
-    err_ref_for_current_thread() = 8;
-    return 0;
-  }
-  const int walen = k32_narrow_to_u16(a, na, wa, na + 1);
-  const int wblen = k32_narrow_to_u16(b, nb, wb, nb + 1);
-  const int r = trt_CompareStringW(lcid, flags, wa, walen, wb, wblen);
-  if (wa != sbuf_a) free(wa);
-  if (wb != sbuf_b) free(wb);
-  return r;
+  auto widen = [](const char* s, int len, std::vector<u16>* out) {
+    const int need = trt_cp_mb_to_wide(0 /*CP_ACP*/, 0, s, len, nullptr, 0);
+    if (need <= 0) return -1;
+    out->resize((size_t)need);
+    trt_cp_mb_to_wide(0, 0, s, len, out->data(), need);
+    return len == -1 ? need - 1 : need;
+  };
+  std::vector<u16> wa, wb;
+  const int na = widen(a, alen, &wa);
+  const int nb = widen(b, blen, &wb);
+  if (na < 0 || nb < 0) return 0;
+  return cmp_string_w(flags, wa.data(), na, wb.data(), nb);
 }
 
 int TRT_STDCALL trt_CompareFileTime(const void* ft1, const void* ft2) {
@@ -12815,6 +13142,8 @@ int trt_bridge_register_kernel32(void) {
     trt_bridge_register_msvcp100();
     extern int trt_bridge_register_msvcp80(void);
     trt_bridge_register_msvcp80();
+    extern int trt_bridge_register_msvcp90(void);
+    trt_bridge_register_msvcp90();
   }
   // kernel32 .rsrc resource lookup & enumeration (EnumResourceNamesW / FindResource*)
   {

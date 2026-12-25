@@ -2,9 +2,9 @@ name: XPLAY OS AI - Offline Tests
 
 on:
   push:
-    branches: [master, integration/xplay-os-shell]
+    branches: [master, integration/xplay-os-shell, upgrade/tiramisu-v0.2.71.0]
   pull_request:
-    branches: [master]
+    branches: [master, integration/xplay-os-shell]
   workflow_dispatch:
 
 permissions:

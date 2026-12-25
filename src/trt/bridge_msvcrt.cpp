@@ -113,6 +113,8 @@ char* g_empty_env[1] = {nullptr};
 char** g_msvcrt_initenv = g_empty_env;
 char** g_msvcrt_environ = g_empty_env;
 char*  g_msvcrt_acmdln = g_prog_name;
+static u16 g_wcmdln_empty[1] = {0};
+static u16* g_msvcrt_wcmdln = g_wcmdln_empty;  // run390: _wcmdln data
 char** g_msvcrt_argv = g_argv_arr;
 i32   g_msvcrt_argc = 1;
 i32   g_msvcrt_commode = 0;
@@ -442,11 +444,33 @@ void* TRT_GUEST_ABI crt__onexit(void* fn) {
 }
 
 void TRT_GUEST_ABI crt__cexit(void) { run_atexit(); }
+// _c_exit: flush stdio buffers and clean up WITHOUT running atexit
+// handlers, then return to the caller (BatteryInfoView/SplinterCell
+// family). Unlike _cexit it must not run atexit; unlike _exit it
+// does not terminate the process.
+void TRT_GUEST_ABI crt__c_exit(void) {
+  fflush(nullptr);
+  trt_core_log("msvcrt: _c_exit (flush, no atexit, return)");
+}
+
+// e127log: the CRT exit family used to hop through k32_sym("ExitProcess"),
+// so exit_caller named this bridge instead of the guest and the exit API
+// was lost. Capture the guest return address at entry and route through
+// trt_ExitProcess_with_caller_via with the API the guest called. Internal
+// bridge callers of crt_abort/crt__exit pass their own (bridge) caller,
+// which is truthful: the bridge initiated that exit.
+// Macro, not a helper: __builtin_return_address(0) must expand in the
+// guest-facing frame itself (nonzero frame levels are -Wframe-address).
+#define CRT_GUEST_CALLER()   static_cast<u64>(reinterpret_cast<uintptr_t>(__builtin_return_address(0)))
+static void crt_exit_via(i32 code, u64 caller, const char* via) {
+  trt_ExitProcess_with_caller_via((u32)code, caller, via);
+  _exit(code);  // unreachable when the exit path is honest
+}
 
 void TRT_GUEST_ABI crt_exit(i32 code) {
+  const u64 caller = CRT_GUEST_CALLER();
   run_atexit();
-  if (auto fn = (pfn_ExitProcess)k32_sym("ExitProcess")) fn((u32)code);
-  _exit(code);
+  crt_exit_via(code, caller, "crt_exit");
 }
 
 // .212 DIAG: _exit/_Exit/quick_exit were NOT in the msvcrt bridge table, so
@@ -454,48 +478,52 @@ void TRT_GUEST_ABI crt_exit(i32 code) {
 // logging. Log + exit via the logged ExitProcess path (no atexit: _exit
 // semantics). If the .211 silent death is one of these, the log line names it.
 void TRT_GUEST_ABI crt__exit(i32 code) {
+  const u64 caller = CRT_GUEST_CALLER();
   char line[64];
   snprintf(line, sizeof(line), "msvcrt: _exit(%d) called (no atexit)", code);
   trt_core_log(line);
-  if (auto fn = (pfn_ExitProcess)k32_sym("ExitProcess")) fn((u32)code);
-  _exit(code);
+  crt_exit_via(code, caller, "_exit");
 }
 void TRT_GUEST_ABI crt__Exit(i32 code) {
+  const u64 caller = CRT_GUEST_CALLER();
   char line[64];
   snprintf(line, sizeof(line), "msvcrt: _Exit(%d) called (no atexit)", code);
   trt_core_log(line);
-  if (auto fn = (pfn_ExitProcess)k32_sym("ExitProcess")) fn((u32)code);
-  _exit(code);
+  crt_exit_via(code, caller, "_Exit");
 }
 void TRT_GUEST_ABI crt_quick_exit(i32 code) {
+  const u64 caller = CRT_GUEST_CALLER();
   // quick_exit runs at_quick_exit handlers, then _exit. The bridge has no
   // at_quick_exit registry, so this is _exit with a distinct log line.
   char line[64];
   snprintf(line, sizeof(line), "msvcrt: quick_exit(%d) called", code);
   trt_core_log(line);
-  if (auto fn = (pfn_ExitProcess)k32_sym("ExitProcess")) fn((u32)code);
-  _exit(code);
+  crt_exit_via(code, caller, "quick_exit");
 }
 
 void TRT_GUEST_ABI crt_abort(void) {
+  const u64 caller = CRT_GUEST_CALLER();
   trt_core_log("msvcrt: abort() called -> ExitProcess(3)");
-  if (auto fn = (pfn_ExitProcess)k32_sym("ExitProcess")) fn(3);
-  _exit(3);
+  crt_exit_via(3, caller, "abort");
 }
 
 void TRT_GUEST_ABI crt__amsg_exit(i32 rterr) {
+  const u64 caller = CRT_GUEST_CALLER();
   char line[96];
   snprintf(line, sizeof(line), "msvcrt: _amsg_exit(%d)", rterr);
   trt_core_log(line);
-  crt_exit(255);
+  run_atexit();
+  crt_exit_via(255, caller, "_amsg_exit");
 }
 
 void TRT_GUEST_ABI crt__assert(const char* expr, const char* file, u32 line) {
+  const u64 caller = CRT_GUEST_CALLER();
   char buf[256];
   snprintf(buf, sizeof(buf), "msvcrt: assertion failed: %s (%s:%u)",
            expr ? expr : "?", file ? file : "?", line);
   trt_core_log(buf);
-  crt_abort();
+  trt_core_log("msvcrt: abort() called -> ExitProcess(3)");
+  crt_exit_via(3, caller, "abort");
 }
 
 u64 TRT_GUEST_ABI crt__beginthreadex(void* security, u32 stack_size,
@@ -838,6 +866,22 @@ char* TRT_GUEST_ABI crt__strdup(const char* s) {
   return p;
 }
 char* TRT_GUEST_ABI crt_strerror(i32 e) { return strerror(e); }
+i32 TRT_GUEST_ABI crt_strerror_s(char* buf, u64 sz, i32 errnum) {
+  if (!buf || !sz) {
+    set_errno_from_host(EINVAL);
+    return EINVAL;
+  }
+  const char* msg = strerror(errnum);
+  if (!msg) msg = "Unknown error";
+  size_t len = strlen(msg);
+  if (len < sz) {
+    memcpy(buf, msg, len + 1);
+  } else {
+    if (sz > 1) memcpy(buf, msg, sz - 1);
+    buf[sz - 1] = 0;
+  }
+  return 0;
+}
 
 i64   TRT_GUEST_ABI crt_strtol(const char* s, char** end, i32 base) { return (i64)strtol(s, end, base); }
 u32 TRT_GUEST_ABI crt_strtoul(const char* s, char** end, i32 base) {
@@ -931,6 +975,37 @@ i32 TRT_GUEST_ABI crt_wcscpy_s(u16* d, u64 sz, const u16* s) {
   u64 l = crt_wcslen(s);
   if (l >= sz) { d[0] = 0; return ERANGE; }
   memcpy(d, s, (size_t)(l + 1) * 2);
+  return 0;
+}
+i32 TRT_GUEST_ABI crt_wcsncpy_s(u16* d, u64 sz, const u16* s, u64 count) {
+  if (!d || !sz) {
+    set_errno_from_host(EINVAL);
+    return EINVAL;
+  }
+  if (!count) {
+    d[0] = 0;
+    return 0;
+  }
+  if (!s) {
+    d[0] = 0;
+    set_errno_from_host(EINVAL);
+    return EINVAL;
+  }
+  const bool truncate = (count == (u64)-1 || count == 0xFFFFFFFFu);
+  u64 slen = 0;
+  while (s[slen] && (truncate ? slen < sz : slen < count)) ++slen;
+  if (!truncate && slen >= sz) {
+    d[0] = 0;
+    set_errno_from_host(ERANGE);
+    return ERANGE;
+  }
+  if (truncate && slen >= sz) {
+    if (sz > 1) memcpy(d, s, (size_t)(sz - 1) * 2);
+    d[sz - 1] = 0;
+    return 80; // STRUNCATE
+  }
+  if (slen) memcpy(d, s, (size_t)slen * 2);
+  d[slen] = 0;
   return 0;
 }
 i64 TRT_GUEST_ABI crt_wcstol(const u16* s, u16** end, i32 base) {
@@ -1330,6 +1405,14 @@ void TRT_GUEST_ABI crt_srand(u32 s) { g_rand_seed = s; }
 i32  TRT_GUEST_ABI crt_rand(void) {
   g_rand_seed = g_rand_seed * 214013u + 2531011u;
   return (i32)((g_rand_seed >> 16) & 0x7FFFu);
+}
+// run391 (OnyxSchool): rand_s is a real CSPRNG fill (shared
+// trt_csprng_fill), EINVAL on a null out pointer.
+extern "C" void trt_csprng_fill(u8* out, u32 len);
+static i32 TRT_GUEST_ABI crt_rand_s(u32* out) {
+  if (!out) { set_errno_from_host(EINVAL); return EINVAL; }
+  trt_csprng_fill((u8*)out, 4);
+  return 0;
 }
 
 typedef i32 (TRT_GUEST_ABI* pfn_cmp)(const void*, const void*);
@@ -1812,7 +1895,11 @@ i32 TRT_GUEST_ABI crt_remove(const char* path) {
     // unlink/remove really make the file disappear.
     char host[1024];
     resolve_guest_path(path, nullptr, false, host, sizeof(host));
-    ::remove(host);
+    #ifdef _WIN32
+    if (_access(host, 0) == 0) ::remove(host);
+#else
+    if (access(host, F_OK) == 0) ::remove(host);
+#endif
     return 0;
   }
   set_errno_from_host(werr == 5 ? EACCES : ENOENT);
@@ -3116,6 +3203,22 @@ static crt_ioinfo_init g_ioinfo_init;
 // not changed -- guest code reading it back sees its own writes).
 static u32 g_fp_control = 0x0008001fu;  // all exceptions masked
 static u32 TRT_GUEST_ABI crt__clearfp(void) { return 0; }
+// run389: _fpreset reinitializes the FP package to its default
+// state (all exceptions masked, round-to-nearest, 64-bit precision
+// control word as stored by crt__controlfp).
+static void TRT_GUEST_ABI crt__fpreset(void) {
+  g_fp_control = 0x0008001fu;
+}
+// run389: _strrev reverses a NUL-terminated string in place and
+// returns it (OnyxSchool msvcrt surface).
+static char* TRT_GUEST_ABI crt__strrev(char* s) {
+  if (!s) return nullptr;
+  size_t n = strlen(s);
+  for (size_t i = 0; i < n / 2; ++i) {
+    char t = s[i]; s[i] = s[n - 1 - i]; s[n - 1 - i] = t;
+  }
+  return s;
+}
 static u32 TRT_GUEST_ABI crt__statusfp(void) { return 0; }
 static u32 TRT_GUEST_ABI crt__controlfp(u32 newval, u32 mask) {
   if (mask) g_fp_control = (g_fp_control & ~mask) | (newval & mask);
@@ -3623,26 +3726,7 @@ static i32 TRT_GUEST_ABI crt__pipe(i32* pfds, u32 psize, i32 textmode) {
   if (!pfds) { set_errno_from_host(EINVAL); return -1; }
   int h[2] = {-1, -1};
 #ifdef _WIN32
-  // UWP's UCRT does not expose the desktop-only _pipe helper. Build the
-  // pipe with Win32 handles, then adapt them to CRT descriptors.
-  HANDLE read_pipe = nullptr, write_pipe = nullptr;
-  SECURITY_ATTRIBUTES sa = {};
-  sa.nLength = sizeof(sa);
-  sa.bInheritHandle = TRUE;
-  if (!::CreatePipe(&read_pipe, &write_pipe, &sa, psize ? psize : 4096u)) {
-    set_errno_from_host((int)::GetLastError());
-    return -1;
-  }
-  const int mode = (textmode & 0x4000) ? _O_TEXT : _O_BINARY;
-  h[0] = ::_open_osfhandle((intptr_t)read_pipe, _O_RDONLY | mode);
-  h[1] = (h[0] >= 0)
-      ? ::_open_osfhandle((intptr_t)write_pipe, _O_WRONLY | mode) : -1;
-  if (h[0] < 0 || h[1] < 0) {
-    if (h[0] >= 0) ::_close(h[0]); else ::CloseHandle(read_pipe);
-    if (h[1] >= 0) ::_close(h[1]); else ::CloseHandle(write_pipe);
-    set_errno_from_host(errno ? errno : EMFILE);
-    return -1;
-  }
+  if (::_pipe(h, psize ? psize : 4096u, textmode) != 0) { set_errno_from_host(errno ? errno : EMFILE); return -1; }
 #else
   (void)psize;
   if (::pipe(h) != 0) { set_errno_from_host(errno ? errno : EMFILE); return -1; }
@@ -4365,6 +4449,7 @@ const trt_named_fn k_msvcrt_fns[] = {
     {"_endthreadex",       (void*)&crt__endthreadex},
     {"atexit",             (void*)&crt_atexit},
     {"_cexit",             (void*)&crt__cexit},
+    {"_c_exit",            (void*)&crt__c_exit},
     {"exit",               (void*)&crt_exit},
     {"_exit",              (void*)&crt__exit},
     {"_Exit",              (void*)&crt__Exit},
@@ -4484,6 +4569,7 @@ const trt_named_fn k_msvcrt_fns[] = {
     {"_nextafter",         (void*)&crt__nextafter},
     {"srand",              (void*)&crt_srand},
     {"rand",               (void*)&crt_rand},
+    {"rand_s",             (void*)&crt_rand_s},
     {"qsort",              (void*)&crt_qsort},
     {"bsearch",            (void*)&crt_bsearch},
     // File / FD / Dir / Printf
@@ -4684,6 +4770,8 @@ const trt_named_fn k_msvcrt_fns[] = {
     {"__winitenv",         (void*)&g_msvcrt_winitenv},
     {"_wenviron",          (void*)&g_msvcrt_wenviron},
     {"_clearfp",           (void*)&crt__clearfp},
+    {"_fpreset",           (void*)&crt__fpreset},
+    {"_strrev",            (void*)&crt__strrev},
     {"_statusfp",          (void*)&crt__statusfp},
     {"_controlfp",         (void*)&crt__controlfp},
     {"_control87",         (void*)&crt__controlfp},
@@ -5520,10 +5608,595 @@ static i32 g_crt_s3_adjust_fdiv = 0;
 
 static void* TRT_GUEST_ABI crt___RTDynamicCast(void* inptr, i32 vf_delta, void* src_type,
                                                void* target_type, i32 is_reference);
+
+// ---- run389: libstdc++-6 / libgcc (OnyxSchool MinGW surface) ------------
+// std::__cxx11::basic_string<char> real layout: { char* _M_p;
+// size_t _M_string_length; union { char _M_buf[16];
+// size_t _M_allocated_capacity; }; } with SSO capacity 15. The core
+// mutators below implement that layout for real over crt_malloc, so a
+// MinGW guest's strings behave exactly as libstdc++ would leave them.
+struct gxx_string {
+  char* ptr;
+  u64 len;
+  union { char buf[16]; u64 cap; };
+};
+static bool gxx_is_local(const gxx_string* s) {
+  return s->ptr == s->buf;
+}
+static u64 gxx_capacity(const gxx_string* s) {
+  return gxx_is_local(s) ? 15 : s->cap;
+}
+static void gxx_ensure(gxx_string* s, u64 need) {
+  if (need <= gxx_capacity(s)) return;
+  u64 cap = gxx_capacity(s) * 2;
+  if (cap < need) cap = need;
+  char* np = (char*)crt_malloc(cap + 1);
+  if (!np) {  // std::bad_alloc has no EH runtime to land in
+    trt_core_log("libstdc++: basic_string allocation failed -> abort");
+    crt_abort();
+  }
+  memcpy(np, s->ptr, (size_t)s->len + 1);
+  if (!gxx_is_local(s)) crt_free(s->ptr);
+  s->ptr = np;
+  s->cap = cap;
+}
+// _M_create(capacity&, old_capacity): allocate capacity+1, growing
+// the request the way libstdc++ does (at least double when growing).
+static char* TRT_GUEST_ABI gxx_string_create(gxx_string* s, u64* capacity,
+                                             u64 old_capacity) {
+  (void)s;
+  u64 want = capacity ? *capacity : 0;
+  if (want > old_capacity && want < old_capacity * 2)
+    want = old_capacity * 2;
+  char* np = (char*)crt_malloc(want + 1);
+  if (!np) {
+    trt_core_log("libstdc++: _M_create allocation failed -> abort");
+    crt_abort();
+  }
+  if (capacity) *capacity = want;
+  return np;
+}
+static void TRT_GUEST_ABI gxx_string_dispose(gxx_string* s) {
+  if (s && !gxx_is_local(s)) crt_free(s->ptr);
+}
+static void TRT_GUEST_ABI gxx_string_move_ctor(gxx_string* s,
+                                               gxx_string* other) {
+  *s = *other;
+  if (gxx_is_local(other)) s->ptr = s->buf;
+  other->ptr = other->buf;
+  other->len = 0;
+  other->buf[0] = 0;
+}
+static gxx_string* TRT_GUEST_ABI gxx_string_assign(gxx_string* s,
+                                                   const gxx_string* other) {
+  if (s != other) {
+    gxx_ensure(s, other->len);
+    memcpy(s->ptr, other->ptr, (size_t)other->len + 1);
+    s->len = other->len;
+  }
+  return s;
+}
+static gxx_string* TRT_GUEST_ABI gxx_string_m_append(gxx_string* s,
+                                                     const char* p, u64 n) {
+  if (!p) n = 0;
+  gxx_ensure(s, s->len + n);
+  if (n) memcpy(s->ptr + s->len, p, (size_t)n);
+  s->len += n;
+  s->ptr[s->len] = 0;
+  return s;
+}
+static gxx_string* TRT_GUEST_ABI gxx_string_append(gxx_string* s,
+                                                   const char* p) {
+  return gxx_string_m_append(s, p, p ? strlen(p) : 0);
+}
+static gxx_string* TRT_GUEST_ABI gxx_string_m_replace(gxx_string* s, u64 pos,
+                                                      u64 len1, const char* p,
+                                                      u64 len2) {
+  if (pos > s->len) pos = s->len;
+  if (len1 > s->len - pos) len1 = s->len - pos;
+  const u64 new_len = s->len - len1 + len2;
+  gxx_ensure(s, new_len);
+  memmove(s->ptr + pos + len2, s->ptr + pos + len1,
+          (size_t)(s->len - pos - len1) + 1);
+  if (len2 && p) memcpy(s->ptr + pos, p, (size_t)len2);
+  s->len = new_len;
+  s->ptr[s->len] = 0;
+  return s;
+}
+static gxx_string* TRT_GUEST_ABI gxx_string_m_erase(gxx_string* s, u64 pos,
+                                                    u64 n) {
+  if (pos > s->len) pos = s->len;
+  if (n > s->len - pos) n = s->len - pos;
+  memmove(s->ptr + pos, s->ptr + pos + n,
+          (size_t)(s->len - pos - n) + 1);
+  s->len -= n;
+  return s;
+}
+static void TRT_GUEST_ABI gxx_string_resize(gxx_string* s, u64 n, char c) {
+  if (n > s->len) {
+    gxx_ensure(s, n);
+    memset(s->ptr + s->len, c, (size_t)(n - s->len));
+  }
+  s->len = n;
+  s->ptr[n] = 0;
+}
+static void TRT_GUEST_ABI gxx_string_reserve(gxx_string* s, u64 n) {
+  gxx_ensure(s, n);
+}
+static u64 TRT_GUEST_ABI gxx_string_find(const gxx_string* s, const char* p,
+                                         u64 pos, u64 n) {
+  if (!p || pos > s->len || n > s->len - pos) return ~0ull;
+  for (u64 i = pos; i + n <= s->len; ++i)
+    if (memcmp(s->ptr + i, p, (size_t)n) == 0) return i;
+  return ~0ull;
+}
+static u64 TRT_GUEST_ABI gxx_string_rfind(const gxx_string* s, const char* p,
+                                          u64 pos, u64 n) {
+  if (!p || n > s->len) return ~0ull;
+  u64 i = s->len - n;
+  if (pos < i) i = pos;
+  for (;;) {
+    if (memcmp(s->ptr + i, p, (size_t)n) == 0) return i;
+    if (i == 0) return ~0ull;
+    --i;
+  }
+}
+// __throw_* / _Unwind_Resume: there is no Itanium EH runtime to catch
+// or resume into, so continuing would corrupt the guest. Terminate
+// with the reason in the log, exactly like an uncaught exception.
+static void TRT_GUEST_ABI gxx_throw_terminate(const char* what) {
+  char line[192];
+  snprintf(line, sizeof(line), "libstdc++: %s -> abort (no EH runtime)",
+           what ? what : "__throw");
+  trt_core_log(line);
+  crt_abort();
+}
+static void TRT_GUEST_ABI gxx_throw_bad_cast(void) {
+  gxx_throw_terminate("__throw_bad_cast");
+}
+static void TRT_GUEST_ABI gxx_throw_logic_error(const char* m) {
+  gxx_throw_terminate(m ? m : "__throw_logic_error");
+}
+static void TRT_GUEST_ABI gxx_throw_length_error(const char* m) {
+  gxx_throw_terminate(m ? m : "__throw_length_error");
+}
+static void TRT_GUEST_ABI gxx_throw_out_of_range(const char* m) {
+  gxx_throw_terminate(m ? m : "__throw_out_of_range");
+}
+static void TRT_GUEST_ABI gxx_throw_invalid_argument(const char* m) {
+  gxx_throw_terminate(m ? m : "__throw_invalid_argument");
+}
+static void TRT_GUEST_ABI gxx_throw_out_of_range_fmt(const char* fmt, ...) {
+  (void)fmt;
+  gxx_throw_terminate("__throw_out_of_range_fmt");
+}
+static void TRT_GUEST_ABI gxx_unwind_resume(void* exc) {
+  (void)exc;
+  gxx_throw_terminate("_Unwind_Resume");
+}
+
+// ---- run391: OnyxSchool remainder -------------------------------------
+// libstdc++ iostream/locale entry points. Guest object layouts for
+// basic_ios/basic_filebuf are NOT guessed: no member offset in guest
+// memory is written. Instead each stream object the guest constructs
+// gets real state in a side table keyed by its address -- an actual
+// crt FILE* for filebufs (opened through the VFS fopen), an actual
+// growable byte buffer for stringbufs, and real iostate bits. The
+// named entry points below operate on that state for real; inline
+// guest accesses to libstdc++ members (rdstate() etc.) still cannot
+// see it, so the OnyxSchool pattern is NOT claimed fixed.
+struct gxx_stream {
+  void* self = nullptr;
+  void* file = nullptr;      // crt FILE* (guest handle) when open
+  i32 state = 0;             // iostate bits: bad=1 eof=2 fail=4
+  i32 mode = 0;              // ios::openmode bits as passed
+  char* buf = nullptr;       // stringbuf backing store
+  u64 buf_len = 0;
+  u64 buf_cap = 0;
+  u64 read_pos = 0;
+  bool is_stringbuf = false;
+};
+static gxx_stream g_gxx_streams[64];
+static gxx_stream* gxx_stream_for(void* self, bool create) {
+  if (!self) return nullptr;
+  for (auto& s : g_gxx_streams)
+    if (s.self == self) return &s;
+  if (!create) return nullptr;
+  for (auto& s : g_gxx_streams)
+    if (!s.self) { s = gxx_stream{}; s.self = self; return &s; }
+  return nullptr;
+}
+static void gxx_stream_release(gxx_stream* s) {
+  if (!s) return;
+  if (s->file) { crt_fclose(s->file); s->file = nullptr; }
+  if (s->buf) { crt_free(s->buf); s->buf = nullptr; }
+  s->buf_len = s->buf_cap = s->read_pos = 0;
+  s->state = 0;
+  s->self = nullptr;
+}
+static bool gxx_buf_append(gxx_stream* s, const char* p, u64 n) {
+  if (s->buf_len + n + 1 > s->buf_cap) {
+    u64 cap = s->buf_cap ? s->buf_cap * 2 : 64;
+    while (cap < s->buf_len + n + 1) cap *= 2;
+    char* np = (char*)crt_malloc(cap);
+    if (!np) return false;
+    if (s->buf_len) memcpy(np, s->buf, (size_t)s->buf_len);
+    if (s->buf) crt_free(s->buf);
+    s->buf = np;
+    s->buf_cap = cap;
+  }
+  if (n) memcpy(s->buf + s->buf_len, p, (size_t)n);
+  s->buf_len += n;
+  s->buf[s->buf_len] = 0;
+  return true;
+}
+// Write path shared by ostream entry points: real file write, real
+// stringbuf append, or honest failbit when no sink is open.
+static void gxx_stream_write(gxx_stream* s, const char* p, u64 n) {
+  if (!s) return;
+  if (s->file) {
+    if (n && crt_fwrite(p, 1, n, s->file) != n) s->state |= 1;  // badbit
+  } else if (s->is_stringbuf) {
+    if (!gxx_buf_append(s, p, n)) s->state |= 1;
+  } else {
+    s->state |= 4;  // failbit: no open sink
+  }
+}
+// Read one whitespace-delimited token / line from the real sink.
+// Returns bytes stored (excluding the NUL we append).
+static u64 gxx_stream_read_token(gxx_stream* s, char* out, u64 cap,
+                                 bool whole_line, char delim) {
+  u64 stored = 0;
+  if (!s || !out || cap == 0) return 0;
+  auto next_char = [&]() -> int {
+    if (s->file) return crt_fgetc(s->file);
+    if (s->is_stringbuf && s->read_pos < s->buf_len)
+      return (u8)s->buf[s->read_pos++];
+    return -1;
+  };
+  int c = next_char();
+  if (!whole_line)
+    while (c == ' ' || c == '\t' || c == '\n' || c == '\r') c = next_char();
+  bool any = false;
+  while (c >= 0) {
+    any = true;
+    if (whole_line ? (c == delim) : (c == ' ' || c == '\t' || c == '\n' ||
+                                      c == '\r'))
+      break;
+    if (stored + 1 < cap) out[stored++] = (char)c;
+    c = next_char();
+  }
+  out[stored] = 0;
+  if (c < 0) s->state |= 2;        // eofbit
+  if (!any || stored == 0) {
+    if (!whole_line || !any) s->state |= 4;  // failbit: nothing extracted
+  }
+  return stored;
+}
+
+// locale: the guest copy-ctor is inline and bumps _M_impl->_M_refcount,
+// so hand it a real zeroed impl block with refcount 1 at offset 0.
+struct gxx_locale_impl { i32 refcount; i32 pad; void* slots[14]; };
+static void TRT_GUEST_ABI gxx_locale_ctor(void* self) {
+  if (!self) return;
+  auto* impl = (gxx_locale_impl*)crt_malloc(sizeof(gxx_locale_impl));
+  if (!impl) { *(void**)self = nullptr; return; }
+  memset(impl, 0, sizeof(*impl));
+  impl->refcount = 1;
+  *(void**)self = impl;
+}
+static void TRT_GUEST_ABI gxx_locale_dtor(void* self) {
+  if (!self) return;
+  auto* impl = *(gxx_locale_impl**)self;
+  if (impl && --impl->refcount <= 0) crt_free(impl);
+  *(void**)self = nullptr;
+}
+// ctype<char>::_M_widen_init: no widen table is fabricated; the facet
+// keeps its zeroed state and widen() falls back to identity in guest
+// inline code when _M_widen_ok is false. Nothing to initialise here.
+static void TRT_GUEST_ABI gxx_ctype_widen_init(const void* self) {
+  (void)self;
+}
+// ios_base / basic_ios lifecycle + state.
+static void TRT_GUEST_ABI gxx_ios_base_ctor(void* self) {
+  gxx_stream_for(self, true);
+}
+static void TRT_GUEST_ABI gxx_ios_base_dtor(void* self) {
+  gxx_stream_release(gxx_stream_for(self, false));
+}
+static void TRT_GUEST_ABI gxx_basic_ios_init(void* self, void* streambuf) {
+  // The streambuf subobject may carry the open file; adopt its state
+  // so ostream/istream entry points (keyed by the ios address the
+  // guest passes, which for ifstream/ofstream is the same object)
+  // reach the real sink. Distinct addresses share by pointer copy.
+  gxx_stream* s = gxx_stream_for(self, true);
+  gxx_stream* sb = gxx_stream_for(streambuf, false);
+  if (s && sb && sb != s) {
+    // Transfer ownership: both dtors release their side entry, so
+    // the FILE* must live in exactly one of them (no double fclose).
+    if (!s->file) { s->file = sb->file; sb->file = nullptr; }
+    if (!s->is_stringbuf && sb->is_stringbuf) {
+      s->is_stringbuf = true;
+      if (sb->buf) gxx_buf_append(s, sb->buf, sb->buf_len);
+    }
+  }
+  if (s) s->state = 0;
+}
+static void TRT_GUEST_ABI gxx_basic_ios_clear(void* self, i32 state) {
+  gxx_stream* s = gxx_stream_for(self, true);
+  if (!s) return;
+  s->state = state;
+  if (state != 0 && !s->file && !s->is_stringbuf) s->state |= 4;
+}
+// basic_filebuf / __basic_file.
+static void TRT_GUEST_ABI gxx_filebuf_ctor(void* self) {
+  gxx_stream_for(self, true);
+}
+static void TRT_GUEST_ABI gxx_filebuf_dtor(void* self) {
+  gxx_stream_release(gxx_stream_for(self, false));
+}
+static void* TRT_GUEST_ABI gxx_filebuf_open(void* self, const char* path,
+                                            i32 mode) {
+  gxx_stream* s = gxx_stream_for(self, true);
+  if (!s || !path) return nullptr;
+  if (s->file) { crt_fclose(s->file); s->file = nullptr; }
+  // ios::openmode: app=1 binary=4 in=8 out=16 trunc=32 ate=2
+  char m[4] = {0, 0, 0, 0};
+  int i = 0;
+  if ((mode & 8) && (mode & 16)) m[i++] = (mode & 32) ? 'w' : 'r';
+  else if (mode & 1) m[i++] = 'a';
+  else if (mode & 16) m[i++] = 'w';
+  else m[i++] = 'r';
+  if ((mode & 8) && (mode & 16)) m[i++] = '+';
+  if (mode & 4) m[i++] = 'b';
+  s->file = crt_fopen(path, m);
+  s->mode = mode;
+  if (!s->file) { s->state |= 4; return nullptr; }
+  s->state = 0;
+  return self;
+}
+static void* TRT_GUEST_ABI gxx_filebuf_close(void* self) {
+  gxx_stream* s = gxx_stream_for(self, false);
+  if (!s || !s->file) return nullptr;
+  int rc = crt_fclose(s->file);
+  s->file = nullptr;
+  return rc == 0 ? self : nullptr;
+}
+// ifstream/ofstream/stringstream dtors: release side state. Their
+// ctors are guest-inline apart from the filebuf/basic_ios pieces
+// above, except ifstream(const char*, openmode) which is exported.
+static void TRT_GUEST_ABI gxx_ifstream_ctor(void* self, const char* path,
+                                            i32 mode) {
+  gxx_stream* s = gxx_stream_for(self, true);
+  if (s && path) gxx_filebuf_open(self, path, mode | 8);
+}
+static void TRT_GUEST_ABI gxx_stream_dtor(void* self) {
+  gxx_stream_release(gxx_stream_for(self, false));
+}
+// basic_stringbuf::_M_sync(p, len, cap): adopt the guest string bytes
+// as the buffer content (real copy), report success.
+static i32 TRT_GUEST_ABI gxx_stringbuf_sync(void* self, char* p, u64 len,
+                                            u64 cap) {
+  (void)cap;
+  gxx_stream* s = gxx_stream_for(self, true);
+  if (!s) return -1;
+  s->is_stringbuf = true;
+  s->buf_len = 0;
+  s->read_pos = 0;
+  if (p && len && !gxx_buf_append(s, p, len)) return -1;
+  return 0;
+}
+// ostream entry points.
+static void* TRT_GUEST_ABI gxx_ostream_write(void* self, const char* p,
+                                             i64 n) {
+  if (n > 0) gxx_stream_write(gxx_stream_for(self, true), p, (u64)n);
+  return self;
+}
+static void* TRT_GUEST_ABI gxx_ostream_insert_streambuf(void* self,
+                                                        void* sb) {
+  gxx_stream* s = gxx_stream_for(self, true);
+  gxx_stream* src = gxx_stream_for(sb, false);
+  if (s && src && src->is_stringbuf && src->buf)
+    gxx_stream_write(s, src->buf, src->buf_len);
+  else if (s)
+    s->state |= 4;
+  return self;
+}
+static void* TRT_GUEST_ABI gxx_ostream_insert_int(void* self, i32 v) {
+  char tmp[32];
+  int n = snprintf(tmp, sizeof(tmp), "%d", v);
+  if (n > 0) gxx_stream_write(gxx_stream_for(self, true), tmp, (u64)n);
+  return self;
+}
+static void* TRT_GUEST_ABI gxx_ostream_insert_bool(void* self, bool v) {
+  gxx_stream_write(gxx_stream_for(self, true), v ? "1" : "0", 1);
+  return self;
+}
+static void* TRT_GUEST_ABI gxx_ostream_insert_double(void* self, double v) {
+  char tmp[64];
+  int n = snprintf(tmp, sizeof(tmp), "%g", v);
+  if (n > 0) gxx_stream_write(gxx_stream_for(self, true), tmp, (u64)n);
+  return self;
+}
+static void* TRT_GUEST_ABI gxx_ostream_insert_chars(void* self,
+                                                    const char* p, i64 n) {
+  if (n > 0 && p) gxx_stream_write(gxx_stream_for(self, true), p, (u64)n);
+  return self;
+}
+// istream operator>>(int&) and std::getline.
+static void* TRT_GUEST_ABI gxx_istream_extract_int(void* self, i32* out) {
+  gxx_stream* s = gxx_stream_for(self, true);
+  char tmp[64];
+  if (s && out && gxx_stream_read_token(s, tmp, sizeof(tmp), false, 0) > 0) {
+    char* end = nullptr;
+    long v = strtol(tmp, &end, 0);
+    if (end == tmp) s->state |= 4;  // failbit: no digits extracted
+    else *out = (i32)v;
+  } else if (s) {
+    s->state |= 4;
+  }
+  return self;
+}
+static void* TRT_GUEST_ABI gxx_getline(void* is, gxx_string* out, char delim) {
+  gxx_stream* s = gxx_stream_for(is, true);
+  if (!s || !out) return is;
+  // Extract into a scratch buffer, then assign through the real
+  // basic_string mutators so the guest string layout stays correct.
+  char* scratch = (char*)crt_malloc(65536);
+  if (!scratch) { s->state |= 1; return is; }
+  u64 n = gxx_stream_read_token(s, scratch, 65536, true, delim);
+  out->len = 0;
+  if (out->ptr) out->ptr[0] = 0;
+  if (n) gxx_string_m_append(out, scratch, n);
+  crt_free(scratch);
+  return is;
+}
+// Vtable / construction-vtable data. Slots point at the real entry
+// points above (dtor, overflow-append, sync) or honest EOF/-1
+// returns; the guest sets its vptr from these, so a virtual call
+// lands in working code instead of a null slot.
+static i32 TRT_GUEST_ABI gxx_vt_eof(void* self) {
+  (void)self;
+  return -1;
+}
+static i32 TRT_GUEST_ABI gxx_vt_overflow(void* self, i32 c) {
+  gxx_stream* s = gxx_stream_for(self, true);
+  if (!s) return -1;
+  if (c >= 0) {
+    char ch = (char)c;
+    gxx_stream_write(s, &ch, 1);
+    if (s->state & 5) return -1;
+  } else if (s->file) {
+    crt_fflush(s->file);
+  }
+  return c;
+}
+static i32 TRT_GUEST_ABI gxx_vt_sync(void* self) {
+  gxx_stream* s = gxx_stream_for(self, false);
+  if (s && s->file) return crt_fflush(s->file) == 0 ? 0 : -1;
+  return 0;
+}
+static void* const g_gxx_stringbuf_vtbl[] = {
+    nullptr, nullptr,  // offset-to-top, RTTI (never read by guest code)
+    (void*)&gxx_stream_dtor, (void*)&gxx_stream_dtor,
+    (void*)&gxx_vt_overflow, (void*)&gxx_vt_eof,   // overflow, pbackfail
+    (void*)&gxx_vt_eof, (void*)&gxx_vt_eof,        // showmanyc, xsgetn
+    (void*)&gxx_vt_eof, (void*)&gxx_vt_eof,        // underflow, uflow
+    (void*)&gxx_vt_eof, (void*)&gxx_vt_eof,        // xsputn, seekoff
+    (void*)&gxx_vt_eof, (void*)&gxx_vt_eof,        // seekpos, setbuf
+    (void*)&gxx_vt_sync, (void*)&gxx_vt_eof,       // sync, imbue
+};
+static void* const g_gxx_ifstream_vtt[] = {
+    (void*)(g_gxx_stringbuf_vtbl + 2), (void*)(g_gxx_stringbuf_vtbl + 2),
+    (void*)(g_gxx_stringbuf_vtbl + 2), (void*)(g_gxx_stringbuf_vtbl + 2),
+};
+static void* const g_gxx_ofstream_vtt[] = {
+    (void*)(g_gxx_stringbuf_vtbl + 2), (void*)(g_gxx_stringbuf_vtbl + 2),
+    (void*)(g_gxx_stringbuf_vtbl + 2), (void*)(g_gxx_stringbuf_vtbl + 2),
+};
+static void* const g_gxx_stringstream_vtt[] = {
+    (void*)(g_gxx_stringbuf_vtbl + 2), (void*)(g_gxx_stringbuf_vtbl + 2),
+    (void*)(g_gxx_stringbuf_vtbl + 2), (void*)(g_gxx_stringbuf_vtbl + 2),
+    (void*)(g_gxx_stringbuf_vtbl + 2),
+};
+
 extern "C" int trt_bridge_register_msvcrt(void) {
   trt_set_ucrt_open_osfhandle((void*)&trt_ucrt_open_osfhandle);
   trt_module_register("msvcrt.dll", TRT_ROUTE_BUILTIN, k_msvcrt_fns,
                       (int)(sizeof(k_msvcrt_fns) / sizeof(k_msvcrt_fns[0])));
+  // run389/391: MinGW C++ runtime modules (OnyxSchool): basic_string
+  // core, throw/unwind terminators, and the stream/locale/filebuf
+  // entry points over side-table state (guest layouts not guessed).
+  static const trt_named_fn k_libstdcxx[] = {
+    {"_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_createERyy",
+     (void*)&gxx_string_create},
+    {"_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE10_M_disposeEv",
+     (void*)&gxx_string_dispose},
+    {"_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEC1EOS4_",
+     (void*)&gxx_string_move_ctor},
+    {"_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_assignERKS4_",
+     (void*)&gxx_string_assign},
+    {"_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6appendEPKc",
+     (void*)&gxx_string_append},
+    {"_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE9_M_appendEPKcy",
+     (void*)&gxx_string_m_append},
+    {"_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE10_M_replaceEyyPKcy",
+     (void*)&gxx_string_m_replace},
+    {"_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE8_M_eraseEyy",
+     (void*)&gxx_string_m_erase},
+    {"_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE6resizeEyc",
+     (void*)&gxx_string_resize},
+    {"_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE7reserveEy",
+     (void*)&gxx_string_reserve},
+    {"_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4findEPKcyy",
+     (void*)&gxx_string_find},
+    {"_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE5rfindEPKcyy",
+     (void*)&gxx_string_rfind},
+    {"_ZSt16__throw_bad_castv", (void*)&gxx_throw_bad_cast},
+    {"_ZSt19__throw_logic_errorPKc", (void*)&gxx_throw_logic_error},
+    {"_ZSt20__throw_length_errorPKc", (void*)&gxx_throw_length_error},
+    {"_ZSt20__throw_out_of_rangePKc", (void*)&gxx_throw_out_of_range},
+    {"_ZSt24__throw_invalid_argumentPKc",
+     (void*)&gxx_throw_invalid_argument},
+    {"_ZSt24__throw_out_of_range_fmtPKcz",
+     (void*)&gxx_throw_out_of_range_fmt},
+    // run391: stream/locale/filebuf remainder (side-table state).
+    {"_ZNKSt5ctypeIcE13_M_widen_initEv", (void*)&gxx_ctype_widen_init},
+    {"_ZNSt6localeC1Ev", (void*)&gxx_locale_ctor},
+    {"_ZNSt6localeD1Ev", (void*)&gxx_locale_dtor},
+    {"_ZNSt8ios_baseC2Ev", (void*)&gxx_ios_base_ctor},
+    {"_ZNSt8ios_baseD2Ev", (void*)&gxx_ios_base_dtor},
+    {"_ZNSt9basic_iosIcSt11char_traitsIcEE4initEPSt15basic_streambufIcS1_E",
+     (void*)&gxx_basic_ios_init},
+    {"_ZNSt9basic_iosIcSt11char_traitsIcEE5clearESt12_Ios_Iostate",
+     (void*)&gxx_basic_ios_clear},
+    {"_ZNSt12__basic_fileIcED1Ev", (void*)&gxx_stream_dtor},
+    {"_ZNSt13basic_filebufIcSt11char_traitsIcEEC1Ev",
+     (void*)&gxx_filebuf_ctor},
+    {"_ZNSt13basic_filebufIcSt11char_traitsIcEED1Ev",
+     (void*)&gxx_filebuf_dtor},
+    {"_ZNSt13basic_filebufIcSt11char_traitsIcEE4openEPKcSt13_Ios_Openmode",
+     (void*)&gxx_filebuf_open},
+    {"_ZNSt13basic_filebufIcSt11char_traitsIcEE5closeEv",
+     (void*)&gxx_filebuf_close},
+    {"_ZNSt14basic_ifstreamIcSt11char_traitsIcEEC1EPKcSt13_Ios_Openmode",
+     (void*)&gxx_ifstream_ctor},
+    {"_ZNSt14basic_ifstreamIcSt11char_traitsIcEED1Ev",
+     (void*)&gxx_stream_dtor},
+    {"_ZNSt14basic_ofstreamIcSt11char_traitsIcEED1Ev",
+     (void*)&gxx_stream_dtor},
+    {"_ZNSt7__cxx1115basic_stringbufIcSt11char_traitsIcESaIcEE7_M_syncEPcyy",
+     (void*)&gxx_stringbuf_sync},
+    {"_ZNSt7__cxx1118basic_stringstreamIcSt11char_traitsIcESaIcEED1Ev",
+     (void*)&gxx_stream_dtor},
+    {"_ZNSo5writeEPKcx", (void*)&gxx_ostream_write},
+    {"_ZNSolsEPSt15basic_streambufIcSt11char_traitsIcEE",
+     (void*)&gxx_ostream_insert_streambuf},
+    {"_ZNSolsEi", (void*)&gxx_ostream_insert_int},
+    {"_ZNSo9_M_insertIbEERSoT_", (void*)&gxx_ostream_insert_bool},
+    {"_ZNSo9_M_insertIdEERSoT_", (void*)&gxx_ostream_insert_double},
+    {"_ZSt16__ostream_insertIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_ES6_PKS3_x",
+     (void*)&gxx_ostream_insert_chars},
+    {"_ZNSirsERi", (void*)&gxx_istream_extract_int},
+    {"_ZSt7getlineIcSt11char_traitsIcESaIcEERSt13basic_istreamIT_T0_ES7_RNSt7__cxx1112basic_stringIS4_S5_T1_EES4_",
+     (void*)&gxx_getline},
+    {"_ZTVNSt7__cxx1115basic_stringbufIcSt11char_traitsIcESaIcEEE",
+     (void*)g_gxx_stringbuf_vtbl},
+    {"_ZTTSt14basic_ifstreamIcSt11char_traitsIcEE",
+     (void*)g_gxx_ifstream_vtt},
+    {"_ZTTSt14basic_ofstreamIcSt11char_traitsIcEE",
+     (void*)g_gxx_ofstream_vtt},
+    {"_ZTTNSt7__cxx1118basic_stringstreamIcSt11char_traitsIcESaIcEEE",
+     (void*)g_gxx_stringstream_vtt},
+  };
+  trt_module_register("libstdc++-6.dll", TRT_ROUTE_BUILTIN, k_libstdcxx,
+                      (int)(sizeof(k_libstdcxx) / sizeof(k_libstdcxx[0])));
+  static const trt_named_fn k_libgcc[] = {
+    {"_Unwind_Resume", (void*)&gxx_unwind_resume},
+  };
+  trt_module_register("libgcc_s_seh-1.dll", TRT_ROUTE_BUILTIN, k_libgcc,
+                      (int)(sizeof(k_libgcc) / sizeof(k_libgcc[0])));
+
   // VC10's ABI-independent data and initialization surface for PE64.
   // Keep the allocator family together. Do not alias FILE, object layout,
   // C++ exception or exported data symbols to a different CRT generation.
@@ -5548,6 +6221,7 @@ extern "C" int trt_bridge_register_msvcrt(void) {
     {"_vsnprintf_s", (void*)&crt__vsnprintf_s},
     {"strcpy_s", (void*)&crt_strcpy_s},
     {"strncpy_s", (void*)&crt_strncpy_s},
+    {"wcsncpy_s", (void*)&crt_wcsncpy_s},
     {"__iob_func", (void*)&crt___iob_func},
     {"_amsg_exit", (void*)&crt__amsg_exit},
     {"_chmod", (void*)&crt__chmod},
@@ -5579,6 +6253,7 @@ extern "C" int trt_bridge_register_msvcrt(void) {
     {"isxdigit", (void*)&crt_isxdigit},
     {"sscanf", (void*)&crt_sscanf},
     {"strerror", (void*)&crt_strerror},
+    {"strerror_s", (void*)&crt_strerror_s},
     {"strncat", (void*)&crt_strncat},
     {"strncmp", (void*)&crt_strncmp},
     {"strrchr", (void*)&crt_strrchr},
@@ -5664,6 +6339,7 @@ extern "C" int trt_bridge_register_msvcrt(void) {
       {"_XcptFilter", (void*)&crt__XcptFilter},
       {"_exit", (void*)&crt__exit},
       {"_cexit", (void*)&crt__cexit},
+      {"_c_exit", (void*)&crt__c_exit},
       {"__wgetmainargs", (void*)&crt___wgetmainargs},
       {"_wcsicmp", (void*)&crt__wcsicmp},
       {"__setusermatherr", (void*)&crt___setusermatherr},
@@ -5770,6 +6446,8 @@ extern "C" int trt_bridge_register_msvcrt(void) {
     {"nextafter", (void*)&crt_nextafter},
     {"hypot", (void*)&crt_hypot},
     {"_fpclassf", (void*)&crt__fpclassf},
+    {"wcsncpy_s", (void*)&crt_wcsncpy_s},
+    {"strerror_s", (void*)&crt_strerror_s},
 };
   trt_module_register("msvcr100.dll", TRT_ROUTE_BUILTIN, k_vc10_fns,
                       (int)(sizeof(k_vc10_fns) / sizeof(k_vc10_fns[0])));
@@ -5815,6 +6493,20 @@ extern "C" int trt_bridge_register_msvcrt(void) {
     {"atan", (void*)&crt_atan},
     {"acos", (void*)&crt_acos},
     {"tan", (void*)&crt_tan},
+    // run409 (Worms Crazy Golf MSVCR80 imports): x87 _CI* math intrinsics
+    // forwarding to the msvcrt core impls; the other Worms names already
+    // resolved, these bound as NAMED GAPs.
+    {"_CIacos", (void*)&crt__CIacos},
+    {"_CIasin", (void*)&crt__CIasin},
+    {"_CIatan", (void*)&crt__CIatan},
+    {"_CIatan2", (void*)&crt__CIatan2},
+    {"_CIcos", (void*)&crt__CIcos},
+    {"_CIexp", (void*)&crt__CIexp},
+    {"_CIfmod", (void*)&crt__CIfmod},
+    {"_CIlog", (void*)&crt__CIlog},
+    {"_CIpow", (void*)&crt__CIpow},
+    {"_CIsin", (void*)&crt__CIsin},
+    {"_CIsqrt", (void*)&crt__CIsqrt},
     {"_itoa", (void*)&crt__itoa},
     {"_ltoa", (void*)&crt__ltoa},
     {"_gmtime64", (void*)&crt__gmtime64},
@@ -5932,11 +6624,29 @@ extern "C" int trt_bridge_register_msvcrt(void) {
     {"nextafter", (void*)&crt_nextafter},
     {"hypot", (void*)&crt_hypot},
     {"_fpclassf", (void*)&crt__fpclassf},
+    // run390 (GTA Vice City Nextgen MSVCR80 imports): the VS2005 CRT
+    // startup surface, all forwarding to the one msvcrt core.
+    {"??2@YAPAXI@Z", (void*)&crt_malloc},
+    {"??3@YAXPAX@Z", (void*)&crt_free},
+    {"__p__commode", (void*)&crt___p__commode},
+    {"__p__fmode", (void*)&crt___p__fmode},
+    {"__set_app_type", (void*)&crt___set_app_type},
+    {"__setusermatherr", (void*)&crt___setusermatherr},
+    {"__wgetmainargs", (void*)&crt___wgetmainargs},
+    {"_cexit", (void*)&crt__cexit},
+      {"_c_exit", (void*)&crt__c_exit},
+    {"_configthreadlocale", (void*)&crt__configthreadlocale},
+    {"_controlfp_s", (void*)&crt__controlfp_s},
+    {"_exit", (void*)&crt__exit},
+    {"_wcmdln", (void*)&g_msvcrt_wcmdln},
 };
   trt_module_register("msvcr80.dll", TRT_ROUTE_BUILTIN, k_vc80_fns,
                       (int)(sizeof(k_vc80_fns) / sizeof(k_vc80_fns[0])));
   // Wine forwarder pattern: msvcr120.dll forwards to the one msvcrt core.
   static const trt_named_fn k_vc12_fns[] = {
+    {"_initterm", (void*)&crt__initterm},
+    {"_initterm_e", (void*)&crt__initterm_e},
+    {"??2@YAPEAX_K@Z", (void*)&crt_malloc},  // operator new(size_t)
     {"_byteswap_ushort", (void*)&trt_crt_byteswap16},
     {"_byteswap_ulong", (void*)&trt_crt_byteswap32},
     {"_byteswap_uint64", (void*)&trt_crt_byteswap64},
@@ -5962,6 +6672,7 @@ extern "C" int trt_bridge_register_msvcrt(void) {
     {"_vsnprintf_s", (void*)&crt__vsnprintf_s},
     {"strcpy_s", (void*)&crt_strcpy_s},
     {"strncpy_s", (void*)&crt_strncpy_s},
+    {"wcsncpy_s", (void*)&crt_wcsncpy_s},
     {"_amsg_exit", (void*)&crt__amsg_exit},
     {"_errno", (void*)&crt__errno},
     {"atof", (void*)&crt_atof},
@@ -8484,30 +9195,8 @@ extern "C" void trt_msvcp140_cnd_thread_exit(void) {
 static void* TRT_GUEST_ABI msvcp__Fiopen(const char* filename, i32 mode,
                                          i32 shflag) {
   (void)shflag;
-  const int acc = mode & 0x3;
-  const bool is_append = (mode & 0x0008) != 0;
-  const bool is_creat = (mode & 0x0100) != 0;
-  const bool is_trunc = (mode & 0x0200) != 0;
-  const bool is_binary = (mode & 0x8000) != 0;
-
   char fmode[8];
-  int pos = 0;
-  if (acc == 0 && !is_creat && !is_trunc && !is_append) {
-    fmode[pos++] = 'r';
-  } else if (acc == 1 && is_append) {
-    fmode[pos++] = 'a';
-  } else if (acc == 1 && (is_creat || is_trunc)) {
-    fmode[pos++] = 'w';
-  } else if (acc == 2 && is_append) {
-    fmode[pos++] = 'a';
-    fmode[pos++] = '+';
-  } else if (acc == 2 && is_trunc) {
-    fmode[pos++] = 'w';
-    fmode[pos++] = '+';
-  } else if (acc == 2) {
-    fmode[pos++] = 'r';
-    fmode[pos++] = '+';
-  } else {
+  if (!trt_msvcp140_fiopen_mode(mode, fmode)) {
     static bool logged = false;
     if (!logged) {
       logged = true;
@@ -8515,8 +9204,6 @@ static void* TRT_GUEST_ABI msvcp__Fiopen(const char* filename, i32 mode,
     }
     return nullptr;
   }
-  if (is_binary) fmode[pos++] = 'b';
-  fmode[pos] = '\0';
   return crt_fopen(filename, fmode);
 }
 
@@ -9431,6 +10118,15 @@ static void* g_pe64_vtable_ios_base[4] = {
     nullptr,
 };
 static void TRT_GUEST_ABI msvcp_ios_base_dtor_static(void* /*self*/) {}
+// Virtual ios_base destructor (x64 ??1ios_base@std@@UEAA@XZ). The ios_base
+// subobject sits at offset 0 of basic_ios, and the shared dtor frees the
+// locale/array/callback members and nulls them, so a second call after
+// basic_ios::~basic_ios is a harmless no-op.
+static void* TRT_GUEST_ABI msvcp_ios_base_dtor(void* self) {
+  const trt_msvcp140_env env = make_pe64_msvcp_env();
+  trt_msvcp140_basic_ios_dtor(&env, as_va(self));
+  return self;
+}
 static u8 TRT_GUEST_ABI msvcp_ios_base_op_not(void* self) {
   return msvcp_ios_base_fail(self);
 }
@@ -9534,6 +10230,7 @@ static void* TRT_GUEST_ABI msvcp_locimp_makeloc(const void* /*lobj*/, i32 /*cat*
 
 // Facet IDs + minimal real implementations for time_get<char>, time_put<char>, ctype<wchar_t>
 static u64 g_pe64_msvcp140_ctype_wchar_id = 32;
+static u64 g_pe64_msvcp140_numpunct_char_id = 33;
 static u64 g_pe64_msvcp140_time_get_facet_obj[4] = {};
 static u64 g_pe64_msvcp140_time_put_facet_obj[4] = {};
 static u64 g_pe64_msvcp140_ctype_wchar_facet_obj[4] = {};
@@ -9567,21 +10264,67 @@ static u16 TRT_GUEST_ABI msvcp_ctype_wchar_widen(const void* /*self*/, char ch) 
   return (u16)(u8)ch;
 }
 
-// Wide streambuf / ostream helpers (Spider-Man Remastered)
+// Wide streambuf / ostream helpers (2-byte elements via shared streambuf core)
 static void* TRT_GUEST_ABI msvcp_sb_w_ctor(void* self) {
-  msvcp_sb_init_empty(self);
-  return self;
+  const trt_msvcp140_env env = make_pe64_msvcp_env();
+  return as_ptr(trt_msvcp140_streambuf_ctor(&env, as_va(self)));
 }
-static void TRT_GUEST_ABI msvcp_sb_w_dtor(void* /*self*/) {}
-static u16 TRT_GUEST_ABI msvcp_sb_w_sputc(void* /*self*/, u16 ch) { return ch; }
-static u16* TRT_GUEST_ABI msvcp_sb_w_pninc(void* /*self*/) { return nullptr; }
-static void TRT_GUEST_ABI msvcp_sb_w_imbue(void* /*self*/, const void* /*loc*/) {}
-static void* TRT_GUEST_ABI msvcp_sb_w_setbuf(void* self, u16* /*buf*/, i64 /*n*/) { return self; }
+static void TRT_GUEST_ABI msvcp_sb_w_dtor(void* self) {
+  const trt_msvcp140_env env = make_pe64_msvcp_env();
+  trt_msvcp140_streambuf_dtor(&env, as_va(self));
+}
+static u16 TRT_GUEST_ABI msvcp_sb_w_sputc(void* self, u16 ch) {
+  const trt_msvcp140_env env = make_pe64_msvcp_env();
+  return (u16)trt_msvcp140_streambuf_sputc_w(&env, as_va(self), ch);
+}
+static u16* TRT_GUEST_ABI msvcp_sb_w_pninc(void* self) {
+  if (!self) return nullptr;
+  const msvcp140_abi_offsets off = get_abi_offsets(true);
+  const u64 va = as_va(self);
+  const u64 pwpos = pe64_read_ptr(nullptr, va + off.sb_pwpos);
+  const u64 pwsize = pe64_read_ptr(nullptr, va + off.sb_pwsize);
+  if (!pwpos || !pwsize) return nullptr;
+  const i32 cnt = pe64_read_i32(nullptr, pwsize);
+  if (cnt <= 0) return nullptr;
+  const u64 cur = pe64_read_ptr(nullptr, pwpos);
+  if (!cur) return nullptr;
+  pe64_write_ptr(nullptr, pwpos, cur + 2);
+  pe64_write_i32(nullptr, pwsize, cnt - 1);
+  return (u16*)as_ptr(cur);
+}
+static void TRT_GUEST_ABI msvcp_sb_w_imbue(void* self, const void* loc) {
+  const trt_msvcp140_env env = make_pe64_msvcp_env();
+  trt_msvcp140_streambuf_imbue(&env, as_va(self), as_va(loc));
+}
+static void* TRT_GUEST_ABI msvcp_sb_w_setbuf(void* self, u16* buf, i64 count) {
+  const trt_msvcp140_env env = make_pe64_msvcp_env();
+  return as_ptr(trt_msvcp140_streambuf_setbuf(&env, as_va(self), as_va(buf), count));
+}
 static i64 TRT_GUEST_ABI msvcp_sb_w_showmanyc(void* /*self*/) { return 0; }
-static i32 TRT_GUEST_ABI msvcp_sb_w_sync(void* /*self*/) { return 0; }
-static u16 TRT_GUEST_ABI msvcp_sb_w_uflow(void* /*self*/) { return 0xFFFFu; }
-static i64 TRT_GUEST_ABI msvcp_sb_w_xsgetn(void* /*self*/, u16* /*dst*/, i64 /*n*/) { return 0; }
-static i64 TRT_GUEST_ABI msvcp_sb_w_xsputn(void* /*self*/, const u16* /*src*/, i64 n) { return n > 0 ? n : 0; }
+static i32 TRT_GUEST_ABI msvcp_sb_w_sync(void* self) {
+  const trt_msvcp140_env env = make_pe64_msvcp_env();
+  return trt_msvcp140_streambuf_sync(&env, as_va(self));
+}
+static u16 TRT_GUEST_ABI msvcp_sb_w_uflow(void* self) {
+  const trt_msvcp140_env env = make_pe64_msvcp_env();
+  return (u16)trt_msvcp140_streambuf_uflow_w(&env, as_va(self));
+}
+static i64 TRT_GUEST_ABI msvcp_sb_w_xsgetn(void* self, u16* dst, i64 count) {
+  const trt_msvcp140_env env = make_pe64_msvcp_env();
+  return trt_msvcp140_streambuf_xsgetn_w(&env, as_va(self), as_va(dst), count);
+}
+static i64 TRT_GUEST_ABI msvcp_sb_w_xsputn(void* self, const u16* src, i64 count) {
+  const trt_msvcp140_env env = make_pe64_msvcp_env();
+  return trt_msvcp140_streambuf_xsputn_w(&env, as_va(self), as_va(src), count);
+}
+static i64 TRT_GUEST_ABI msvcp_sb_w_sputn(void* self, const u16* src, i64 count) {
+  const trt_msvcp140_env env = make_pe64_msvcp_env();
+  return trt_msvcp140_streambuf_sputn_w(&env, as_va(self), as_va(src), count);
+}
+static void* TRT_GUEST_ABI msvcp_basic_ostream_w_print_ulonglong(void* self, u64 val) {
+  const trt_msvcp140_env env = make_pe64_msvcp_env();
+  return as_ptr(trt_msvcp140_basic_ostream_w_print_ulonglong(&env, as_va(self), val));
+}
 static void* TRT_GUEST_ABI msvcp_basic_ostream_w_print_float(void* self, float /*v*/) { return self; }
 static void* TRT_GUEST_ABI msvcp_basic_ostream_seekp_fpos(void* self, const void* /*fpos*/) { return self; }
 
@@ -9843,6 +10586,14 @@ extern "C" int trt_bridge_register_msvcp140_fallback(void) {
       {"?clear@?$basic_ios@_WU?$char_traits@_W@std@@@std@@QEAAXH_N@Z", (void*)&msvcp_basic_ios_clear},
       // Sweep #2: Rigs of Rods (code-11) & ElyPrismLauncher (code-11)
       {"??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAAAEAV01@PEBX@Z", (void*)&msvcp_basic_ostream_print_ptr},
+      // run392 (Rigs of Rods code-11): these five existed only in the
+      // msvcp120 table; a guest importing them from MSVCP140.dll failed
+      // to bind. Same impls / cout buffer as the 120 registrations.
+      {"??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAAAEAV01@P6AAEAV01@AEAV01@@Z@Z", (void*)&msvcp120_basic_ostream_print_func_ostream},
+      {"??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAAAEAV01@_N@Z", (void*)&msvcp120_basic_ostream_print_bool},
+      {"?cout@std@@3V?$basic_ostream@DU?$char_traits@D@std@@@1@A", (void*)g_pe64_msvcp120_cout_buf},
+      {"?put@?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAAAEAV12@D@Z", (void*)&msvcp120_basic_ostream_put},
+      {"?widen@?$basic_ios@DU?$char_traits@D@std@@@std@@QEBADD@Z", (void*)&msvcp120_basic_ios_widen},
       {"?rdstate@ios_base@std@@QEBAHXZ", (void*)&msvcp_ios_base_rdstate},
       {"?pubsetbuf@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QEAAPEAV12@PEAD_J@Z", (void*)&msvcp_basic_streambuf_pubsetbuf},
       // ios_base state accessors
@@ -9958,6 +10709,7 @@ extern "C" int trt_bridge_register_msvcp140_fallback(void) {
       {"?id@?$time_put@DV?$ostreambuf_iterator@DU?$char_traits@D@std@@@std@@@std@@2V0locale@2@A", (void*)&g_pe64_msvcp140_time_put_char_id},
       // ---- Queued telemetry MSVCP140 batch (NBA 2K20, Spider-Man, Metro 2033, OpenTTD, OSRS) ----
       {"??_7ios_base@std@@6B@", (void*)g_pe64_vtable_ios_base},
+      {"??1ios_base@std@@UEAA@XZ", (void*)&msvcp_ios_base_dtor},
       {"?_Ios_base_dtor@ios_base@std@@CAXPEAV12@@Z", (void*)&msvcp_ios_base_dtor_static},
       {"??7ios_base@std@@QEBA_NXZ", (void*)&msvcp_ios_base_op_not},
       {"?peek@?$basic_istream@DU?$char_traits@D@std@@@std@@QEAAHXZ", (void*)&msvcp_basic_istream_peek},
@@ -10004,6 +10756,38 @@ extern "C" int trt_bridge_register_msvcp140_fallback(void) {
       {"?uflow@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@MEAAGXZ", (void*)&msvcp_sb_w_uflow},
       {"?xsgetn@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@MEAA_JPEA_W_J@Z", (void*)&msvcp_sb_w_xsgetn},
       {"?xsputn@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@MEAA_JPEB_W_J@Z", (void*)&msvcp_sb_w_xsputn},
+      {"?sputn@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@QEAA_JPEB_W_J@Z", (void*)&msvcp_sb_w_sputn},
+      {"??6?$basic_ostream@_WU?$char_traits@_W@std@@@std@@QEAAAEAV01@_K@Z", (void*)&msvcp_basic_ostream_w_print_ulonglong},
+      {"?id@?$numpunct@D@std@@2V0locale@2@A", (void*)&g_pe64_msvcp140_numpunct_char_id},
+      // ---- PE32 (x86) wide iostream / locale / _Fiopen / numpunct (BackyardBaseball01) ----
+      {"??0?$basic_ios@_WU?$char_traits@_W@std@@@std@@IAE@XZ", (void*)&msvcp_basic_ios_ctor},
+      {"??0?$basic_iostream@_WU?$char_traits@_W@std@@@std@@QAE@PAV?$basic_streambuf@_WU?$char_traits@_W@std@@@1@@Z", (void*)&msvcp_basic_iostream_ctor},
+      {"??0?$basic_iostream@_WU?$char_traits@_W@std@@@std@@QAE@PAV?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@@Z", (void*)&msvcp_basic_iostream_ctor},
+      {"??0?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@IAE@XZ", (void*)&msvcp_sb_w_ctor},
+      {"??1?$basic_ios@_WU?$char_traits@_W@std@@@std@@UAE@XZ", (void*)&msvcp_basic_ios_dtor},
+      {"??1?$basic_iostream@_WU?$char_traits@_W@std@@@std@@UAE@XZ", (void*)&msvcp_stream_dtor},
+      {"??1?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@UAE@XZ", (void*)&msvcp_sb_w_dtor},
+      {"??6?$basic_ostream@_WU?$char_traits@_W@std@@@std@@QAEAAV01@_K@Z", (void*)&msvcp_basic_ostream_w_print_ulonglong},
+      {"?_Fiopen@std@@YAPAU_iobuf@@PB_WHH@Z", (void*)&msvcp__Fiopen_w},
+      {"?_Getcat@?$ctype@_W@std@@SAIPAPBVfacet@locale@2@PBV42@@Z", (void*)&msvcp_ctype_wchar_getcat},
+      {"?_Getcvt@_Locinfo@std@@QBE?AU_Cvtvec@@XZ", (void*)&msvcp_locinfo_getcvt},
+      {"?_Init@locale@std@@CAPAV_Locimp@12@_N@Z", (void*)&msvcp_locale_init},
+      {"?_Lock@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@UAEXXZ", (void*)&msvcp_sb_lock},
+      {"?_Osfx@?$basic_ostream@_WU?$char_traits@_W@std@@@std@@QAEXXZ", (void*)&msvcp_basic_ostream_osfx},
+      {"?_Unlock@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@UAEXXZ", (void*)&msvcp_sb_unlock},
+      {"?flush@?$basic_ostream@_WU?$char_traits@_W@std@@@std@@QAEAAV12@XZ", (void*)&msvcp_basic_ostream_flush},
+      {"?getloc@ios_base@std@@QBE?AVlocale@2@XZ", (void*)&msvcp_ios_base_getloc},
+      {"?imbue@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@MAEXABVlocale@2@@Z", (void*)&msvcp_sb_w_imbue},
+      {"?setbuf@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@MAEPAV12@PA_W_J@Z", (void*)&msvcp_sb_w_setbuf},
+      {"?showmanyc@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@MAE_JXZ", (void*)&msvcp_sb_w_showmanyc},
+      {"?sputc@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@QAEG_W@Z", (void*)&msvcp_sb_w_sputc},
+      {"?sputn@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@QAE_JPB_W_J@Z", (void*)&msvcp_sb_w_sputn},
+      {"?sync@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@MAEHXZ", (void*)&msvcp_sb_w_sync},
+      {"?uflow@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@MAEGXZ", (void*)&msvcp_sb_w_uflow},
+      {"?unshift@?$codecvt@DDU_Mbstatet@@@std@@QBEHAAU_Mbstatet@@PAD1AAPAD@Z", (void*)&msvcp_codecvt_char_unshift},
+      {"?widen@?$ctype@_W@std@@QBE_WD@Z", (void*)&msvcp_ctype_wchar_widen},
+      {"?xsgetn@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@MAE_JPA_W_J@Z", (void*)&msvcp_sb_w_xsgetn},
+      {"?xsputn@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@MAE_JPB_W_J@Z", (void*)&msvcp_sb_w_xsputn},
       {"?seekp@?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAAAEAV12@V?$fpos@U_Mbstatet@@@2@@Z", (void*)&msvcp_basic_ostream_seekp_fpos},
       {"?tellp@?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAA?AV?$fpos@U_Mbstatet@@@2@XZ", (void*)&msvcp120_basic_ostream_tellp},
   };
@@ -10173,6 +10957,13 @@ extern "C" int trt_bridge_register_msvcp120(void) {
 // _Orphan_all on a _Container_base0 with no proxy (release containers) is
 // a no-op by definition, and with a proxy there are no bridge-owned
 // iterators to orphan -- the proxy pointer is left untouched either way.
+// Run 377: VS2010 _BADOFF is streamsize (i64), endl is a free
+// function; both were missing from the msvcp100 table (Batman).
+static i64 g_msvcp100_badoff = -1;
+static void* TRT_GUEST_ABI msvcp100_endl(void* os) {
+  if (os) msvcp_basic_ostream_flush(os);
+  return os;
+}
 extern "C" int trt_bridge_register_msvcp100(void) {
   static const trt_named_fn k_msvcp100_fns[] = {
       {"?_Xout_of_range@std@@YAXPEBD@Z", (void*)&msvcp_xout_of_range},
@@ -10195,6 +10986,49 @@ extern "C" int trt_bridge_register_msvcp100(void) {
       {"?seekpos@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAE?AV?$fpos@H@2@V32@H@Z", (void*)&msvcp_sb_seekpos},
       {"?setbuf@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAEPAV12@PAD_J@Z", (void*)&msvcp_sb_setbuf},
       {"?imbue@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAEXABVlocale@2@@Z", (void*)&msvcp_sb_imbue},
+      // Run 377: Batman Arkham Origins iostream set (31 names).
+      {"??0?$basic_ios@DU?$char_traits@D@std@@@std@@IAE@XZ", (void*)&msvcp_basic_ios_ctor},
+      {"??0?$basic_iostream@DU?$char_traits@D@std@@@std@@QAE@PAV?$basic_streambuf@DU?$char_traits@D@std@@@1@@Z", (void*)&msvcp_basic_iostream_ctor},
+      {"??0?$basic_streambuf@DU?$char_traits@D@std@@@std@@IAE@XZ", (void*)&msvcp_sb_ctor},
+      {"??1?$basic_ios@DU?$char_traits@D@std@@@std@@UAE@XZ", (void*)&msvcp_stream_dtor},
+      {"??1?$basic_iostream@DU?$char_traits@D@std@@@std@@UAE@XZ", (void*)&msvcp_stream_dtor},
+      {"??1?$basic_streambuf@DU?$char_traits@D@std@@@std@@UAE@XZ", (void*)&msvcp_sb_dtor},
+      {"??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV01@H@Z", (void*)&msvcp_basic_ostream_print_int},
+      {"??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV01@I@Z", (void*)&msvcp_basic_ostream_print_int},
+      {"??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV01@P6AAAV01@AAV01@@Z@Z", (void*)&msvcp_basic_ostream_flush},
+      {"??_7?$basic_ios@DU?$char_traits@D@std@@@std@@6B@", (void*)g_pe64_vtable_ios},
+      {"??_7ios_base@std@@6B@", (void*)g_pe64_vtable_ios_base},
+      {"?_BADOFF@std@@3_JB", (void*)&g_msvcp100_badoff},
+      {"?_Ios_base_dtor@ios_base@std@@CAXPAV12@@Z", (void*)&msvcp_ios_base_dtor_static},
+      {"?_Lock@?$basic_streambuf@DU?$char_traits@D@std@@@std@@UAEXXZ", (void*)&msvcp_sb_lock},
+      {"?_Osfx@?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEXXZ", (void*)&msvcp_basic_ostream_osfx},
+      {"?_Pninc@?$basic_streambuf@DU?$char_traits@D@std@@@std@@IAEPADXZ", (void*)&msvcp_sb_pninc},
+      {"?_Unlock@?$basic_streambuf@DU?$char_traits@D@std@@@std@@UAEXXZ", (void*)&msvcp_sb_unlock},
+      {"?endl@std@@YAAAV?$basic_ostream@DU?$char_traits@D@std@@@1@AAV21@@Z", (void*)&msvcp100_endl},
+      {"?flush@?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV12@XZ", (void*)&msvcp_basic_ostream_flush},
+      {"?setg@?$basic_streambuf@DU?$char_traits@D@std@@@std@@IAEXPAD00@Z", (void*)&msvcp_sb_setg},
+      {"?setstate@?$basic_ios@DU?$char_traits@D@std@@@std@@QAEXH_N@Z", (void*)&msvcp_basic_ios_setstate},
+      {"?sputc@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QAEHD@Z", (void*)&msvcp_sb_sputc},
+      {"?sputn@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QAE_JPBD_J@Z", (void*)&msvcp_sb_sputn},
+      {"?sync@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAEHXZ", (void*)&msvcp_sb_sync},
+      {"?uncaught_exception@std@@YA_NXZ", (void*)&msvcp_uncaught_exception},
+      // Run 404: Alan Wake's American Nightmare msvcp100.dll surface
+      {"??_7?$basic_ostream@DU?$char_traits@D@std@@@std@@6B@", (void*)g_pe64_vtable_ostream},
+      {"??0?$basic_ostream@DU?$char_traits@D@std@@@std@@QAE@PAV?$basic_streambuf@DU?$char_traits@D@std@@@1@_N@Z", (void*)&msvcp_basic_ostream_ctor},
+      {"?_Decref@facet@locale@std@@QAEPAV123@XZ", (void*)&msvcp120_locale_facet_decref},
+      {"?_Incref@facet@locale@std@@QAEXXZ", (void*)&msvcp120_locale_facet_incref},
+      {"?_Getgloballocale@locale@std@@CAPAV_Locimp@12@XZ", (void*)&msvcp_locale_getgloballocale},
+      {"?always_noconv@codecvt_base@std@@QBE_NXZ", (void*)&msvcp_codecvt_base_always_noconv},
+      {"?_Getcat@?$codecvt@DDH@std@@SAIPAPBVfacet@locale@2@PBV42@@Z", (void*)&msvcp_codecvt_char_getcat},
+      {"??1_Lockit@std@@QAE@XZ", (void*)&msvcp_lockit_dtor},
+      {"?id@?$codecvt@DDH@std@@2V0locale@2@A", (void*)&g_pe64_msvcp140_codecvt_char_id},
+      {"?_Fiopen@std@@YAPAU_iobuf@@PBDHH@Z", (void*)&msvcp__Fiopen},
+      {"?in@?$codecvt@DDH@std@@QBEHAAHPBD1AAPBDPAD3AAPAD@Z", (void*)&msvcp_codecvt_in},
+      {"?unshift@?$codecvt@DDH@std@@QBEHAAHPAD1AAPAD@Z", (void*)&msvcp_codecvt_char_unshift},
+      {"?out@?$codecvt@DDH@std@@QBEHAAHPBD1AAPBDPAD3AAPAD@Z", (void*)&msvcp_codecvt_out},
+      {"?_Init@?$basic_streambuf@DU?$char_traits@D@std@@@std@@IAEXXZ", (void*)&msvcp_sb_init_empty},
+      {"?getloc@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QBE?AVlocale@2@XZ", (void*)&msvcp_sb_getloc},
+      {"?clear@?$basic_ios@DU?$char_traits@D@std@@@std@@QAEXH_N@Z", (void*)&msvcp_basic_ios_clear},
   };
   trt_module_register("msvcp100.dll", TRT_ROUTE_SYSTEM, k_msvcp100_fns,
                       (int)(sizeof(k_msvcp100_fns) / sizeof(k_msvcp100_fns[0])));
@@ -10374,3 +11208,451 @@ extern "C" int trt_bridge_register_msvcp80(void) {
                       (int)(sizeof(k_msvcp80_fns) / sizeof(k_msvcp80_fns[0])));
   return 0;
 }
+
+// Run 376: msvcp90.dll (VS2008 C++ runtime) had NO module at all. Telemetry:
+// novetus-windows-beta returned code11 (native_mapping) and Dont Starve
+// Together returned code19 on released 0.2.71.0, both naming ~50 missing
+// MSVCP90 imports while msvcr90.dll already resolved. VS2008 basic_string
+// layout is identical to VS2005, so the msvcp80 impls above serve the same
+// mangled names; the string/iostream ops below are the rest of the union
+// of the two games' import sets. Telemetry truncates mangled names at 80
+// chars, so the free-operator names carry candidate reconstructions (dead
+// entries never match an import; the x86 bridge prefix-matches them).
+static void msvcp90_str_set(msvcp80_string_a* self, const char* src, u32 len) {
+  if (self->myres >= 16u && self->bx.ptr) crt_free(self->bx.ptr);
+  self->pad = 0;
+  if (len < 16u) {
+    if (len && src) memcpy(self->bx.buf, src, len);
+    self->bx.buf[len] = '\0';
+    self->mysize = len;
+    self->myres = 15u;
+  } else {
+    char* p = static_cast<char*>(crt_malloc(len + 1u));
+    if (!p) { self->bx.buf[0] = '\0'; self->mysize = 0; self->myres = 15u; return; }
+    if (src) memcpy(p, src, len);
+    p[len] = '\0';
+    self->bx.ptr = p;
+    self->mysize = len;
+    self->myres = len;
+  }
+}
+static void* TRT_GUEST_ABI msvcp90_str_ctor_default(msvcp80_string_a* self) {
+  if (!self) return nullptr;
+  self->pad = 0; self->bx.buf[0] = '\0'; self->mysize = 0; self->myres = 15u;
+  return self;
+}
+static void* TRT_GUEST_ABI msvcp90_str_assign_cstr_n(msvcp80_string_a* self,
+    const char* src, u32 len) {
+  if (!self) return nullptr;
+  // src may alias self's buffer; copy out first when it does.
+  const char* cur = msvcp80_str_ptr(self);
+  if (src && src >= cur && src < cur + self->mysize + 1u) {
+    char* tmp = static_cast<char*>(crt_malloc(len + 1u));
+    if (tmp) { memcpy(tmp, src, len); tmp[len] = '\0';
+               msvcp90_str_set(self, tmp, len); crt_free(tmp); return self; }
+  }
+  msvcp90_str_set(self, src, len);
+  return self;
+}
+static void* TRT_GUEST_ABI msvcp90_str_assign_str(msvcp80_string_a* self,
+    const msvcp80_string_a* other) {
+  if (!self || self == other) return self;
+  return msvcp90_str_assign_cstr_n(self, other ? msvcp80_str_ptr(other) : "",
+                                   other ? other->mysize : 0u);
+}
+static void* TRT_GUEST_ABI msvcp90_str_assign_cstr(msvcp80_string_a* self,
+    const char* src) {
+  return msvcp90_str_assign_cstr_n(self, src, src ? (u32)strlen(src) : 0u);
+}
+static void* TRT_GUEST_ABI msvcp90_str_append_buf(msvcp80_string_a* self,
+    const char* src, u32 len) {
+  if (!self) return nullptr;
+  const u32 old = self->mysize;
+  char* tmp = static_cast<char*>(crt_malloc(old + len + 1u));
+  if (!tmp) return self;
+  if (old) memcpy(tmp, msvcp80_str_ptr(self), old);
+  if (len && src) memcpy(tmp + old, src, len);
+  tmp[old + len] = '\0';
+  msvcp90_str_set(self, tmp, old + len);
+  crt_free(tmp);
+  return self;
+}
+static void* TRT_GUEST_ABI msvcp90_str_append_str(msvcp80_string_a* self,
+    const msvcp80_string_a* other) {
+  return msvcp90_str_append_buf(self, other ? msvcp80_str_ptr(other) : "",
+                                other ? other->mysize : 0u);
+}
+static void* TRT_GUEST_ABI msvcp90_str_append_cstr(msvcp80_string_a* self,
+    const char* src) {
+  return msvcp90_str_append_buf(self, src, src ? (u32)strlen(src) : 0u);
+}
+static void* TRT_GUEST_ABI msvcp90_str_erase(msvcp80_string_a* self, u32 off,
+    u32 count) {
+  if (!self) return nullptr;
+  if (off >= self->mysize) return self;
+  const u32 avail = self->mysize - off;
+  const u32 n = count < avail ? count : avail;
+  char* tmp = static_cast<char*>(crt_malloc(self->mysize - n + 1u));
+  if (!tmp) return self;
+  const char* cur = msvcp80_str_ptr(self);
+  memcpy(tmp, cur, off);
+  memcpy(tmp + off, cur + off + n, self->mysize - off - n);
+  tmp[self->mysize - n] = '\0';
+  msvcp90_str_set(self, tmp, self->mysize - n);
+  crt_free(tmp);
+  return self;
+}
+static void* TRT_GUEST_ABI msvcp90_str_replace_cstr(msvcp80_string_a* self,
+    u32 off, u32 count, const char* src) {
+  if (!self) return nullptr;
+  if (off > self->mysize) off = self->mysize;
+  const u32 avail = self->mysize - off;
+  const u32 n = count < avail ? count : avail;
+  const u32 slen = src ? (u32)strlen(src) : 0u;
+  const u32 total = self->mysize - n + slen;
+  char* tmp = static_cast<char*>(crt_malloc(total + 1u));
+  if (!tmp) return self;
+  const char* cur = msvcp80_str_ptr(self);
+  memcpy(tmp, cur, off);
+  if (slen) memcpy(tmp + off, src, slen);
+  memcpy(tmp + off + slen, cur + off + n, self->mysize - off - n);
+  tmp[total] = '\0';
+  msvcp90_str_set(self, tmp, total);
+  crt_free(tmp);
+  return self;
+}
+static void TRT_GUEST_ABI msvcp90_str_clear(msvcp80_string_a* self) {
+  if (!self) return;
+  if (self->myres >= 16u && self->bx.ptr) self->bx.ptr[0] = '\0';
+  else self->bx.buf[0] = '\0';
+  self->mysize = 0;
+}
+static void TRT_GUEST_ABI msvcp90_str_swap(msvcp80_string_a* self,
+    msvcp80_string_a* other) {
+  if (!self || !other || self == other) return;
+  const msvcp80_string_a tmp = *self;
+  *self = *other;
+  *other = tmp;
+}
+static u32 TRT_GUEST_ABI msvcp90_str_find(const msvcp80_string_a* self,
+    const char* needle, u32 off, u32 count) {
+  if (!self || !needle) return 0xFFFFFFFFu;
+  const char* hay = msvcp80_str_ptr(self);
+  if (count == 0) return off <= self->mysize ? off : 0xFFFFFFFFu;
+  if (off + count > self->mysize) return 0xFFFFFFFFu;
+  for (u32 i = off; i + count <= self->mysize; ++i)
+    if (memcmp(hay + i, needle, count) == 0) return i;
+  return 0xFFFFFFFFu;
+}
+static u32 TRT_GUEST_ABI msvcp90_str_rfind(const msvcp80_string_a* self,
+    const char* needle, u32 off, u32 count) {
+  if (!self || !needle) return 0xFFFFFFFFu;
+  const char* hay = msvcp80_str_ptr(self);
+  if (count == 0) return off < self->mysize ? off : self->mysize;
+  if (count > self->mysize) return 0xFFFFFFFFu;
+  u32 start = self->mysize - count;
+  if (off < start) start = off;
+  for (u32 i = start + 1u; i-- > 0;)
+    if (memcmp(hay + i, needle, count) == 0) return i;
+  return 0xFFFFFFFFu;
+}
+static i32 msvcp90_cmp_buf(const char* a, u32 alen, const char* b, u32 blen) {
+  const u32 n = alen < blen ? alen : blen;
+  const int c = n ? memcmp(a, b, n) : 0;
+  if (c) return c < 0 ? -1 : 1;
+  return alen == blen ? 0 : (alen < blen ? -1 : 1);
+}
+static i32 TRT_GUEST_ABI msvcp90_str_compare_cstr_n(
+    const msvcp80_string_a* self, u32 off, u32 count, const char* src,
+    u32 slen) {
+  if (!self) return -1;
+  if (off > self->mysize) off = self->mysize;
+  const u32 avail = self->mysize - off;
+  const u32 n = count < avail ? count : avail;
+  return msvcp90_cmp_buf(msvcp80_str_ptr(self) + off, n, src ? src : "", slen);
+}
+static i32 TRT_GUEST_ABI msvcp90_str_compare_str(
+    const msvcp80_string_a* self, u32 off, u32 count,
+    const msvcp80_string_a* other) {
+  return msvcp90_str_compare_cstr_n(self, off, count,
+      other ? msvcp80_str_ptr(other) : "", other ? other->mysize : 0u);
+}
+static u8 TRT_GUEST_ABI msvcp90_str_eq(const msvcp80_string_a* a,
+    const msvcp80_string_a* b) {
+  if (!a || !b) return a == b ? 1u : 0u;
+  return msvcp90_cmp_buf(msvcp80_str_ptr(a), a->mysize,
+                         msvcp80_str_ptr(b), b->mysize) == 0 ? 1u : 0u;
+}
+static u8 TRT_GUEST_ABI msvcp90_str_lt(const msvcp80_string_a* a,
+    const msvcp80_string_a* b) {
+  if (!a || !b) return 0u;
+  return msvcp90_cmp_buf(msvcp80_str_ptr(a), a->mysize,
+                         msvcp80_str_ptr(b), b->mysize) < 0 ? 1u : 0u;
+}
+static void* TRT_GUEST_ABI msvcp90_str_plus_str(msvcp80_string_a* out,
+    const msvcp80_string_a* a, const msvcp80_string_a* b) {
+  if (!out) return nullptr;
+  msvcp90_str_ctor_default(out);
+  msvcp90_str_append_str(out, a);
+  msvcp90_str_append_str(out, b);
+  return out;
+}
+static void* TRT_GUEST_ABI msvcp90_str_plus_cstr(msvcp80_string_a* out,
+    const msvcp80_string_a* a, const char* b) {
+  if (!out) return nullptr;
+  msvcp90_str_ctor_default(out);
+  msvcp90_str_append_str(out, a);
+  msvcp90_str_append_cstr(out, b);
+  return out;
+}
+static void* TRT_GUEST_ABI msvcp90_cstr_plus_str(msvcp80_string_a* out,
+    const char* a, const msvcp80_string_a* b) {
+  if (!out) return nullptr;
+  msvcp90_str_ctor_default(out);
+  msvcp90_str_append_cstr(out, a);
+  msvcp90_str_append_str(out, b);
+  return out;
+}
+static i32 TRT_GUEST_ABI msvcp90_traits_compare(const char* a, const char* b,
+    u32 n) {
+  if (!n) return 0;
+  if (!a || !b) return a == b ? 0 : (a ? 1 : -1);
+  const int c = memcmp(a, b, n);
+  return c < 0 ? -1 : (c > 0 ? 1 : 0);
+}
+static u32 TRT_GUEST_ABI msvcp90_traits_length(const char* s) {
+  return s ? (u32)strlen(s) : 0u;
+}
+static u8 TRT_GUEST_ABI msvcp90_traits_eq_int_type(const i32* a, const i32* b) {
+  return (a && b && *a == *b) ? 1u : 0u;
+}
+static i32 TRT_GUEST_ABI msvcp90_traits_eof(void) { return -1; }
+static void TRT_GUEST_ABI msvcp90_xran(void) {
+  msvcp_xout_of_range("invalid string position");
+}
+static void TRT_GUEST_ABI msvcp90_xlen(void) {
+  msvcp_xlength_error("string too long");
+}
+static void TRT_GUEST_ABI msvcp90_mutex_lock(void* self) {
+  pe64_mtx_lock(nullptr, as_va(self));
+}
+static void TRT_GUEST_ABI msvcp90_mutex_unlock(void* self) {
+  pe64_mtx_unlock(nullptr, as_va(self));
+}
+static u32 TRT_GUEST_ABI msvcp90_limits_ulong_max(void) { return 0xFFFFFFFFu; }
+static float TRT_GUEST_ABI msvcp90_limits_float_eps(void) {
+  return 1.19209290e-07f;
+}
+static i32 g_msvcp90_badoff = -1;
+// ostringstream / ios state, keyed by the guest object pointer. The guest
+// constructs these objects with our ctors, so a side table is the honest
+// backing store (same shape as the concrt140 guest-object maps).
+struct msvcp90_ios_state {
+  std::string buf;
+  i32 width = 0;
+  i32 flags = 0x201;  // skipws | dec, the ios_base defaults
+  i32 state = 0;
+  char fill = ' ';
+};
+static std::mutex g_msvcp90_ios_guard;
+static std::unordered_map<void*, msvcp90_ios_state> g_msvcp90_ios;
+static msvcp90_ios_state& msvcp90_ios_for(void* self) {
+  return g_msvcp90_ios[self];
+}
+static void* TRT_GUEST_ABI msvcp90_oss_ctor(void* self, i32 /*mode*/) {
+  if (!self) return nullptr;
+  std::lock_guard<std::mutex> lk(g_msvcp90_ios_guard);
+  g_msvcp90_ios[self] = msvcp90_ios_state{};
+  return self;
+}
+static void TRT_GUEST_ABI msvcp90_oss_vbase_dtor(void* self) {
+  std::lock_guard<std::mutex> lk(g_msvcp90_ios_guard);
+  g_msvcp90_ios.erase(self);
+}
+static void* TRT_GUEST_ABI msvcp90_oss_str(void* self, msvcp80_string_a* out) {
+  if (!out) return nullptr;
+  std::string copy;
+  {
+    std::lock_guard<std::mutex> lk(g_msvcp90_ios_guard);
+    auto it = g_msvcp90_ios.find(self);
+    if (it != g_msvcp90_ios.end()) copy = it->second.buf;
+  }
+  msvcp90_str_ctor_default(out);
+  msvcp90_str_append_buf(out, copy.data(), (u32)copy.size());
+  return out;
+}
+static void* msvcp90_oss_append(void* self, const char* text, size_t len) {
+  if (!self) return self;
+  std::lock_guard<std::mutex> lk(g_msvcp90_ios_guard);
+  msvcp90_ios_for(self).buf.append(text, len);
+  return self;
+}
+static void* TRT_GUEST_ABI msvcp90_ostream_put_int(void* self, i32 v) {
+  char tmp[32];
+  const int n = snprintf(tmp, sizeof(tmp), "%d", v);
+  return msvcp90_oss_append(self, tmp, n > 0 ? (size_t)n : 0u);
+}
+static void* TRT_GUEST_ABI msvcp90_ostream_put_float(void* self, float v) {
+  char tmp[64];
+  const int n = snprintf(tmp, sizeof(tmp), "%g", (double)v);
+  return msvcp90_oss_append(self, tmp, n > 0 ? (size_t)n : 0u);
+}
+static void* TRT_GUEST_ABI msvcp90_ostream_put_ptr(void* self, const void* v) {
+  char tmp[32];
+  const int n = snprintf(tmp, sizeof(tmp), "%08X", (unsigned)(uintptr_t)v);
+  return msvcp90_oss_append(self, tmp, n > 0 ? (size_t)n : 0u);
+}
+static void* TRT_GUEST_ABI msvcp90_ostream_put_str(void* self,
+    const msvcp80_string_a* s) {
+  if (!s) return self;
+  return msvcp90_oss_append(self, msvcp80_str_ptr(s), s->mysize);
+}
+static void* TRT_GUEST_ABI msvcp90_ostream_seekp(void* self, i64 pos) {
+  if (!self) return self;
+  std::lock_guard<std::mutex> lk(g_msvcp90_ios_guard);
+  auto& st = msvcp90_ios_for(self);
+  if (pos >= 0 && (u64)pos < st.buf.size()) st.buf.resize((size_t)pos);
+  return self;
+}
+static void* TRT_GUEST_ABI msvcp90_ostream_dtor(void* self) {
+  std::lock_guard<std::mutex> lk(g_msvcp90_ios_guard);
+  g_msvcp90_ios.erase(self);
+  return self;
+}
+static u8 TRT_GUEST_ABI msvcp90_ios_good(void* self) {
+  std::lock_guard<std::mutex> lk(g_msvcp90_ios_guard);
+  auto it = g_msvcp90_ios.find(self);
+  return (it == g_msvcp90_ios.end() || it->second.state == 0) ? 1u : 0u;
+}
+static i32 TRT_GUEST_ABI msvcp90_ios_width_get(void* self) {
+  std::lock_guard<std::mutex> lk(g_msvcp90_ios_guard);
+  auto it = g_msvcp90_ios.find(self);
+  return it == g_msvcp90_ios.end() ? 0 : it->second.width;
+}
+static i32 TRT_GUEST_ABI msvcp90_ios_width_set(void* self, i32 w) {
+  std::lock_guard<std::mutex> lk(g_msvcp90_ios_guard);
+  auto& st = msvcp90_ios_for(self);
+  const i32 old = st.width;
+  st.width = w;
+  return old;
+}
+static i32 TRT_GUEST_ABI msvcp90_ios_flags(void* self) {
+  std::lock_guard<std::mutex> lk(g_msvcp90_ios_guard);
+  auto it = g_msvcp90_ios.find(self);
+  return it == g_msvcp90_ios.end() ? 0x201 : it->second.flags;
+}
+static char TRT_GUEST_ABI msvcp90_ios_fill(void* self) {
+  std::lock_guard<std::mutex> lk(g_msvcp90_ios_guard);
+  auto it = g_msvcp90_ios.find(self);
+  return it == g_msvcp90_ios.end() ? ' ' : it->second.fill;
+}
+static void* TRT_GUEST_ABI msvcp90_ios_rdbuf(void* self) { return self; }
+static void* TRT_GUEST_ABI msvcp90_ios_tie(void* /*self*/) { return nullptr; }
+// VS2008 streamsize is int, not the VS2012+ i64: int-width wrappers.
+static i32 TRT_GUEST_ABI msvcp90_sb_sputn(void* self, const char* s, i32 n) {
+  return (i32)msvcp_sb_sputn(self, s, n);
+}
+static i32 TRT_GUEST_ABI msvcp90_sb_xsputn(void* self, const char* s, i32 n) {
+  return (i32)msvcp_sb_xsputn(self, s, n);
+}
+static i32 TRT_GUEST_ABI msvcp90_sb_xsgetn(void* self, char* d, i32 n) {
+  return (i32)msvcp_sb_xsgetn(self, d, n);
+}
+static i32 TRT_GUEST_ABI msvcp90_sb_xsgetn_s(void* self, char* d, i32 /*cap*/,
+    i32 n) {
+  return (i32)msvcp_sb_xsgetn(self, d, n);
+}
+static i32 TRT_GUEST_ABI msvcp90_sb_showmanyc(void* self) {
+  return (i32)msvcp_sb_showmanyc(self);
+}
+static void* TRT_GUEST_ABI msvcp90_sb_setbuf(void* self, char* b, i32 n) {
+  return msvcp_sb_setbuf(self, b, n);
+}
+extern "C" int trt_bridge_register_msvcp90(void) {
+  static const trt_named_fn k_msvcp90_fns[] = {
+      {"??0?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@XZ", (void*)&msvcp90_str_ctor_default},
+      {"??0?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@PBD@Z", (void*)&msvcp80_str_ctor_cstr},
+      {"??0?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@ABV01@@Z", (void*)&msvcp80_str_ctor_copy},
+      {"??1?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@XZ", (void*)&msvcp80_str_dtor},
+      {"??1?$basic_string@_WU?$char_traits@_W@std@@V?$allocator@_W@2@@std@@QAE@XZ", (void*)&msvcp80_wstr_dtor},
+      {"?c_str@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QBEPBDXZ", (void*)&msvcp80_str_c_str},
+      {"?substr@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QBE?AV12@II@Z", (void*)&msvcp80_str_substr},
+      {"?npos@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@2IB", (void*)&g_msvcp80_string_npos},
+      {"??4?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAEAAV01@ABV01@@Z", (void*)&msvcp90_str_assign_str},
+      {"??4?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAEAAV01@PBD@Z", (void*)&msvcp90_str_assign_cstr},
+      {"??Y?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAEAAV01@ABV01@@Z", (void*)&msvcp90_str_append_str},
+      {"??Y?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAEAAV01@PBD@Z", (void*)&msvcp90_str_append_cstr},
+      {"?append@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAEAAV12@ABV12@@Z", (void*)&msvcp90_str_append_str},
+      {"?append@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAEAAV12@PBD@Z", (void*)&msvcp90_str_append_cstr},
+      {"?assign@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAEAAV12@PBDI@Z", (void*)&msvcp90_str_assign_cstr_n},
+      {"?erase@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAEAAV12@II@Z", (void*)&msvcp90_str_erase},
+      {"?replace@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAEAAV12@IIPBD@Z", (void*)&msvcp90_str_replace_cstr},
+      {"?clear@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAEXXZ", (void*)&msvcp90_str_clear},
+      {"?swap@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAEXAAV12@@Z", (void*)&msvcp90_str_swap},
+      {"?find@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QBEIPBDII@Z", (void*)&msvcp90_str_find},
+      {"?rfind@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QBEIPBDII@Z", (void*)&msvcp90_str_rfind},
+      {"?compare@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QBEHIIPBDI@Z", (void*)&msvcp90_str_compare_cstr_n},
+      {"?compare@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QBEHIIABV12@@Z", (void*)&msvcp90_str_compare_str},
+      {"?compare@?$char_traits@D@std@@SAHPBD0I@Z", (void*)&msvcp90_traits_compare},
+      {"?length@?$char_traits@D@std@@SAIPBD@Z", (void*)&msvcp90_traits_length},
+      {"?eq_int_type@?$char_traits@D@std@@SA_NABH0@Z", (void*)&msvcp90_traits_eq_int_type},
+      {"?eof@?$char_traits@D@std@@SAHXZ", (void*)&msvcp90_traits_eof},
+      {"?_Xran@_String_base@std@@SAXXZ", (void*)&msvcp90_xran},
+      {"?_Xlen@_String_base@std@@SAXXZ", (void*)&msvcp90_xlen},
+      {"?allocate@?$allocator@D@std@@QAEPADI@Z", (void*)&msvcp80_alloc_allocate},
+      {"?deallocate@?$allocator@D@std@@QAEXPADI@Z", (void*)&msvcp80_alloc_deallocate},
+      {"?_Lock@_Mutex@std@@QAEXXZ", (void*)&msvcp90_mutex_lock},
+      {"?_Unlock@_Mutex@std@@QAEXXZ", (void*)&msvcp90_mutex_unlock},
+      {"?max@?$numeric_limits@K@std@@SAKXZ", (void*)&msvcp90_limits_ulong_max},
+      {"?epsilon@?$numeric_limits@M@std@@SAMXZ", (void*)&msvcp90_limits_float_eps},
+      {"?_BADOFF@std@@3JB", (void*)&g_msvcp90_badoff},
+      {"?uncaught_exception@std@@YA_NXZ", (void*)&msvcp_uncaught_exception},
+      {"??0?$basic_ostringstream@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@H@Z", (void*)&msvcp90_oss_ctor},
+      {"??_D?$basic_ostringstream@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAEXXZ", (void*)&msvcp90_oss_vbase_dtor},
+      {"?str@?$basic_ostringstream@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QBE?AV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@2@XZ", (void*)&msvcp90_oss_str},
+      {"?str@?$basic_ostringstream@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QBE?AV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@1@@1@XZ", (void*)&msvcp90_oss_str},
+      {"??1?$basic_ostream@DU?$char_traits@D@std@@@std@@UAE@XZ", (void*)&msvcp90_ostream_dtor},
+      {"??1?$basic_streambuf@DU?$char_traits@D@std@@@std@@UAE@XZ", (void*)&msvcp_sb_dtor},
+      {"??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV01@H@Z", (void*)&msvcp90_ostream_put_int},
+      {"??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV01@M@Z", (void*)&msvcp90_ostream_put_float},
+      {"??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV01@PBX@Z", (void*)&msvcp90_ostream_put_ptr},
+      {"?flush@?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV12@XZ", (void*)&msvcp_basic_ostream_flush},
+      {"?_Osfx@?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEXXZ", (void*)&msvcp_basic_ostream_osfx},
+      {"?seekp@?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV12@V?$fpos@H@2@@Z", (void*)&msvcp90_ostream_seekp},
+      {"?tellp@?$basic_ostream@DU?$char_traits@D@std@@@std@@QAE?AV?$fpos@H@2@XZ", (void*)&msvcp120_basic_ostream_tellp},
+      {"?good@ios_base@std@@QBE_NXZ", (void*)&msvcp90_ios_good},
+      {"?width@ios_base@std@@QBEHXZ", (void*)&msvcp90_ios_width_get},
+      {"?width@ios_base@std@@QAEHH@Z", (void*)&msvcp90_ios_width_set},
+      {"?flags@ios_base@std@@QBEHXZ", (void*)&msvcp90_ios_flags},
+      {"?fill@?$basic_ios@DU?$char_traits@D@std@@@std@@QBEDXZ", (void*)&msvcp90_ios_fill},
+      {"?rdbuf@?$basic_ios@DU?$char_traits@D@std@@@std@@QBEPAV?$basic_streambuf@DU?$char_traits@D@std@@@2@XZ", (void*)&msvcp90_ios_rdbuf},
+      {"?tie@?$basic_ios@DU?$char_traits@D@std@@@std@@QBEPAV?$basic_ostream@DU?$char_traits@D@std@@@2@XZ", (void*)&msvcp90_ios_tie},
+      {"?setstate@?$basic_ios@DU?$char_traits@D@std@@@std@@QAEXH_N@Z", (void*)&msvcp_basic_ios_setstate},
+      {"?_Lock@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QAEXXZ", (void*)&msvcp_sb_lock},
+      {"?_Unlock@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QAEXXZ", (void*)&msvcp_sb_unlock},
+      {"?sputc@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QAEHD@Z", (void*)&msvcp_sb_sputc},
+      {"?sputn@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QAEHPBDH@Z", (void*)&msvcp90_sb_sputn},
+      {"?xsputn@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAEHPBDH@Z", (void*)&msvcp90_sb_xsputn},
+      {"?xsgetn@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAEHPADH@Z", (void*)&msvcp90_sb_xsgetn},
+      {"?_Xsgetn_s@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAEHPADIH@Z", (void*)&msvcp90_sb_xsgetn_s},
+      {"?showmanyc@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAEHXZ", (void*)&msvcp90_sb_showmanyc},
+      {"?uflow@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAEHXZ", (void*)&msvcp_sb_uflow},
+      {"?sync@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAEHXZ", (void*)&msvcp_sb_sync},
+      {"?setbuf@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAEPAV12@PADH@Z", (void*)&msvcp90_sb_setbuf},
+      {"?imbue@?$basic_streambuf@DU?$char_traits@D@std@@@std@@MAEXABVlocale@2@@Z", (void*)&msvcp_sb_imbue},
+      // Free operators: candidate reconstructions of the 80-char-truncated
+      // telemetry names (see header comment).
+      {"??$?8DU?$char_traits@D@std@@V?$allocator@D@1@@std@@YA_NABV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@0@0@Z", (void*)&msvcp90_str_eq},
+      {"??$?8DU?$char_traits@D@std@@V?$allocator@D@1@@std@@YA_NABV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@1@@1@0@Z", (void*)&msvcp90_str_eq},
+      {"??$?MDU?$char_traits@D@std@@V?$allocator@D@1@@std@@YA_NABV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@0@0@Z", (void*)&msvcp90_str_lt},
+      {"??$?MDU?$char_traits@D@std@@V?$allocator@D@1@@std@@YA_NABV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@1@@1@0@Z", (void*)&msvcp90_str_lt},
+      {"??$?HDU?$char_traits@D@std@@V?$allocator@D@1@@std@@YA?AV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@0@ABV10@0@Z", (void*)&msvcp90_str_plus_str},
+      {"??$?HDU?$char_traits@D@std@@V?$allocator@D@1@@std@@YA?AV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@0@ABV10@PBD@Z", (void*)&msvcp90_str_plus_cstr},
+      {"??$?HDU?$char_traits@D@std@@V?$allocator@D@1@@std@@YA?AV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@0@PBDABV10@@Z", (void*)&msvcp90_cstr_plus_str},
+      {"??$?6DU?$char_traits@D@std@@V?$allocator@D@1@@std@@YAAAV?$basic_ostream@DU?$char_traits@D@std@@@0@AAV10@ABV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@0@@Z", (void*)&msvcp90_ostream_put_str},
+  };
+  trt_module_register("msvcp90.dll", TRT_ROUTE_SYSTEM, k_msvcp90_fns,
+                      (int)(sizeof(k_msvcp90_fns) / sizeof(k_msvcp90_fns[0])));
+  return 0;
+}
+

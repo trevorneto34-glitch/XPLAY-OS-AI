@@ -14,8 +14,10 @@
 // raw-header queries, InternetGetConnectedState (real TCP probe),
 // InternetCheckConnection / InternetAttemptConnect (real probes),
 // InternetTimeFrom/ToSystemTime (RFC 1123).
-// What is honest: HTTPS returns ERROR_INTERNET_SECURITY_CHANNEL_ERROR
-// (12057) — no TLS wired yet; FTP/Gopher/URL-cache/dial-up return
+// HTTPS streams through the OS TLS stack (net_http pull source;
+// headers first, body on demand, no size cap); where no TLS stack
+// exists it returns ERROR_INTERNET_SECURITY_CHANNEL_ERROR (12057),
+// named, never downgraded to HTTP. FTP/Gopher/URL-cache/dial-up return
 // ERROR_INTERNET_CANNOT_CONNECT (12029) with a log line naming the function.
 // Async status callbacks are stored and returned but never fired — the bridge
 // has no guest-callback invocation path; a game that depends on async
@@ -599,7 +601,9 @@ void* TRT_GUEST_ABI wininet_InternetOpenW(const u16* agent, u32 access,
                                           const u16* proxy, const u16* bypass,
                                           u32 flags) {
   (void)bypass;
-  (void)flags;
+  if (flags & 0x10000000u)  // INTERNET_FLAG_ASYNC
+    log_line("wininet: INTERNET_FLAG_ASYNC requested; operations complete "
+             "synchronously and status callbacks are not fired (parked)");
   char agent8[128], proxy8[256];
   w2a(agent, agent8, sizeof(agent8));
   w2a(proxy, proxy8, sizeof(proxy8));
@@ -636,7 +640,9 @@ void* TRT_GUEST_ABI wininet_InternetOpenA(const char* agent, u32 access,
                                           const char* proxy,
                                           const char* bypass, u32 flags) {
   (void)bypass;
-  (void)flags;
+  if (flags & 0x10000000u)  // INTERNET_FLAG_ASYNC
+    log_line("wininet: INTERNET_FLAG_ASYNC requested; operations complete "
+             "synchronously and status callbacks are not fired (parked)");
   void* h = inet_alloc(0);
   if (!h) {
     inet_seterr(k_err_invalid_parameter, "out of WinINet handles");
@@ -996,7 +1002,8 @@ int TRT_GUEST_ABI wininet_InternetReadFile(void* file, void* buf, u32 bytes,
     return 0;
   }
   u32 got = 0;
-  if (!trt_http_read(r->conn, (char*)buf, bytes, &got)) {
+  // Short read: progressive/live data returns as it arrives.
+  if (!trt_http_read_some(r->conn, (char*)buf, bytes, &got)) {
     inet_seterr((u32)trt_http_last_error(), "read failed");
     return 0;
   }
@@ -1043,7 +1050,13 @@ int TRT_GUEST_ABI wininet_InternetQueryDataAvailable(void* file, u32* avail,
     inet_seterr(k_err_cannot_connect, "no connection");
     return 0;
   }
-  if (avail) *avail = trt_http_available(r->conn);
+  u32 a = 0;
+  if (!trt_http_wait_available(r->conn, &a)) {
+    inet_seterr((u32)trt_http_last_error(),
+                "InternetQueryDataAvailable: transport error");
+    return 0;
+  }
+  if (avail) *avail = a;  // 0 only at clean EOF
   inet_seterr(0, nullptr);
   return 1;
 }

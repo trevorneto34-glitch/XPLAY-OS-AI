@@ -37,6 +37,8 @@ int TRT_STDCALL trt_PostMessageW(void*, u32, u64, i64);
 int TRT_STDCALL trt_RegisterRawInputDevices(const void*, u32, u32);
 u32 TRT_STDCALL trt_GetRawInputData(void*, u32, void*, u32*, u32);
 u32 TRT_STDCALL trt_GetRawInputBuffer(void*, u32*, u32);
+u32 TRT_STDCALL trt_GetRawInputDeviceList(void*, u32*, u32);
+u32 TRT_STDCALL trt_GetRawInputDeviceInfoA(void*, u32, void*, u32*);
 int TRT_STDCALL trt_EnableMouseInPointer(int);
 int TRT_STDCALL trt_IsMouseInPointerEnabled(void);
 int TRT_STDCALL trt_GetPointerInfo(u32, void*);
@@ -221,6 +223,55 @@ int main() {
     CHECK(trt_GetRawInputData((void*)(uintptr_t)0xdeadbeef, 0x10000003, buf,
                               &sz, 24) == 0xFFFFFFFFu,
           "stale hRawInput -> -1");
+  }
+
+  // Raw Input gamepad: SDL2/FNA engines (Celeste) find controllers only
+  // through RawInput HID enumeration + WM_INPUT reports, never XInput.
+  {
+    struct rid { u16 page, usage; u32 flags; u64 hwnd; };
+    rid devs[2] = {{1, 4, 0, 0}, {1, 5, 0, 0}};  // joystick + gamepad
+    CHECK(trt_RegisterRawInputDevices(devs, 2, 16) == 1,
+          "RegisterRawInputDevices gamepad usages");
+    u32 ndev = 0;
+    CHECK(trt_GetRawInputDeviceList(nullptr, &ndev, 16) == 0 && ndev >= 3,
+          "raw device list count includes gamepad");
+    struct rid_list { u64 h; u32 type; u32 pad; };
+    rid_list list[8]{};
+    u32 cap = 8;
+    const u32 got_list = trt_GetRawInputDeviceList(list, &cap, 16);
+    bool pad_listed = false;
+    for (u32 i = 0; i < got_list && i < 8; ++i)
+      if (list[i].type == 2 && list[i].h == 0x00060003ULL) pad_listed = true;
+    CHECK(pad_listed, "raw device list has RIM_TYPEHID gamepad");
+    char name[160]{};
+    u32 nsz = sizeof(name);
+    CHECK(trt_GetRawInputDeviceInfoA((void*)(uintptr_t)0x00060003ULL,
+                                     0x20000007u, name, &nsz) > 0 &&
+              strstr(name, "VID_045E&PID_02FF&IG_00") != nullptr,
+          "raw gamepad name is XInput IG_00 path SDL recognises");
+    u32 info[8]{};
+    u32 isz = sizeof(info);
+    CHECK(trt_GetRawInputDeviceInfoA((void*)(uintptr_t)0x00060003ULL,
+                                     0x2000000bu, info, &isz) == sizeof(info) &&
+              info[1] == 2 && info[2] == 0x045Eu && info[3] == 0x02FFu &&
+              (info[5] & 0xFFFFu) == 1 && (info[5] >> 16) == 5,
+          "raw gamepad device info usage page 1 usage 5");
+    { trt_msg t{}; while (trt_msg_peek(&t, true)) {} }
+    trt_input_pad_state_n(0, true, 0, 0, 0, 0, 0x1000 /*A*/, 0, 0);
+    trt_msg t{};
+    CHECK(trt_msg_peek(&t, true) && t.message == 0x00FF,
+          "pad change posts WM_INPUT");
+    u8 buf[64]{};
+    u32 sz = sizeof(buf);
+    const u32 got =
+        trt_GetRawInputData((void*)(uintptr_t)t.lparam, 0x10000003, buf, &sz, 24);
+    u32 rtype = 0, size_hid = 0;
+    memcpy(&rtype, buf, 4);
+    memcpy(&size_hid, buf + 24, 4);
+    CHECK(got == 45 && rtype == 2 && size_hid == 13 && (buf[32] & 0x01),
+          "WM_INPUT HID report carries A button");
+    trt_input_pad_state_n(0, true, 0, 0, 0, 0, 0, 0, 0);
+    { trt_msg d{}; while (trt_msg_peek(&d, true)) {} }
   }
 
   // Unity drains one WM_INPUT and then asks for the remaining raw messages.
