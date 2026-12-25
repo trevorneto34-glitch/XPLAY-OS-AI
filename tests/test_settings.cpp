@@ -150,7 +150,7 @@ int main() {
           holiday.theme_preset==longan::christmas_theme, "Christmas selectable by name");
     CHECK(longan::settings_store(holiday,root), "write Christmas theme");
     longan::settings_load(root);
-    CHECK(longan::dashboard_preferences_get().preset==9 && !longan::dashboard_preferences_get().animate &&
+    CHECK(longan::dashboard_preferences_get().preset==longan::christmas_theme && !longan::dashboard_preferences_get().animate &&
           std::string(longan::trt_theme_at(longan::christmas_theme).name)=="Christmas", "Christmas persists with snow off");
     for (const int id : {longan::halloween_theme,longan::midnight_theme,longan::aurora_theme}) {
       const std::string patch=std::string("{\"theme_preset\":\"")+longan::trt_theme_at(id).name+
