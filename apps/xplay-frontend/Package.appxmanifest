@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" IgnorableNamespaces="uap">
+  <Identity Name="XPLAY.Frontend" Publisher="CN=TiramisuDev" Version="1.0.0.0" ProcessorArchitecture="x64"/>
+  <Properties><DisplayName>XPLAY OS</DisplayName><PublisherDisplayName>XPLAY OS</PublisherDisplayName><Logo>Assets\StoreLogo.png</Logo></Properties>
+  <Dependencies><TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.19041.0" MaxVersionTested="10.0.22621.0"/></Dependencies>
+  <Resources><Resource Language="en-US"/></Resources>
+  <Applications><Application Id="App" Executable="$targetnametoken$.exe" EntryPoint="XPLAY.Frontend.App">
+    <uap:VisualElements DisplayName="XPLAY OS" Description="XPLAY OS console frontend" BackgroundColor="#080D1B" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png"/>
+  </Application></Applications>
+  <Capabilities><Capability Name="internetClient"/><uap:Capability Name="removableStorage"/></Capabilities>
+</Package>
