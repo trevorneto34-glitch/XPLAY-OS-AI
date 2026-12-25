@@ -3036,7 +3036,11 @@ static int lookup_arg_count(const char* module, const char* symbol) {
         {"ntdll","NtQueryDirectoryFileEx",10},
         {"ntdll","ZwQueryDirectoryFileEx",10},
         {"mfplat","MFCreateFile",5},
+        {"mfplat","MFCreateMFByteStreamOnStream",2},  // run412
         {"mfplat","MFCreateSourceResolver",1},
+        {"qwave","QOSCreateHandle",2},{"qwave","QOSAddSocketToFlow",6},
+        {"qwave","QOSRemoveSocketFromFlow",4},{"qwave","QOSCloseHandle",1},
+        {"qwave","QOSSetFlow",7},{"qwave","QOSQueryFlow",7},
         {"mf","MFCreateSourceResolver",1},
         {"evr","MFCreateSourceResolver",1},
         {"iphlpapi","GetIpAddrTable",3},

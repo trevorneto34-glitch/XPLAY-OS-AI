@@ -16253,6 +16253,235 @@ static void test_run408_backyard_wide_msvcp140_and_gdiplus() {
   check(clone && clone(nullptr, &cloned) != 0, "run408: GdipCloneFontFamily null fails");
 }
 
+
+// run412: Avatar Legends surface (qwave QoS, MFCreateMFByteStreamOnStream,
+// icu ucal/uenum, MSVCP140 ios_base virtual dtor) + Rigs of Rods audit.
+namespace {
+struct FakeIStream {
+  const void** vtbl = nullptr;
+  std::vector<u8> data;
+  u64 pos = 0;
+  u32 ref = 1;
+};
+i32 TRT_GUEST_ABI fake_is_qi(void* s, const u8*, void** out) {
+  if (!out) return (i32)0x80004003u;
+  *out = s;
+  return 0;
+}
+u32 TRT_GUEST_ABI fake_is_addref(void* s) { return ++((FakeIStream*)s)->ref; }
+u32 TRT_GUEST_ABI fake_is_release(void* s) { return --((FakeIStream*)s)->ref; }
+i32 TRT_GUEST_ABI fake_is_read(void* s, u8* buf, u32 cb, u32* read) {
+  auto* f = (FakeIStream*)s;
+  u32 n = 0;
+  while (n < cb && f->pos < f->data.size()) buf[n++] = f->data[f->pos++];
+  if (read) *read = n;
+  return n == cb ? 0 : 1;  // S_FALSE on short read, like a real IStream
+}
+i32 TRT_GUEST_ABI fake_is_write(void* s, const u8* buf, u32 cb, u32* written) {
+  auto* f = (FakeIStream*)s;
+  for (u32 i = 0; i < cb; ++i) {
+    if (f->pos < f->data.size()) f->data[f->pos] = buf[i];
+    else f->data.push_back(buf[i]);
+    ++f->pos;
+  }
+  if (written) *written = cb;
+  return 0;
+}
+i32 TRT_GUEST_ABI fake_is_seek(void* s, i64 move, u32 origin, u64* new_pos) {
+  auto* f = (FakeIStream*)s;
+  i64 base = origin == 1 ? (i64)f->pos
+             : origin == 2 ? (i64)f->data.size() : 0;
+  i64 next = base + move;
+  if (next < 0) return (i32)0x80070057u;
+  f->pos = (u64)next;
+  if (new_pos) *new_pos = f->pos;
+  return 0;
+}
+i32 TRT_GUEST_ABI fake_is_setsize(void* s, u64 size) {
+  ((FakeIStream*)s)->data.resize((size_t)size);
+  return 0;
+}
+i32 TRT_GUEST_ABI fake_is_stat(void* s, u8* stat, u32) {
+  memset(stat, 0, 128);
+  *(u64*)(stat + 16) = ((FakeIStream*)s)->data.size();  // STATSTG.cbSize
+  *(u32*)(stat + 48) = 2;  // STATSTG.grfMode = STGM_READWRITE
+  return 0;
+}
+i32 TRT_GUEST_ABI fake_is_commit(void*, u32) { return 0; }
+const void* g_fake_istream_vtbl[14] = {
+    (const void*)&fake_is_qi,      (const void*)&fake_is_addref,
+    (const void*)&fake_is_release, (const void*)&fake_is_read,
+    (const void*)&fake_is_write,  (const void*)&fake_is_seek,
+    (const void*)&fake_is_setsize, nullptr,
+    (const void*)&fake_is_commit,  nullptr,
+    nullptr,                       nullptr,
+    (const void*)&fake_is_stat,    nullptr,
+};
+}  // namespace
+
+static void test_run412_avatar_qwave_mf_icu(void) {
+  printf("[test_run412] Avatar Legends qwave/MF-stream/icu + ios_base dtor\n");
+  trt_bridge_register_sys_extras();
+  // MSVCP140 ios_base virtual destructor resolves (Avatar + Rigs surface).
+  check(trt_resolve_export("msvcp140.dll", "??1ios_base@std@@UEAA@XZ", 0) != nullptr,
+        "run412: MSVCP140 ??1ios_base@std@@UEAA@XZ resolves");
+  // qwave QoS handle/flow lifecycle.
+  using QosCreateFn = i32(TRT_STDCALL*)(const void*, void**);
+  using QosAddFn = i32(TRT_STDCALL*)(void*, u64, const void*, u32, u32, u32*);
+  using QosRemoveFn = i32(TRT_STDCALL*)(void*, u64, u32, u32);
+  using QosCloseFn = i32(TRT_STDCALL*)(void*);
+  auto qos_create = resolve_fn<QosCreateFn>("qwave.dll", "QOSCreateHandle");
+  auto qos_add = resolve_fn<QosAddFn>("qwave.dll", "QOSAddSocketToFlow");
+  auto qos_remove = resolve_fn<QosRemoveFn>("qwave.dll", "QOSRemoveSocketFromFlow");
+  auto qos_close = resolve_fn<QosCloseFn>("qwave.dll", "QOSCloseHandle");
+  check(qos_create && qos_add && qos_remove && qos_close,
+        "run412: qwave QOSCreate/Add/Remove/Close resolve");
+  if (qos_create && qos_add && qos_remove && qos_close) {
+    u16 version[2] = {1, 0};
+    void* handle = nullptr;
+    check(qos_create(version, &handle) == 1 && handle != nullptr,
+          "run412: QOSCreateHandle v1 succeeds");
+    u32 flow = 0;
+    check(qos_add(handle, 0, nullptr, 0, 0, &flow) == 1 && flow != 0,
+          "run412: QOSAddSocketToFlow assigns a nonzero flow id");
+    check(qos_remove(handle, 0, flow, 0) == 1,
+          "run412: QOSRemoveSocketFromFlow succeeds");
+    check(qos_close(handle) == 1, "run412: QOSCloseHandle succeeds");
+    check(qos_close(handle) == 0, "run412: QOSCloseHandle twice fails");
+    check(qos_add(nullptr, 0, nullptr, 0, 0, &flow) == 0,
+          "run412: QOSAddSocketToFlow null handle fails");
+    check(qos_create(nullptr, &handle) == 0,
+          "run412: QOSCreateHandle null version fails");
+  }
+  // MFCreateMFByteStreamOnStream over a fake guest IStream.
+  using MfCreateOnStreamFn = i32(TRT_GUEST_ABI*)(void*, void**);
+  auto mf_create = resolve_fn<MfCreateOnStreamFn>(
+      "mfplat.dll", "MFCreateMFByteStreamOnStream");
+  check(mf_create != nullptr,
+        "run412: mfplat!MFCreateMFByteStreamOnStream resolves");
+  if (mf_create) {
+    void* out = nullptr;
+    check(mf_create(nullptr, &out) == (i32)0x80004003u && out == nullptr,
+          "run412: MFCreateMFByteStreamOnStream null stream is E_POINTER");
+    FakeIStream fake;
+    fake.vtbl = g_fake_istream_vtbl;
+    const char* payload = "tiramisu-bytestream";
+    fake.data.assign(payload, payload + strlen(payload));
+    check(mf_create(&fake, &out) == 0 && out != nullptr && fake.ref == 2,
+          "run412: MFCreateMFByteStreamOnStream wraps and AddRefs");
+    if (out) {
+      const void** vt = *(const void***)out;
+      using BsLenFn = i32(TRT_GUEST_ABI*)(void*, u64*);
+      using BsReadFn = i32(TRT_GUEST_ABI*)(void*, u8*, u32, u32*);
+      using BsSeekFn = i32(TRT_GUEST_ABI*)(void*, u32, i64, u32, u64*);
+      using BsWriteFn = i32(TRT_GUEST_ABI*)(void*, const u8*, u32, u32*);
+      using BsEosFn = i32(TRT_GUEST_ABI*)(void*, int*);
+      using BsReleaseFn = u32(TRT_GUEST_ABI*)(void*);
+      auto bs_len = (BsLenFn)vt[4];
+      auto bs_read = (BsReadFn)vt[9];
+      auto bs_write = (BsWriteFn)vt[12];
+      auto bs_seek = (BsSeekFn)vt[15];
+      auto bs_eos = (BsEosFn)vt[8];
+      auto bs_release = (BsReleaseFn)vt[2];
+      using BsCapsFn = i32(TRT_GUEST_ABI*)(void*, u32*);
+      u32 caps = 0;
+      check(((BsCapsFn)vt[3])(out, &caps) == 0 && caps == 0x7u,
+            "run412: IMFByteStream caps derived READABLE|WRITABLE|SEEKABLE");
+      u64 len = 0;
+      check(bs_len(out, &len) == 0 && len == strlen(payload),
+            "run412: IMFByteStream GetLength reads IStream Stat cbSize");
+      u8 buf[32] = {};
+      u32 got = 0;
+      check(bs_read(out, buf, 8, &got) == 0 && got == 8 &&
+                memcmp(buf, "tiramisu", 8) == 0,
+            "run412: IMFByteStream Read calls through to IStream");
+      u64 cur = 0;
+      check(bs_seek(out, 0, 0, 0, &cur) == 0 && cur == 0,
+            "run412: IMFByteStream Seek(begin) rewinds IStream");
+      u32 put = 0;
+      check(bs_write(out, (const u8*)"TIRAMISU", 8, &put) == 0 && put == 8 &&
+                memcmp(fake.data.data(), "TIRAMISU", 8) == 0,
+            "run412: IMFByteStream Write calls through to IStream");
+      bs_seek(out, 2, 0, 0, &cur);
+      int eos = 0;
+      check(bs_eos(out, &eos) == 0 && eos == 1,
+            "run412: IMFByteStream IsEndOfStream at end");
+      bs_release(out);
+      check(fake.ref == 1,
+            "run412: IMFByteStream Release drops the IStream reference");
+    }
+  }
+  // icu ucal/uenum.
+  using UcalOpenFn = void*(TRT_GUEST_ABI*)(const u16*, i32, const char*, i32, i32*);
+  using UcalCloseFn = void(TRT_GUEST_ABI*)(void*);
+  using UcalSetMillisFn = void(TRT_GUEST_ABI*)(void*, double, i32*);
+  using UcalGetFn = i32(TRT_GUEST_ABI*)(const void*, i32, i32*);
+  auto ucal_open = resolve_fn<UcalOpenFn>("icu.dll", "ucal_open");
+  auto ucal_close = resolve_fn<UcalCloseFn>("icu.dll", "ucal_close");
+  auto ucal_set = resolve_fn<UcalSetMillisFn>("icu.dll", "ucal_setMillis");
+  auto ucal_get = resolve_fn<UcalGetFn>("icu.dll", "ucal_get");
+  check(ucal_open && ucal_close && ucal_set && ucal_get,
+        "run412: icu ucal_open/close/setMillis/get resolve");
+  if (ucal_open && ucal_close && ucal_set && ucal_get) {
+    const u16 utc[] = {'U', 'T', 'C', 0};
+    i32 status = 0;
+    void* cal = ucal_open(utc, -1, "en_US", 0, &status);
+    check(cal != nullptr && status == 0, "run412: ucal_open(UTC) succeeds");
+    // 2026-12-25T12:00:00Z, a Friday.
+    ucal_set(cal, 1798200000000.0, &status);
+    check(status == 0 && ucal_get(cal, 1, &status) == 2026 &&
+              ucal_get(cal, 2, &status) == 11 &&
+              ucal_get(cal, 5, &status) == 25 &&
+              ucal_get(cal, 11, &status) == 12 &&
+              ucal_get(cal, 7, &status) == 6 &&
+              ucal_get(cal, 6, &status) == 359,
+          "run412: ucal_get UTC fields for 2026-12-25T12:00Z");
+    status = 0;
+    ucal_get(cal, 99, &status);
+    check(status == 1, "run412: ucal_get bad field is ILLEGAL_ARGUMENT");
+    ucal_close(cal);
+  }
+  using UcalEnumFn = void*(TRT_GUEST_ABI*)(i32, const char*, const i32*, i32*);
+  using UenumCountFn = i32(TRT_GUEST_ABI*)(void*, i32*);
+  using UenumUnextFn = const u16*(TRT_GUEST_ABI*)(void*, i32*, i32*);
+  using UenumResetFn = void(TRT_GUEST_ABI*)(void*, i32*);
+  using UenumCloseFn = void(TRT_GUEST_ABI*)(void*);
+  auto ucal_enum = resolve_fn<UcalEnumFn>("icu.dll",
+                                          "ucal_openTimeZoneIDEnumeration");
+  auto uenum_count = resolve_fn<UenumCountFn>("icu.dll", "uenum_count");
+  auto uenum_unext = resolve_fn<UenumUnextFn>("icu.dll", "uenum_unext");
+  auto uenum_reset = resolve_fn<UenumResetFn>("icu.dll", "uenum_reset");
+  auto uenum_close = resolve_fn<UenumCloseFn>("icu.dll", "uenum_close");
+  check(ucal_enum && uenum_count && uenum_unext && uenum_reset && uenum_close,
+        "run412: icu timezone enumeration resolves");
+  if (ucal_enum && uenum_count && uenum_unext && uenum_reset && uenum_close) {
+    i32 status = 0;
+    void* e = ucal_enum(0, nullptr, nullptr, &status);
+    i32 count = e ? uenum_count(e, &status) : -1;
+    i32 len = 0;
+    const u16* first = e ? uenum_unext(e, &len, &status) : nullptr;
+    check(e && count >= 20 && first && len == 7 && first[0] == 'E',
+          "run412: uenum_count/unext yields Etc/UTC first");
+    uenum_reset(e, &status);
+    const u16* again = uenum_unext(e, &len, &status);
+    check(again && len == 7 && again[0] == 'E',
+          "run412: uenum_reset rewinds enumeration");
+    uenum_close(e);
+  }
+  using UcalDefaultTzFn = i32(TRT_GUEST_ABI*)(u16*, i32, i32*);
+  auto ucal_default = resolve_fn<UcalDefaultTzFn>("icu.dll",
+                                                  "ucal_getDefaultTimeZone");
+  check(ucal_default != nullptr, "run412: ucal_getDefaultTimeZone resolves");
+  if (ucal_default) {
+    u16 small[2] = {};
+    i32 status = 0;
+    i32 need = ucal_default(small, 2, &status);
+    check(need >= 2 && status == 15,
+          "run412: ucal_getDefaultTimeZone overflow semantics");
+  }
+}
+
+
 int main(int argc, char** argv) {
   unsigned soak_seconds = 0;
   if (argc != 1) {
@@ -16592,6 +16821,7 @@ int main(int argc, char** argv) {
   test_run404_alan_wake_surface();
   test_run408_backyard_wide_msvcp140_and_gdiplus();
   test_run409_webfishing_and_worms_surface();
+  test_run412_avatar_qwave_mf_icu();
   test_wine_crt_posix_msix_lane3();
 
   printf("RESULT: %zu passed, %zu failed\n", g_pass, g_fail);

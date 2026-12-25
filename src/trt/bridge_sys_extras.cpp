@@ -23,6 +23,7 @@
 #include <string.h>
 #include <vector>
 #include <set>
+#include <unordered_set>
 #include <utility>
 #include <cctype>
 #include "bridge_crypt32.h"
@@ -6950,6 +6951,279 @@ u16* TRT_GUEST_ABI icu_u_memchr(const u16* s, u16 c, i32 n) {
 }
 }  // extern "C"
 
+// ---- icu.dll ucal_*/uenum_* (run412, Avatar Legends) ----
+// Calendar + time-zone enumeration over the host clock. UDate is double
+// milliseconds since the Unix epoch. Fields are computed with gmtime_r for
+// UTC/GMT/Etc/UTC/empty zones and localtime_r otherwise (the console has no
+// tz database bridge, so a named non-UTC zone gets host-local fields; the
+// zone ID itself is preserved and reported back verbatim).
+namespace {
+constexpr i32 kUIllegalArgument = 1;
+constexpr i32 kUBufferOverflow = 15;
+struct IcuCalendar {
+  double millis = 0;
+  std::string zone;  // UTF-8 copy of the requested zone ID
+};
+struct IcuEnumeration {
+  std::vector<std::string> items;
+  size_t index = 0;
+  std::u16string current;  // backing store for uenum_unext
+};
+bool icu_status_ok(i32* status) { return !status || *status <= 0; }
+void icu_set_status(i32* status, i32 v) { if (status && *status <= 0) *status = v; }
+std::string icu_u16_to_utf8(const u16* s, i32 len) {
+  std::string out;
+  if (!s) return out;
+  for (i32 i = 0; len < 0 ? s[i] != 0 : i < len; ++i) {
+    u32 c = s[i];
+    if (c >= 0xD800 && c <= 0xDBFF && (len < 0 || i + 1 < len) &&
+        s[i + 1] >= 0xDC00 && s[i + 1] <= 0xDFFF) {
+      c = 0x10000 + ((c - 0xD800) << 10) + (s[i + 1] - 0xDC00);
+      ++i;
+    }
+    if (c < 0x80) out += (char)c;
+    else if (c < 0x800) { out += (char)(0xC0 | (c >> 6)); out += (char)(0x80 | (c & 0x3F)); }
+    else if (c < 0x10000) { out += (char)(0xE0 | (c >> 12)); out += (char)(0x80 | ((c >> 6) & 0x3F)); out += (char)(0x80 | (c & 0x3F)); }
+    else { out += (char)(0xF0 | (c >> 18)); out += (char)(0x80 | ((c >> 12) & 0x3F)); out += (char)(0x80 | ((c >> 6) & 0x3F)); out += (char)(0x80 | (c & 0x3F)); }
+  }
+  return out;
+}
+std::u16string icu_utf8_to_u16(const std::string& s) {
+  std::u16string out;
+  for (size_t i = 0; i < s.size();) {
+    u32 c = (u8)s[i];
+    if (c >= 0xF0 && i + 3 < s.size()) { c = ((c & 7) << 18) | (((u8)s[i+1] & 0x3F) << 12) | (((u8)s[i+2] & 0x3F) << 6) | ((u8)s[i+3] & 0x3F); i += 4; }
+    else if (c >= 0xE0 && i + 2 < s.size()) { c = ((c & 0xF) << 12) | (((u8)s[i+1] & 0x3F) << 6) | ((u8)s[i+2] & 0x3F); i += 3; }
+    else if (c >= 0xC0 && i + 1 < s.size()) { c = ((c & 0x1F) << 6) | ((u8)s[i+1] & 0x3F); i += 2; }
+    else ++i;
+    if (c >= 0x10000) { c -= 0x10000; out += (char16_t)(0xD800 + (c >> 10)); out += (char16_t)(0xDC00 + (c & 0x3FF)); }
+    else out += (char16_t)c;
+  }
+  return out;
+}
+// ICU string-out convention: returns the full length needed; writes what
+// fits (NUL-terminated when capacity allows) and sets U_BUFFER_OVERFLOW_ERROR
+// when the result does not fit.
+i32 icu_write_u16(const std::string& utf8, u16* result, i32 capacity, i32* status) {
+  std::u16string wide = icu_utf8_to_u16(utf8);
+  i32 need = (i32)wide.size();
+  if (result && capacity > 0) {
+    i32 n = need < capacity - 1 ? need : capacity - 1;
+    for (i32 i = 0; i < n; ++i) result[i] = (u16)wide[i];
+    result[n] = 0;
+  }
+  if (need >= capacity) icu_set_status(status, kUBufferOverflow);
+  return need;
+}
+bool icu_zone_is_utc(const std::string& z) {
+  return z.empty() || z == "UTC" || z == "GMT" || z == "Etc/UTC" ||
+         z == "Etc/GMT" || z == "Universal" || z == "Zulu";
+}
+bool icu_calendar_tm(const IcuCalendar* cal, struct tm* out, i32* ms_part) {
+  double ms = cal->millis;
+  i64 whole_ms = (i64)ms;
+  if (ms < 0 && (double)whole_ms != ms) --whole_ms;
+  time_t secs = (time_t)(whole_ms / 1000);
+  i64 rem = whole_ms % 1000;
+  if (rem < 0) { rem += 1000; --secs; }
+  if (ms_part) *ms_part = (i32)rem;
+  if (icu_zone_is_utc(cal->zone)) return gmtime_r(&secs, out) != nullptr;
+  return localtime_r(&secs, out) != nullptr;
+}
+const char* const kIcuZoneIds[] = {
+    "Etc/UTC", "America/New_York", "America/Chicago", "America/Denver",
+    "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu",
+    "America/Toronto", "America/Mexico_City", "America/Sao_Paulo",
+    "Europe/London", "Europe/Paris", "Europe/Berlin", "Europe/Moscow",
+    "Africa/Cairo", "Asia/Dubai", "Asia/Karachi", "Asia/Kolkata",
+    "Asia/Dhaka", "Asia/Bangkok", "Asia/Shanghai", "Asia/Tokyo",
+    "Asia/Seoul", "Australia/Sydney", "Pacific/Auckland",
+};
+}  // namespace
+
+extern "C" {
+void* TRT_GUEST_ABI icu_ucal_open(const u16* zone_id, i32 len,
+                                  const char* /*locale*/, i32 /*type*/,
+                                  i32* status) {
+  if (!icu_status_ok(status)) return nullptr;
+  auto* cal = new IcuCalendar();
+  cal->zone = icu_u16_to_utf8(zone_id, len);
+  cal->millis = (double)std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::system_clock::now().time_since_epoch())
+                    .count();
+  return cal;
+}
+void TRT_GUEST_ABI icu_ucal_close(void* cal) { delete (IcuCalendar*)cal; }
+void TRT_GUEST_ABI icu_ucal_setMillis(void* cal, double millis, i32* status) {
+  if (!icu_status_ok(status)) return;
+  if (!cal) { icu_set_status(status, kUIllegalArgument); return; }
+  ((IcuCalendar*)cal)->millis = millis;
+}
+double TRT_GUEST_ABI icu_ucal_getMillis(const void* cal, i32* status) {
+  if (!icu_status_ok(status)) return 0;
+  if (!cal) { icu_set_status(status, kUIllegalArgument); return 0; }
+  return ((const IcuCalendar*)cal)->millis;
+}
+i32 TRT_GUEST_ABI icu_ucal_get(const void* cal_v, i32 field, i32* status) {
+  if (!icu_status_ok(status)) return 0;
+  if (!cal_v) { icu_set_status(status, kUIllegalArgument); return 0; }
+  const auto* cal = (const IcuCalendar*)cal_v;
+  struct tm t {};
+  i32 ms = 0;
+  if (!icu_calendar_tm(cal, &t, &ms)) {
+    icu_set_status(status, kUIllegalArgument);
+    return 0;
+  }
+  switch (field) {
+    case 0: return t.tm_year + 1900 >= 1 ? 1 : 0;          // ERA (AD=1)
+    case 1: return t.tm_year + 1900;                       // YEAR
+    case 2: return t.tm_mon;                               // MONTH 0-based
+    case 3: {                                              // WEEK_OF_YEAR
+      char buf[8] = {};
+      strftime(buf, sizeof(buf), "%U", &t);
+      return atoi(buf) + 1;
+    }
+    case 4: return (t.tm_mday - 1) / 7 + 1;                // WEEK_OF_MONTH
+    case 5: return t.tm_mday;                              // DATE
+    case 6: return t.tm_yday + 1;                          // DAY_OF_YEAR
+    case 7: return t.tm_wday + 1;                          // DAY_OF_WEEK Sun=1
+    case 8: return (t.tm_mday - 1) / 7 + 1;                // DAY_OF_WEEK_IN_MONTH
+    case 9: return t.tm_hour >= 12 ? 1 : 0;                 // AM_PM
+    case 10: return t.tm_hour % 12;                        // HOUR
+    case 11: return t.tm_hour;                             // HOUR_OF_DAY
+    case 12: return t.tm_min;                              // MINUTE
+    case 13: return t.tm_sec;                              // SECOND
+    case 14: return ms;                                    // MILLISECOND
+    case 15:  // ZONE_OFFSET ms: raw offset; tm_gmtoff already includes DST
+      return icu_zone_is_utc(cal->zone)
+                 ? 0
+                 : (i32)t.tm_gmtoff * 1000 - (t.tm_isdst > 0 ? 3600000 : 0);
+    case 16: return t.tm_isdst > 0 ? 3600000 : 0;          // DST_OFFSET ms
+    case 17: return t.tm_year + 1900;                      // YEAR_WOY (approx)
+    case 18: return t.tm_wday + 1;                         // DOW_LOCAL (Sun=1)
+    case 19: return t.tm_year + 1900;                      // EXTENDED_YEAR
+    case 20: {                                             // JULIAN_DAY
+      double days = cal->millis / 86400000.0;
+      return (i32)(days + 2440587.5);
+    }
+    case 21:                                               // MILLISECONDS_IN_DAY
+      return ((t.tm_hour * 60 + t.tm_min) * 60 + t.tm_sec) * 1000 + ms;
+    case 22: return 0;                                     // IS_LEAP_MONTH
+    default:
+      icu_set_status(status, kUIllegalArgument);
+      return 0;
+  }
+}
+i32 TRT_GUEST_ABI icu_ucal_inDaylightTime(const void* cal_v, i32* status) {
+  if (!icu_status_ok(status)) return 0;
+  if (!cal_v) { icu_set_status(status, kUIllegalArgument); return 0; }
+  struct tm t {};
+  if (!icu_calendar_tm((const IcuCalendar*)cal_v, &t, nullptr)) return 0;
+  return t.tm_isdst > 0 ? 1 : 0;
+}
+i32 TRT_GUEST_ABI icu_ucal_getTimeZoneDisplayName(const void* cal_v,
+                                                  i32 /*type*/,
+                                                  const char* /*locale*/,
+                                                  u16* result, i32 capacity,
+                                                  i32* status) {
+  if (!icu_status_ok(status)) return 0;
+  if (!cal_v) { icu_set_status(status, kUIllegalArgument); return 0; }
+  const auto* cal = (const IcuCalendar*)cal_v;
+  // No localized display-name table on console: the zone ID itself is the
+  // honest answer (callers rendering it get "America/New_York", not a
+  // fabricated "Eastern Time").
+  return icu_write_u16(cal->zone.empty() ? "Etc/UTC" : cal->zone, result,
+                       capacity, status);
+}
+const char* TRT_GUEST_ABI icu_ucal_getTZDataVersion(i32* status) {
+  if (!icu_status_ok(status)) return nullptr;
+  // Approximation label only: fields come from the host clock, not a tz
+  // database this bridge ships.
+  return "2024a";
+}
+i32 TRT_GUEST_ABI icu_ucal_getDefaultTimeZone(u16* result, i32 capacity,
+                                              i32* status) {
+  if (!icu_status_ok(status)) return 0;
+  const char* tz = getenv("TZ");
+  if (tz && tz[0] == ':') ++tz;  // POSIX TZ may carry a leading ':'
+  std::string zone = (tz && tz[0]) ? tz : "Etc/UTC";
+  return icu_write_u16(zone, result, capacity, status);
+}
+i32 TRT_GUEST_ABI icu_ucal_getCanonicalTimeZoneID(const u16* id, i32 len,
+                                                  u16* result, i32 capacity,
+                                                  i32* is_system_id,
+                                                  i32* status) {
+  if (!icu_status_ok(status)) return 0;
+  if (!id) { icu_set_status(status, kUIllegalArgument); return 0; }
+  std::string zone = icu_u16_to_utf8(id, len);
+  bool system = false;
+  for (const char* z : kIcuZoneIds) if (zone == z) system = true;
+  if (icu_zone_is_utc(zone)) { zone = "Etc/UTC"; system = true; }
+  if (is_system_id) *is_system_id = system ? 1 : 0;
+  return icu_write_u16(zone, result, capacity, status);
+}
+double TRT_GUEST_ABI icu_ucal_getTimeZoneTransitionDate(const void* cal_v,
+                                                        i32 /*type*/,
+                                                        i32* in_daylight,
+                                                        i32* status) {
+  // No tz transition database on console: honest failure, not a fake date.
+  if (in_daylight) *in_daylight = 0;
+  if (!cal_v) { icu_set_status(status, kUIllegalArgument); return 0; }
+  icu_set_status(status, kUIllegalArgument);
+  return 0;
+}
+void* TRT_GUEST_ABI icu_ucal_openTimeZoneIDEnumeration(i32 zone_type,
+                                                       const char* /*region*/,
+                                                       const i32* /*raw_offset*/,
+                                                       i32* status) {
+  if (!icu_status_ok(status)) return nullptr;
+  if (zone_type < 0 || zone_type > 2) {
+    icu_set_status(status, kUIllegalArgument);
+    return nullptr;
+  }
+  auto* e = new IcuEnumeration();
+  for (const char* z : kIcuZoneIds) e->items.emplace_back(z);
+  return e;
+}
+void TRT_GUEST_ABI icu_uenum_close(void* e) { delete (IcuEnumeration*)e; }
+i32 TRT_GUEST_ABI icu_uenum_count(void* e_v, i32* status) {
+  if (!icu_status_ok(status)) return -1;
+  if (!e_v) { icu_set_status(status, kUIllegalArgument); return -1; }
+  return (i32)((IcuEnumeration*)e_v)->items.size();
+}
+const u16* TRT_GUEST_ABI icu_uenum_unext(void* e_v, i32* result_length,
+                                         i32* status) {
+  if (!icu_status_ok(status)) return nullptr;
+  if (!e_v) { icu_set_status(status, kUIllegalArgument); return nullptr; }
+  auto* e = (IcuEnumeration*)e_v;
+  if (e->index >= e->items.size()) {
+    if (result_length) *result_length = 0;
+    return nullptr;
+  }
+  e->current = icu_utf8_to_u16(e->items[e->index++]);
+  if (result_length) *result_length = (i32)e->current.size();
+  return (const u16*)e->current.c_str();
+}
+const char* TRT_GUEST_ABI icu_uenum_next(void* e_v, i32* result_length,
+                                         i32* status) {
+  if (!icu_status_ok(status)) return nullptr;
+  if (!e_v) { icu_set_status(status, kUIllegalArgument); return nullptr; }
+  auto* e = (IcuEnumeration*)e_v;
+  if (e->index >= e->items.size()) {
+    if (result_length) *result_length = 0;
+    return nullptr;
+  }
+  const std::string& s = e->items[e->index++];
+  if (result_length) *result_length = (i32)s.size();
+  return s.c_str();
+}
+void TRT_GUEST_ABI icu_uenum_reset(void* e_v, i32* status) {
+  if (!icu_status_ok(status)) return;
+  if (!e_v) { icu_set_status(status, kUIllegalArgument); return; }
+  ((IcuEnumeration*)e_v)->index = 0;
+}
+}  // extern "C"
+
 // ---- atlthunk.dll (Brawlhalla) ----
 // Honest fail-visible stub: returning NULL from AtlThunk_AllocateData causes
 // ATL to fall back to its standard VirtualAlloc thunk path.
@@ -6957,6 +7231,125 @@ void* TRT_STDCALL sysx_AtlThunk_AllocateData(void) { return nullptr; }
 void TRT_STDCALL sysx_AtlThunk_InitData(void* /*thunk*/, void* /*proc*/, u64 /*ctx*/) {}
 void* TRT_STDCALL sysx_AtlThunk_DataToCode(void* /*thunk*/) { return nullptr; }
 void TRT_STDCALL sysx_AtlThunk_FreeData(void* /*thunk*/) {}
+
+// ---- qwave.dll (Quality Windows Audio/Video Experience) ----
+// QoS traffic shaping is advisory and unavailable on console; sockets are
+// untouched and continue to work normally.
+namespace {
+struct QosHandleObj {
+  u32 magic = 0x51574156u;  // 'QWAV'
+};
+std::mutex g_qos_mu;
+std::unordered_set<void*> g_qos_handles;
+std::atomic<u32> g_qos_next_flow_id{1};
+
+bool qos_valid_handle(void* h) {
+  if (!h) return false;
+  std::lock_guard<std::mutex> lk(g_qos_mu);
+  return g_qos_handles.count(h) != 0;
+}
+}  // namespace
+
+int TRT_STDCALL sysx_QOSCreateHandle(const void* version, void** qos_handle) {
+  if (!version || !qos_handle) {
+    trt_SetLastError(87u);  // ERROR_INVALID_PARAMETER
+    return 0;
+  }
+  u16 major = *(const u16*)version;
+  if (major != 1u) {
+    trt_SetLastError(87u);  // ERROR_INVALID_PARAMETER
+    return 0;
+  }
+  auto* obj = new QosHandleObj();
+  {
+    std::lock_guard<std::mutex> lk(g_qos_mu);
+    g_qos_handles.insert(obj);
+  }
+  *qos_handle = obj;
+  return 1;
+}
+
+int TRT_STDCALL sysx_QOSAddSocketToFlow(void* qos_handle, u64 /*socket*/,
+                                        const void* /*dest_addr*/,
+                                        u32 /*traffic_type*/, u32 /*flags*/,
+                                        u32* flow_id) {
+  if (!qos_valid_handle(qos_handle)) {
+    trt_SetLastError(6u);  // ERROR_INVALID_HANDLE
+    return 0;
+  }
+  if (flow_id) {
+    u32 id = g_qos_next_flow_id.fetch_add(1u, std::memory_order_relaxed);
+    if (id == 0) id = g_qos_next_flow_id.fetch_add(1u, std::memory_order_relaxed);
+    *flow_id = id;
+  }
+  return 1;
+}
+
+int TRT_STDCALL sysx_QOSRemoveSocketFromFlow(void* qos_handle, u64 /*socket*/,
+                                             u32 /*flow_id*/, u32 /*flags*/) {
+  if (!qos_valid_handle(qos_handle)) {
+    trt_SetLastError(6u);  // ERROR_INVALID_HANDLE
+    return 0;
+  }
+  return 1;
+}
+
+int TRT_STDCALL sysx_QOSCloseHandle(void* qos_handle) {
+  if (!qos_handle) {
+    trt_SetLastError(6u);  // ERROR_INVALID_HANDLE
+    return 0;
+  }
+  QosHandleObj* obj = nullptr;
+  {
+    std::lock_guard<std::mutex> lk(g_qos_mu);
+    auto it = g_qos_handles.find(qos_handle);
+    if (it == g_qos_handles.end()) {
+      trt_SetLastError(6u);  // ERROR_INVALID_HANDLE
+      return 0;
+    }
+    obj = static_cast<QosHandleObj*>(*it);
+    g_qos_handles.erase(it);
+  }
+  delete obj;
+  return 1;
+}
+
+int TRT_STDCALL sysx_QOSSetFlow(void* qos_handle, u32 flow_id, u32 /*op*/,
+                                u32 /*size*/, const void* /*buf*/,
+                                u32 /*flags*/, void* /*overlapped*/) {
+  if (!qos_valid_handle(qos_handle)) {
+    trt_SetLastError(6u);  // ERROR_INVALID_HANDLE
+    return 0;
+  }
+  if (flow_id == 0) {
+    trt_SetLastError(87u);  // ERROR_INVALID_PARAMETER
+    return 0;
+  }
+  return 1;
+}
+
+int TRT_STDCALL sysx_QOSQueryFlow(void* qos_handle, u32 flow_id, u32 /*op*/,
+                                  u32* size, void* buf, u32 /*flags*/,
+                                  void* /*overlapped*/) {
+  if (!qos_valid_handle(qos_handle)) {
+    trt_SetLastError(6u);  // ERROR_INVALID_HANDLE
+    return 0;
+  }
+  if (flow_id == 0 || !size) {
+    trt_SetLastError(87u);  // ERROR_INVALID_PARAMETER
+    return 0;
+  }
+  // No shaping state exists to report: the honest result is a zeroed
+  // struct of exactly the size the caller offered (*size = bytes written).
+  if (!buf && *size > 0) {
+    trt_SetLastError(87u);  // ERROR_INVALID_PARAMETER
+    return 0;
+  }
+  if (buf && *size > 0) {
+    memset(buf, 0, *size);
+  }
+  return 1;
+}
 
 
 // ---- sfc.dll (UploadedGame) ----
@@ -8351,6 +8744,23 @@ int trt_bridge_register_sys_extras(void) {
       {"u_memset", (void*)&icu_u_memset},
       {"u_memcmp", (void*)&icu_u_memcmp},
       {"u_memchr", (void*)&icu_u_memchr},
+      {"ucal_open", (void*)&icu_ucal_open},
+      {"ucal_close", (void*)&icu_ucal_close},
+      {"ucal_setMillis", (void*)&icu_ucal_setMillis},
+      {"ucal_getMillis", (void*)&icu_ucal_getMillis},
+      {"ucal_get", (void*)&icu_ucal_get},
+      {"ucal_inDaylightTime", (void*)&icu_ucal_inDaylightTime},
+      {"ucal_getTimeZoneDisplayName", (void*)&icu_ucal_getTimeZoneDisplayName},
+      {"ucal_getTZDataVersion", (void*)&icu_ucal_getTZDataVersion},
+      {"ucal_getDefaultTimeZone", (void*)&icu_ucal_getDefaultTimeZone},
+      {"ucal_getCanonicalTimeZoneID", (void*)&icu_ucal_getCanonicalTimeZoneID},
+      {"ucal_getTimeZoneTransitionDate", (void*)&icu_ucal_getTimeZoneTransitionDate},
+      {"ucal_openTimeZoneIDEnumeration", (void*)&icu_ucal_openTimeZoneIDEnumeration},
+      {"uenum_close", (void*)&icu_uenum_close},
+      {"uenum_count", (void*)&icu_uenum_count},
+      {"uenum_unext", (void*)&icu_uenum_unext},
+      {"uenum_next", (void*)&icu_uenum_next},
+      {"uenum_reset", (void*)&icu_uenum_reset},
   };
   trt_module_register("icuuc.dll", TRT_ROUTE_BUILTIN, k_icuuc,
                       (int)(sizeof(k_icuuc) / sizeof(k_icuuc[0])));
@@ -8366,6 +8776,16 @@ int trt_bridge_register_sys_extras(void) {
   };
   trt_module_register("atlthunk.dll", TRT_ROUTE_BUILTIN, k_atlthunk,
                       (int)(sizeof(k_atlthunk) / sizeof(k_atlthunk[0])));
+  static const trt_named_fn k_qwave[] = {
+      {"QOSCreateHandle", (void*)&sysx_QOSCreateHandle},
+      {"QOSAddSocketToFlow", (void*)&sysx_QOSAddSocketToFlow},
+      {"QOSRemoveSocketFromFlow", (void*)&sysx_QOSRemoveSocketFromFlow},
+      {"QOSCloseHandle", (void*)&sysx_QOSCloseHandle},
+      {"QOSSetFlow", (void*)&sysx_QOSSetFlow},
+      {"QOSQueryFlow", (void*)&sysx_QOSQueryFlow},
+  };
+  trt_module_register("qwave.dll", TRT_ROUTE_BUILTIN, k_qwave,
+                      (int)(sizeof(k_qwave) / sizeof(k_qwave[0])));
   static const trt_named_fn k_sfc[] = {
       {"SRSetRestorePointW", (void*)&sysx_SRSetRestorePointW},
       {"SRSetRestorePointA", (void*)&sysx_SRSetRestorePointA},

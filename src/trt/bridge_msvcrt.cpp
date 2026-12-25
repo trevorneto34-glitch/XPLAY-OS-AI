@@ -10118,6 +10118,15 @@ static void* g_pe64_vtable_ios_base[4] = {
     nullptr,
 };
 static void TRT_GUEST_ABI msvcp_ios_base_dtor_static(void* /*self*/) {}
+// Virtual ios_base destructor (x64 ??1ios_base@std@@UEAA@XZ). The ios_base
+// subobject sits at offset 0 of basic_ios, and the shared dtor frees the
+// locale/array/callback members and nulls them, so a second call after
+// basic_ios::~basic_ios is a harmless no-op.
+static void* TRT_GUEST_ABI msvcp_ios_base_dtor(void* self) {
+  const trt_msvcp140_env env = make_pe64_msvcp_env();
+  trt_msvcp140_basic_ios_dtor(&env, as_va(self));
+  return self;
+}
 static u8 TRT_GUEST_ABI msvcp_ios_base_op_not(void* self) {
   return msvcp_ios_base_fail(self);
 }
@@ -10700,6 +10709,7 @@ extern "C" int trt_bridge_register_msvcp140_fallback(void) {
       {"?id@?$time_put@DV?$ostreambuf_iterator@DU?$char_traits@D@std@@@std@@@std@@2V0locale@2@A", (void*)&g_pe64_msvcp140_time_put_char_id},
       // ---- Queued telemetry MSVCP140 batch (NBA 2K20, Spider-Man, Metro 2033, OpenTTD, OSRS) ----
       {"??_7ios_base@std@@6B@", (void*)g_pe64_vtable_ios_base},
+      {"??1ios_base@std@@UEAA@XZ", (void*)&msvcp_ios_base_dtor},
       {"?_Ios_base_dtor@ios_base@std@@CAXPEAV12@@Z", (void*)&msvcp_ios_base_dtor_static},
       {"??7ios_base@std@@QEBA_NXZ", (void*)&msvcp_ios_base_op_not},
       {"?peek@?$basic_istream@DU?$char_traits@D@std@@@std@@QEAAHXZ", (void*)&msvcp_basic_istream_peek},
