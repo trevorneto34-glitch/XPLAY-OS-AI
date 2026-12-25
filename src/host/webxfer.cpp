@@ -3723,10 +3723,10 @@ bool handle_one_request(sock_t s, bool* out_keep_alive) {
       (void)sources;
     } catch (...) {
       respond(s, "400 Bad Request", "application/json",
-              "{\\"ok\\":false,\\"error\\":\\"Invalid JSON: expected a sources array.\\"}");
+              R"({"ok":false,"error":"Invalid JSON: expected a sources array."})");
       return false;
     }
-    const std::string path = g_local_state_dir + "\\game_sources.json";
+    const std::string path = g_local_state_dir + "/game_sources.json";
     const std::string temporary = path + ".tmp";
     bool saved = false;
     if (FILE* file = fopen(temporary.c_str(), "wb")) {
@@ -3747,7 +3747,7 @@ bool handle_one_request(sock_t s, bool* out_keep_alive) {
       g.rescan_requested = true;
       g.rescan_game.clear();
     }
-    respond(s, "200 OK", "application/json", "{\\"ok\\":true,\\"saved\\":true}");
+    respond(s, "200 OK", "application/json", R"({"ok":true,"saved":true})");
     return false;
   }
 #endif
