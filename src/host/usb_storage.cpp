@@ -1124,7 +1124,7 @@ void begin_json_file_picker() {
   try {
     using namespace winrt::Windows::Storage::Pickers;
     FileOpenPicker picker;
-    picker.SuggestedStartLocation(PickerLocationId::DocumentsLibrary);
+    picker.SuggestedStartLocation(PickerLocationId::ComputerFolder);
     picker.FileTypeFilter().Append(L".json");
     g_json_file_picker_op = picker.PickSingleFileAsync();
   } catch (...) {
