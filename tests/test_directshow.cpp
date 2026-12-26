@@ -86,6 +86,9 @@ const unsigned char kClsidNullRenderer[] = GUID_BYTES(
 const unsigned char kClsidVmr9[] = GUID_BYTES(
     0x51B4ABF3, 0x748F, 0x4E3B, 0xA2, 0x76, 0xC8, 0x28, 0x33, 0x0E, 0x92,
     0x6A);
+const unsigned char kClsidFilterMapper2[] = GUID_BYTES(
+    0xCDA42200, 0xBD88, 0x11D0, 0xBD, 0x4E, 0x00, 0xA0, 0xC9, 0x11, 0xCE,
+    0x86);
 const unsigned char kIidUnknown[] = GUID_BYTES(
     0x00000000, 0x0000, 0x0000, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x46);
@@ -461,10 +464,11 @@ void test_devenum_capture_named_classes() {
     release(capture);
   }
 
-  // amstream / qedit / VMR9 classes: named REGDB_E_CLASSNOTREG.
+  // amstream / qedit / VMR9 / FilterMapper2 classes: named
+  // REGDB_E_CLASSNOTREG (FilterMapper2: Wave J2 honestsurf remainder).
   const unsigned char* named[] = {kClsidAMMultiMediaStream,
                                   kClsidSampleGrabber, kClsidNullRenderer,
-                                  kClsidVmr9};
+                                  kClsidVmr9, kClsidFilterMapper2};
   for (const unsigned char* clsid : named) {
     void* obj = (void*)1;
     CHECK_HR(ole_CoCreateInstance(clsid, nullptr, 1, kIidUnknown, &obj),

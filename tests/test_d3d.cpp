@@ -2169,62 +2169,8 @@ int main(int argc, char** argv) {
             pfn_vkUpdateDescriptorSets(dev, 4, writes, 0, nullptr);
             pfn_vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipes[pipe_idx]);
             pfn_vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_layout, 0, 1, &dsets[di], 0, nullptr);
-            fprintf(stderr, "[tfx_fg_vk] dispatch=%u pipeline=%d groups=%u,%u,%u\\n",
-                    di, pipe_idx, gx, gy, gz);
-            fflush(stderr);
-            fprintf(stderr, "[tfx_fg_vk] dispatch-call begin pass=%u pipeline=%d\\n", di, pipe_idx);
-            fflush(stderr);
             pfn_vkCmdDispatch(cmd, gx, gy, gz);
-            fprintf(stderr, "[tfx_fg_vk] dispatch-call complete pass=%u pipeline=%d\\n", di, pipe_idx);
-            fflush(stderr);
-            fprintf(stderr, "[tfx_fg_vk] barrier begin pass=%u\\n", di);
-            fflush(stderr);
             mem_barrier();
-            fprintf(stderr, "[tfx_fg_vk] barrier complete pass=%u\\n", di);
-            fflush(stderr);
-
-            // Diagnostic isolation: submit each compute pass independently.
-            // Lavapipe previously crashed asynchronously while executing the
-            // combined 26-dispatch command buffer, so this pinpoints the pass.
-            fprintf(stderr, "[tfx_fg_vk] end-command-buffer begin pass=%u\\n", di);
-            fflush(stderr);
-            VkResult end_r = pfn_vkEndCommandBuffer(cmd);
-            fprintf(stderr, "[tfx_fg_vk] end-command-buffer complete pass=%u result=%d\\n", di, (int)end_r);
-            fflush(stderr);
-            VkSubmitInfo pass_si{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, 0, nullptr, nullptr, 1, &cmd, 0, nullptr};
-            VkResult submit_r = end_r;
-            if (end_r == VK_SUCCESS) {
-              fprintf(stderr, "[tfx_fg_vk] queue-submit begin pass=%u\\n", di);
-              fflush(stderr);
-              submit_r = pfn_vkQueueSubmit(queue, 1, &pass_si, VK_NULL_HANDLE);
-              fprintf(stderr, "[tfx_fg_vk] queue-submit complete pass=%u result=%d\\n", di, (int)submit_r);
-              fflush(stderr);
-            }
-            VkResult idle_r = submit_r;
-            if (submit_r == VK_SUCCESS) {
-              fprintf(stderr, "[tfx_fg_vk] queue-wait-idle begin pass=%u\\n", di);
-              fflush(stderr);
-              idle_r = pfn_vkQueueWaitIdle(queue);
-              fprintf(stderr, "[tfx_fg_vk] queue-wait-idle complete pass=%u result=%d\\n", di, (int)idle_r);
-              fflush(stderr);
-            }
-            fprintf(stderr, "[tfx_fg_vk] pass=%u pipeline=%d end=%d submit=%d wait=%d\\n",
-                    di, pipe_idx, (int)end_r, (int)submit_r, (int)idle_r);
-            fflush(stderr);
-            if (idle_r != VK_SUCCESS) {
-              fprintf(stderr, "[tfx_fg_vk] stopping after failed pass=%u\\n", di);
-              return;
-            }
-            VkResult begin_r = pfn_vkBeginCommandBuffer(cmd, &cbbi);
-            if (begin_r != VK_SUCCESS) {
-              fprintf(stderr, "[tfx_fg_vk] command buffer restart failed after pass=%u result=%d\\n",
-                      di, (int)begin_r);
-              return;
-            }
-            VkMemoryBarrier resume_mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
-                                      VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
-            pfn_vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &resume_mb, 0, nullptr, 0, nullptr);
           };
 
           const uint32_t wg_x = (W + 63u) / 64u, wg_y = (H + 63u) / 64u;
@@ -2361,12 +2307,8 @@ int main(int argc, char** argv) {
           pfn_vkEndCommandBuffer(cmd);
 
           VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, 0, nullptr, nullptr, 1, &cmd, 0, nullptr};
-          fprintf(stderr, "[tfx_fg_vk] submit+wait begin dispatches=%u\\n", ds_cursor);
-          fflush(stderr);
           pfn_vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE);
           pfn_vkQueueWaitIdle(queue);
-          fprintf(stderr, "[tfx_fg_vk] submit+wait complete\\n");
-          fflush(stderr);
           out_px.resize(img_bytes);
           memcpy(out_px.data(), stg_out.mapped, img_bytes);
         };

@@ -2470,6 +2470,9 @@ extern "C" bool trt_directplay_module_name(const char* module_name) {
 extern "C" bool trt_directshow_module_name(const char* module_name) {
   return module_name && directshow_module_lower(lower_str(module_name));
 }
+extern "C" bool trt_directmusic_module_name(const char* module_name) {
+  return module_name && directmusic_module_lower(lower_str(module_name));
+}
 
 extern "C" int trt_engine_launch_preflight(const trt_engine_profile* prof,
                                            const trt_host_caps* caps,

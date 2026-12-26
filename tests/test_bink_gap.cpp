@@ -28,7 +28,7 @@ extern "C" {
 void* TRT_GUEST_ABI bink_BinkOpen(const void* file, unsigned flags);
 int TRT_GUEST_ABI bink_BinkClose(void* bnk);
 int TRT_GUEST_ABI bink_BinkNextFrame(void* bnk);
-void TRT_GUEST_ABI bink_BinkGetRealtime(void* bnk, void* rt, unsigned frames);
+void TRT_GUEST_ABI bink_BinkGetRealtime(void* bnk, void* rt);
 void TRT_GUEST_ABI bink_BinkGetFrameBuffersInfo(void* bnk, void* fb_set);
 void TRT_GUEST_ABI bink_BinkRegisterFrameBuffers(void* bnk, void* fb);
 unsigned int TRT_GUEST_ABI bink_BinkSetIOSize(unsigned int size);
@@ -118,14 +118,14 @@ int main() {
 
   // ---- null-argument safety -------------------------------------------------
   printf("-- null arguments\n");
-  bink_BinkGetRealtime(nullptr, nullptr, 0);
+  bink_BinkGetRealtime(nullptr, nullptr);
   bink_BinkGetFrameBuffersInfo(nullptr, nullptr);
   CHECK(true, "null output pointers are ignored (no crash)");
 
   Guarded<Rt> rt;
   Guarded<Fb> fb;
   rt.fill(0xAA);
-  bink_BinkGetRealtime(nullptr, rt.get(), 4);
+  bink_BinkGetRealtime(nullptr, rt.get());
   CHECK(rt.all(0x00), "BinkGetRealtime(null handle) zeroes exactly the 56-byte BINKREALTIME");
   CHECK(rt.canary_intact(0xAA), "BinkGetRealtime(null handle) writes nothing past BINKREALTIME");
   fb.fill(0xAA);
@@ -135,11 +135,11 @@ int main() {
 
   int bogus = 0;
   rt.fill(0xAA);
-  bink_BinkGetRealtime(&bogus, rt.get(), 1);
+  bink_BinkGetRealtime(&bogus, rt.get());
   fb.fill(0xAA);
   bink_BinkGetFrameBuffersInfo(&bogus, fb.get());
   CHECK(rt.all(0x00) && fb.all(0x00), "a handle the bridge never opened is treated as invalid");
-  bink_BinkGetRealtime(&bogus, nullptr, 1);
+  bink_BinkGetRealtime(&bogus, nullptr);
   bink_BinkGetFrameBuffersInfo(&bogus, nullptr);
   CHECK(true, "invalid handle + null output is ignored (no crash)");
 
@@ -156,7 +156,7 @@ int main() {
   CHECK(fb.canary_intact(0xAA), "no write past BINKFRAMEBUFFERS");
   bink_BinkClose(fake);
   rt.fill(0xAA);
-  bink_BinkGetRealtime(fake, rt.get(), 1);
+  bink_BinkGetRealtime(fake, rt.get());
   CHECK(rt.all(0x00), "a closed handle is invalid and yields a zeroed BINKREALTIME");
 
   // ---- valid handle on a real 1280x720 / 120 frame / 30000:1001 .bik ---------
@@ -168,13 +168,13 @@ int main() {
   CHECK(bnk != nullptr, "BinkOpen on the probe .bik returns a handle");
 
   rt.fill(0xAA);
-  bink_BinkGetRealtime(bnk, rt.get(), 10);
+  bink_BinkGetRealtime(bnk, rt.get());
   const Rt* r = rt.get();
   CHECK(r->FrameNum == 1, "BINKREALTIME::FrameNum is the current frame (1)");
   CHECK(r->FrameRate == 30000 && r->FrameRateDiv == 1001,
         "BINKREALTIME carries the header's raw 30000/1001 fps pair");
-  CHECK(r->Frames == 10, "BINKREALTIME::Frames is the requested 10-frame sample");
-  CHECK(r->FramesTime == 333, "FramesTime for 10 frames at 30000/1001 is 333 ms");
+  CHECK(r->Frames == 1, "BINKREALTIME::Frames is the frames since the last call (1)");
+  CHECK(r->FramesTime == 33, "FramesTime for 1 frame at 30000/1001 is 33 ms");
   CHECK(r->ReadBufferSize == io && io == 128u * 1024u,
         "ReadBufferSize is the IO size the title configured");
   CHECK(r->FramesDataRate == (44u + 1024u) * 30000u / (120u * 1001u),
@@ -184,15 +184,14 @@ int main() {
         "decode/read/blit timers are honestly 0 (the bridge decodes nothing)");
   CHECK(rt.canary_intact(0xAA), "BinkGetRealtime writes nothing past the 56-byte BINKREALTIME");
 
-  bink_BinkGetRealtime(bnk, rt.get(), 0);
-  CHECK(r->Frames == 120 && r->FramesTime == 4004,
-        "frames=0 samples the whole 120-frame movie (4004 ms)");
-  bink_BinkGetRealtime(bnk, rt.get(), 1000);
-  CHECK(r->Frames == 120, "a sample longer than the movie is clamped to its frame count");
+  bink_BinkGetRealtime(bnk, rt.get());
+  CHECK(r->Frames == 0 && r->FramesTime == 0,
+        "no frames played since the last call samples 0");
   bink_BinkNextFrame(bnk);
-  bink_BinkGetRealtime(bnk, rt.get(), 1);
-  CHECK(r->FrameNum == 2 && r->FramesTime == 33,
-        "after BinkNextFrame, FrameNum is 2 and one frame is 33 ms");
+  bink_BinkNextFrame(bnk);
+  bink_BinkGetRealtime(bnk, rt.get());
+  CHECK(r->FrameNum == 3 && r->Frames == 2 && r->FramesTime == 66,
+        "after two BinkNextFrames, FrameNum is 3 and the sample is 2 frames / 66 ms");
 
   fb.fill(0xAA);
   bink_BinkGetFrameBuffersInfo(bnk, fb.get());

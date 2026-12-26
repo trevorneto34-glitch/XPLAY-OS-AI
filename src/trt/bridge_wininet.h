@@ -6,8 +6,9 @@
 // binds every import and implements REAL HTTP over the bridge socket
 // functions (see src/trt/net_http.cpp): InternetOpen/Connect, HttpOpenRequest,
 // HttpSendRequest, InternetReadFile, InternetOpenUrl, InternetCrackUrl and
-// friends all do genuine network I/O. HTTPS returns 12057
-// (ERROR_INTERNET_SECURE_FAILURE) — no TLS channel is wired — and FTP/Gopher
+// friends all do genuine network I/O. HTTPS streams through the OS
+// TLS stack (12057 named where none exists, never downgraded);
+// FTP/Gopher
 // return 12029 honestly. Never silent-success with fake data.
 #ifndef TIRAMISU_BRIDGE_WININET_H
 #define TIRAMISU_BRIDGE_WININET_H
