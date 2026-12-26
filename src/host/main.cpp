@@ -23,6 +23,7 @@
 #include "usb_storage.h"
 #include "portal_drop.h"
 #include "webxfer.h"
+#include "bounded_https.h"
 #include "host_autopilot.h"
 #include "dev_drive.h"
 #include "settings.h"
@@ -4757,7 +4758,51 @@ struct tiramisu_host
   void poll_json_catalog_file() {
     static bool cache_checked = false;
     std::string file_name, json_text;
-    bool fresh_file = longan::usb_storage::poll_json_file(&file_name, &json_text);
+    bool fresh_file = false;
+    const std::string sep(1, '\\');
+    const std::string pending_path = g_local_state + sep + "json_catalog_pending.json";
+    {
+      std::ifstream portal_file(pending_path, std::ios::binary);
+      if (portal_file) {
+        portal_file.seekg(0, std::ios::end);
+        const auto size = portal_file.tellg();
+        if (size > 0 && size <= static_cast<std::streamoff>(16ULL * 1024ULL * 1024ULL)) {
+          json_text.resize(static_cast<size_t>(size));
+          portal_file.seekg(0, std::ios::beg);
+          portal_file.read(json_text.data(), static_cast<std::streamsize>(json_text.size()));
+          fresh_file = static_cast<bool>(portal_file) && !json_text.empty();
+          if (fresh_file) file_name = "Portal JSON file";
+        }
+      }
+    }
+    if (fresh_file) std::remove(pending_path.c_str());
+    if (!fresh_file) {
+      const std::string url_path = g_local_state + sep + "json_catalog_url_pending.txt";
+      std::ifstream url_file(url_path, std::ios::binary);
+      std::string url;
+      if (url_file) std::getline(url_file, url);
+      url_file.close();
+      if (!url.empty()) {
+        std::remove(url_path.c_str());
+        try {
+          const auto bytes = longan::fetch_bounded_https(
+              url, 16ULL * 1024ULL * 1024ULL,
+              longan::https_clock::now() + std::chrono::seconds(25));
+          json_text.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+          fresh_file = !json_text.empty();
+          file_name = "URL catalog";
+        } catch (const std::exception& e) {
+          longan::log_line((std::string("JSON URL download failed: ") + e.what()).c_str());
+          longan::ui_toast(L"Could not download JSON from URL", 3.2f);
+          return;
+        } catch (...) {
+          longan::ui_toast(L"Could not download JSON from URL", 3.2f);
+          return;
+        }
+      }
+    }
+    if (!fresh_file)
+      fresh_file = longan::usb_storage::poll_json_file(&file_name, &json_text);
     if (!fresh_file && !cache_checked) {
       cache_checked = true;
       std::ifstream saved(g_local_state + "\\json_catalog_last.json", std::ios::binary);
