@@ -4788,6 +4788,10 @@ struct tiramisu_host
           const auto bytes = longan::fetch_bounded_https(
               url, 16ULL * 1024ULL * 1024ULL,
               longan::https_clock::now() + std::chrono::seconds(25));
+          if (bytes.empty()) {
+            longan::ui_toast(L"URL returned no JSON data or exceeded 16 MB", 3.2f);
+            return;
+          }
           json_text.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
           fresh_file = !json_text.empty();
           file_name = "URL catalog";
