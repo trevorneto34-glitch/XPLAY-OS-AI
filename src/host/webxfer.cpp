@@ -2811,14 +2811,21 @@ bool handle_one_request(sock_t s, bool* out_keep_alive) {
         respond(s, "413 Payload Too Large", "text/plain", "Catalog is empty or exceeds 1 MB");
         return false;
       }
-      const auto catalog = winrt::Windows::Data::Json::JsonObject::Parse(winrt::to_hstring(content));
-      const auto array_type = winrt::Windows::Data::Json::JsonValueType::Array;
-      const bool has_games = catalog.HasKey(L"games") && catalog.GetNamedValue(L"games").ValueType() == array_type;
-      const bool has_downloads = catalog.HasKey(L"downloads") && catalog.GetNamedValue(L"downloads").ValueType() == array_type;
-      const bool has_catalog = catalog.HasKey(L"catalog") && catalog.GetNamedValue(L"catalog").ValueType() == array_type;
-      const bool has_items = catalog.HasKey(L"items") && catalog.GetNamedValue(L"items").ValueType() == array_type;
-      if (!has_games && !has_downloads && !has_catalog && !has_items) {
-        respond(s, "422 Unprocessable Entity", "text/plain", "Catalog JSON must contain games, downloads, catalog or items array");
+      bool valid_catalog = false;
+      try {
+        const auto root_array = winrt::Windows::Data::Json::JsonArray::Parse(winrt::to_hstring(content));
+        valid_catalog = root_array.Size() > 0;
+      } catch (...) {
+        const auto catalog = winrt::Windows::Data::Json::JsonObject::Parse(winrt::to_hstring(content));
+        const auto array_type = winrt::Windows::Data::Json::JsonValueType::Array;
+        const bool has_games = catalog.HasKey(L"games") && catalog.GetNamedValue(L"games").ValueType() == array_type;
+        const bool has_downloads = catalog.HasKey(L"downloads") && catalog.GetNamedValue(L"downloads").ValueType() == array_type;
+        const bool has_catalog = catalog.HasKey(L"catalog") && catalog.GetNamedValue(L"catalog").ValueType() == array_type;
+        const bool has_items = catalog.HasKey(L"items") && catalog.GetNamedValue(L"items").ValueType() == array_type;
+        valid_catalog = has_games || has_downloads || has_catalog || has_items;
+      }
+      if (!valid_catalog) {
+        respond(s, "422 Unprocessable Entity", "text/plain", "Catalog JSON must be an array or contain games, downloads, catalog or items array");
         return false;
       }
       respond(s, "200 OK", "application/json; charset=utf-8", content);
