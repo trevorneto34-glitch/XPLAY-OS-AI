@@ -7027,8 +7027,13 @@ bool icu_calendar_tm(const IcuCalendar* cal, struct tm* out, i32* ms_part) {
   i64 rem = whole_ms % 1000;
   if (rem < 0) { rem += 1000; --secs; }
   if (ms_part) *ms_part = (i32)rem;
+#if defined(_WIN32)
+  if (icu_zone_is_utc(cal->zone)) return ::gmtime_s(out, &secs) == 0;
+  return ::localtime_s(out, &secs) == 0;
+#else
   if (icu_zone_is_utc(cal->zone)) return gmtime_r(&secs, out) != nullptr;
   return localtime_r(&secs, out) != nullptr;
+#endif
 }
 const char* const kIcuZoneIds[] = {
     "Etc/UTC", "America/New_York", "America/Chicago", "America/Denver",
@@ -7095,9 +7100,18 @@ i32 TRT_GUEST_ABI icu_ucal_get(const void* cal_v, i32 field, i32* status) {
     case 13: return t.tm_sec;                              // SECOND
     case 14: return ms;                                    // MILLISECOND
     case 15:  // ZONE_OFFSET ms: raw offset; tm_gmtoff already includes DST
+#if defined(_WIN32)
+      if (icu_zone_is_utc(cal->zone)) return 0;
+      {
+        long timezone_seconds_west = 0;
+        if (::_get_timezone(&timezone_seconds_west) != 0) return 0;
+        return (i32)(-timezone_seconds_west) * 1000;
+      }
+#else
       return icu_zone_is_utc(cal->zone)
                  ? 0
                  : (i32)t.tm_gmtoff * 1000 - (t.tm_isdst > 0 ? 3600000 : 0);
+#endif
     case 16: return t.tm_isdst > 0 ? 3600000 : 0;          // DST_OFFSET ms
     case 17: return t.tm_year + 1900;                      // YEAR_WOY (approx)
     case 18: return t.tm_wday + 1;                         // DOW_LOCAL (Sun=1)
