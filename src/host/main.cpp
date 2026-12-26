@@ -4836,7 +4836,23 @@ struct tiramisu_host
             if (!size.empty()) break;
           }
         }
-        preview.push_back({std::move(title), std::move(size)});
+        std::wstring upload_date;
+        if (item.HasKey(L"uploadDate") &&
+            item.GetNamedValue(L"uploadDate").ValueType() == JsonValueType::String)
+          upload_date = item.GetNamedString(L"uploadDate").c_str();
+        unsigned uri_count = 0;
+        if (item.HasKey(L"uris") &&
+            item.GetNamedValue(L"uris").ValueType() == JsonValueType::Array) {
+          const auto uris = item.GetNamedArray(L"uris");
+          for (uint32_t uri = 0; uri < uris.Size(); ++uri) {
+            const auto link = uris.GetAt(uri);
+            if (link.ValueType() == JsonValueType::String &&
+                !link.GetString().empty())
+              ++uri_count;
+          }
+        }
+        preview.push_back({std::move(title), std::move(size),
+                            std::move(upload_date), uri_count});
       }
       if (preview.empty())
         throw winrt::hresult_invalid_argument();
