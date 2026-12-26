@@ -3726,7 +3726,27 @@ static i32 TRT_GUEST_ABI crt__pipe(i32* pfds, u32 psize, i32 textmode) {
   if (!pfds) { set_errno_from_host(EINVAL); return -1; }
   int h[2] = {-1, -1};
 #ifdef _WIN32
-  if (::_pipe(h, psize ? psize : 4096u, textmode) != 0) { set_errno_from_host(errno ? errno : EMFILE); return -1; }
+  // _pipe is not exposed by the UWP cross-build CRT headers. Create the
+  // equivalent anonymous pipe with Win32, then wrap both handles as CRT fds.
+  HANDLE read_pipe = nullptr, write_pipe = nullptr;
+  SECURITY_ATTRIBUTES sa{};
+  sa.nLength = sizeof(sa);
+  sa.bInheritHandle = TRUE;
+  if (!CreatePipe(&read_pipe, &write_pipe, &sa, psize ? psize : 4096u)) {
+    set_errno_from_host(GetLastError() == ERROR_NOT_ENOUGH_MEMORY ? ENOMEM : EMFILE);
+    return -1;
+  }
+  const int oflag = (textmode & 0x4000) ? _O_BINARY : _O_TEXT;
+  h[0] = ::_open_osfhandle(reinterpret_cast<intptr_t>(read_pipe), oflag);
+  if (h[0] < 0) {
+    CloseHandle(read_pipe); CloseHandle(write_pipe);
+    set_errno_from_host(errno ? errno : EMFILE); return -1;
+  }
+  h[1] = ::_open_osfhandle(reinterpret_cast<intptr_t>(write_pipe), oflag);
+  if (h[1] < 0) {
+    ::_close(h[0]); CloseHandle(write_pipe);
+    set_errno_from_host(errno ? errno : EMFILE); return -1;
+  }
 #else
   (void)psize;
   if (::pipe(h) != 0) { set_errno_from_host(errno ? errno : EMFILE); return -1; }
