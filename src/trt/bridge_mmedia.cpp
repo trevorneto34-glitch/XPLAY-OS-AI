@@ -221,7 +221,13 @@ i32 TRT_GUEST_ABI sdl1_putenv(const char* assignment) {
   const char* eq = strchr(assignment, '=');
   if (!eq || eq == assignment) return -1;
   std::string name(assignment, (size_t)(eq - assignment));
+#if defined(_WIN32)
+  // UWP's Windows CRT exposes _putenv_s; POSIX setenv is not declared
+  // by the Windows target headers used by the cross-build.
+  return _putenv_s(name.c_str(), eq + 1) == 0 ? 0 : -1;
+#else
   return setenv(name.c_str(), eq + 1, 1) == 0 ? 0 : -1;
+#endif
 }
 size_t TRT_GUEST_ABI sdl1_strlcpy(char* dst, const char* src, size_t size) {
   if (!src) return 0;
