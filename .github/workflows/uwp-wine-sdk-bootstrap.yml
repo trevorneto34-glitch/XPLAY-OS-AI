@@ -249,9 +249,9 @@ jobs:
           mkdir -p out/xplay-uwp
           tools/build-host.sh out/xplay-uwp
           tools/pack.sh out/xplay-uwp
-          test -s out/xplay-uwp/XPLAY-OS.msix
+          test -s out/xplay-uwp/Tiramisu.msix
           test -s out/xplay-uwp/dev.cer
-          sha256sum out/xplay-uwp/XPLAY-OS.msix out/xplay-uwp/dev.cer | tee out/xplay-uwp/SHA256SUMS
+          sha256sum out/xplay-uwp/Tiramisu.msix out/xplay-uwp/dev.cer | tee out/xplay-uwp/SHA256SUMS
 
       - name: Upload XPLAY OS UWP package
         if: always()
