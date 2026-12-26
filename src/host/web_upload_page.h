@@ -646,15 +646,20 @@ dialog::backdrop { background: #080b08d9; }
     }
   } catch (_) {}
   function normalizePortalCatalog(payload) {
-    if (!payload || typeof payload !== 'object' || !Array.isArray(payload.games)) {
-      throw new Error('O JSON precisa conter uma lista "games".');
-    }
-    const games = payload.games.map((item) => {
+    const entries = Array.isArray(payload) ? payload :
+      Array.isArray(payload.games) ? payload.games :
+      Array.isArray(payload.downloads) ? payload.downloads :
+      Array.isArray(payload.catalog) ? payload.catalog :
+      Array.isArray(payload.items) ? payload.items : null;
+    if (!entries) throw new Error('O JSON precisa conter games[], downloads[], catalog[] ou items[].');
+    const games = entries.map((item) => {
       if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
       const title = String(item.title || item.name || item.game || '').trim();
       if (!title) return null;
-      let downloadUrl = String(item.downloadUrl || item.download_url || item.download || item.url || '').trim();
-      if (downloadUrl && !/^https?:\/\//i.test(downloadUrl)) downloadUrl = '';
+      const candidates = [item.downloadUrl, item.download_url, item.download, item.url]
+        .concat(Array.isArray(item.uris) ? item.uris : []);
+      const downloadUrl = candidates.map(value => String(value || '').trim())
+        .find(value => /^https?:\/\//i.test(value)) || '';
       return {
         title: title.slice(0, 160),
         downloadUrl,
