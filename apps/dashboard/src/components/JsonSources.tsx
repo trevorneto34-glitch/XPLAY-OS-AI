@@ -134,6 +134,9 @@ export function JsonSources({ onAddToLibrary, libraryIds }: JsonSourcesProps) {
   const [filter, setFilter] = useState('');
   const [downloadGame, setDownloadGame] = useState('');
   const [downloadStatus, setDownloadStatus] = useState<DownloadStatus>({ phase: '', done: 0, total: 0, error: '', message: '' });
+  const [hydraDirectory, setHydraDirectory] = useState<Array<{ name: string; url: string }>>([]);
+  const [directoryBusy, setDirectoryBusy] = useState(false);
+  const [directoryLoaded, setDirectoryLoaded] = useState(false);
 
   const allGames = useMemo(() => sources.flatMap((source) => source.games), [sources]);
   const visibleGames = allGames.filter((game) => game.title.toLowerCase().includes(filter.toLowerCase()));
@@ -184,6 +187,50 @@ export function JsonSources({ onAddToLibrary, libraryIds }: JsonSourcesProps) {
     setNotice(parsed.games.length + ' jogos importados de ' + parsed.name + '.');
     setError('');
   }
+  async function loadHydraDirectory() {
+    setDirectoryBusy(true);
+    setError('');
+    try {
+      const response = await fetch('https://api.hydralibrary.com/sources?page=1&limit=100', {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+      });
+      if (!response.ok) throw new Error('Hydra Library respondeu HTTP ' + response.status + '.');
+      const payload = await response.json() as { sources?: unknown };
+      if (!Array.isArray(payload.sources)) throw new Error('A resposta da Hydra não contém a lista sources.');
+      const entries = payload.sources.flatMap((entry: unknown) => {
+        if (!entry || typeof entry !== 'object') return [];
+        const item = entry as Record<string, unknown>;
+        const name = safeText(item.title ?? item.name, 'Fonte Hydra');
+        const url = safeHttpUrl(item.url);
+        if (!url || !url.toLowerCase().endsWith('.json')) return [];
+        return [{ name, url }];
+      });
+      setHydraDirectory(entries);
+      setDirectoryLoaded(true);
+      setNotice(entries.length + ' fontes públicas encontradas na Hydra Library.');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não foi possível consultar a Hydra Library.');
+    } finally {
+      setDirectoryBusy(false);
+    }
+  }
+
+  async function importHydraSource(entry: { name: string; url: string }) {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const response = await fetch(entry.url, { headers: { Accept: 'application/json' } });
+      if (!response.ok) throw new Error(entry.name + ': HTTP ' + response.status + '.');
+      addSource(entry.name, entry.url, await response.json());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não foi possível importar esta fonte. Verifique CORS.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function importUrl(event: React.FormEvent) {
     event.preventDefault();
     const url = safeHttpUrl(sourceUrl);
@@ -259,6 +306,21 @@ export function JsonSources({ onAddToLibrary, libraryIds }: JsonSourcesProps) {
         <div className="flex items-center gap-3 mb-2">
           <div className="rounded-xl bg-violet-500/15 p-3"><FileJson className="w-6 h-6 text-violet-300" /></div>
           <div><h1 className="text-xl font-bold">Fontes JSON / Hydra</h1><p className="text-xs text-[#b8a8d8]">Importe fontes Hydra e catálogos compatíveis.</p></div>
+        </div>
+        <div className="mt-5 rounded-xl border border-violet-400/20 bg-violet-500/5 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div><h2 className="font-semibold text-sm">Diretório oficial Hydra Library</h2><p className="text-xs text-[#b8a8d8]">Descubra fontes públicas e importe os catálogos JSON para sua biblioteca.</p></div>
+            <button type="button" disabled={directoryBusy} onClick={() => void loadHydraDirectory()} className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-xs font-semibold hover:bg-violet-500 disabled:opacity-50"><RefreshCw size={15}/>{directoryBusy ? 'Consultando…' : directoryLoaded ? 'Atualizar diretório' : 'Buscar fontes Hydra'}</button>
+          </div>
+          {hydraDirectory.length > 0 && <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            {hydraDirectory.map((entry) => {
+              const imported = sources.some((source) => source.url === entry.url);
+              return <div key={entry.url} className="rounded-lg border border-white/10 bg-black/20 p-3 flex items-center justify-between gap-3">
+                <div className="min-w-0"><div className="text-sm font-semibold truncate">{entry.name}</div><div className="text-[10px] text-[#b8a8d8] truncate">{entry.url}</div></div>
+                <button type="button" disabled={busy || imported} onClick={() => void importHydraSource(entry)} className="shrink-0 rounded-lg border border-violet-300/30 px-3 py-2 text-[11px] font-semibold hover:bg-violet-500/15 disabled:opacity-40">{imported ? 'Importada' : 'Importar'}</button>
+              </div>;
+            })}
+          </div>}
         </div>
         <form onSubmit={importUrl} className="grid grid-cols-1 md:grid-cols-[1fr_2fr_auto] gap-2 mt-5">
           <input value={sourceName} onChange={(e) => setSourceName(e.target.value)} placeholder="Nome da fonte (opcional)" aria-label="Nome da fonte" className="min-w-0 rounded-xl bg-black/40 border border-white/15 px-3 py-3 text-sm" />
