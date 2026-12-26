@@ -2812,9 +2812,13 @@ bool handle_one_request(sock_t s, bool* out_keep_alive) {
         return false;
       }
       const auto catalog = winrt::Windows::Data::Json::JsonObject::Parse(winrt::to_hstring(content));
-      if (catalog.GetNamedValue(L"games").ValueType() !=
-          winrt::Windows::Data::Json::JsonValueType::Array) {
-        respond(s, "422 Unprocessable Entity", "text/plain", "Catalog JSON must contain a games array");
+      const auto array_type = winrt::Windows::Data::Json::JsonValueType::Array;
+      const bool has_games = catalog.HasKey(L"games") && catalog.GetNamedValue(L"games").ValueType() == array_type;
+      const bool has_downloads = catalog.HasKey(L"downloads") && catalog.GetNamedValue(L"downloads").ValueType() == array_type;
+      const bool has_catalog = catalog.HasKey(L"catalog") && catalog.GetNamedValue(L"catalog").ValueType() == array_type;
+      const bool has_items = catalog.HasKey(L"items") && catalog.GetNamedValue(L"items").ValueType() == array_type;
+      if (!has_games && !has_downloads && !has_catalog && !has_items) {
+        respond(s, "422 Unprocessable Entity", "text/plain", "Catalog JSON must contain games, downloads, catalog or items array");
         return false;
       }
       respond(s, "200 OK", "application/json; charset=utf-8", content);
