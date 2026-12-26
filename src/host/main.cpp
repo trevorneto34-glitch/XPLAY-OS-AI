@@ -4796,7 +4796,7 @@ struct tiramisu_host
         entries = root.GetArray();
         found_array = true;
       } else if (root.ValueType() == JsonValueType::Object) {
-        const auto object = root.GetObjectW();
+        const auto object = root.GetObject();
         if (object.HasKey(L"name") &&
             object.GetNamedValue(L"name").ValueType() == JsonValueType::String)
           source_name = object.GetNamedString(L"name").c_str();
@@ -4815,7 +4815,7 @@ struct tiramisu_host
       for (uint32_t i = 0; i < count; ++i) {
         const auto value = entries.GetAt(i);
         if (value.ValueType() != JsonValueType::Object) continue;
-        const auto item = value.GetObjectW();
+        const auto item = value.GetObject();
         std::wstring title;
         for (const wchar_t* key : {L"title", L"name", L"game"}) {
           if (item.HasKey(key) &&
