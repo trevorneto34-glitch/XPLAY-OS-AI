@@ -4773,7 +4773,7 @@ struct tiramisu_host
         const auto object = root.GetObjectW();
         if (object.HasKey(L"name") &&
             object.GetNamedValue(L"name").ValueType() == JsonValueType::String)
-          source_name = object.GetNamedString(L"name");
+          source_name = object.GetNamedString(L"name").c_str();
         for (const wchar_t* key : {L"downloads", L"games", L"catalog", L"items"}) {
           if (object.HasKey(key) &&
               object.GetNamedValue(key).ValueType() == JsonValueType::Array) {
@@ -4804,9 +4804,9 @@ struct tiramisu_host
           if (item.HasKey(key)) {
             const auto field = item.GetNamedValue(key);
             if (field.ValueType() == JsonValueType::String)
-              size = field.GetString();
+              size = field.GetString().c_str();
             else if (field.ValueType() == JsonValueType::Number)
-              size = field.ToString();
+              size = field.ToString().c_str();
             if (!size.empty()) break;
           }
         }
