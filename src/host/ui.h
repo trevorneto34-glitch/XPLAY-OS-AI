@@ -179,6 +179,8 @@ void ui_set_upload_progress(uint64_t done_bytes, uint64_t total_bytes,
 struct ui_json_catalog_item {
   std::wstring title;
   std::wstring size;
+  std::wstring upload_date;
+  unsigned uri_count = 0;
 };
 void ui_set_json_catalog(std::wstring source_name,
                          std::vector<ui_json_catalog_item> items);
