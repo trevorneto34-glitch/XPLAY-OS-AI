@@ -251,7 +251,7 @@ jobs:
           test -s out/xplay-uwp/Tiramisu.msix
           test -s out/xplay-uwp/dev.cer
           test -s out/xplay-uwp/SHA256SUMS
-          sha256sum -c out/xplay-uwp/SHA256SUMS
+          (cd out/xplay-uwp && sha256sum -c SHA256SUMS)
 
       - name: Upload XPLAY OS UWP package
         if: always()
