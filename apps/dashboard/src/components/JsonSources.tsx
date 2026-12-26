@@ -231,6 +231,32 @@ export function JsonSources({ onAddToLibrary, libraryIds }: JsonSourcesProps) {
     }
   }
 
+  async function importLocalFile(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.json')) {
+      setError('Selecione um arquivo .json.');
+      return;
+    }
+    if (file.size > 16 * 1024 * 1024) {
+      setError('O arquivo JSON excede o limite de 16 MB.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const payload: unknown = JSON.parse(await file.text());
+      const fallbackName = file.name.replace(/\\.json$/i, '') || 'Catálogo local';
+      addSource(fallbackName, '', payload);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Não foi possível ler o arquivo JSON.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function importUrl(event: React.FormEvent) {
     event.preventDefault();
     const url = safeHttpUrl(sourceUrl);
@@ -328,8 +354,12 @@ export function JsonSources({ onAddToLibrary, libraryIds }: JsonSourcesProps) {
           <button disabled={busy} className="rounded-xl px-5 py-3 bg-violet-600 hover:bg-violet-500 disabled:opacity-50 font-semibold text-sm flex items-center justify-center gap-2"><Link2 size={16}/>{busy ? 'Importando…' : 'Adicionar fonte'}</button>
         </form>
         <div className="flex flex-wrap items-center gap-3 mt-3">
-          <button type="button" disabled={busy || !sources.some((source) => source.url)} onClick={() => void refreshAll()} className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-sm hover:bg-white/10 disabled:opacity-40"><RefreshCw size={16}/>{busy ? 'Atualizando…' : 'Atualizar todas as fontes'}</button>
-          <span className="text-xs text-[#b8a8d8]">Formato Hydra: URL pública com name + downloads[]</span>
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-violet-300/30 bg-violet-500/10 px-4 py-2.5 text-sm font-semibold hover:bg-violet-500/20">
+            <FileJson size={16}/> Importar arquivo JSON
+            <input type="file" accept=".json,application/json" disabled={busy} onChange={(event) => void importLocalFile(event)} className="sr-only" />
+          </label>
+          <button type="button" disabled={busy || !sources.some((source) => source.url)} onClick={() => void refreshAll()} className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-sm hover:bg-white/10 disabled:opacity-40"><RefreshCw size={16}/>{busy ? 'Atualizando…' : 'Atualizar fontes URL'}</button>
+          <span className="text-xs text-[#b8a8d8]">Hydra: name + downloads[] · Também aceita games[], catalog[] e items[]</span>
         </div>
         {error && <p role="alert" className="mt-4 flex gap-2 text-sm text-red-300"><AlertCircle size={17}/>{error}</p>}
         {notice && <p role="status" className="mt-4 flex gap-2 text-sm text-emerald-300"><CheckCircle2 size={17}/>{notice}</p>}
@@ -350,8 +380,8 @@ export function JsonSources({ onAddToLibrary, libraryIds }: JsonSourcesProps) {
         </div>
         {sources.map((source) => (
           <div key={source.id} className="xplay-glass rounded-xl border border-white/10 px-4 py-3 flex items-center justify-between gap-3">
-            <div className="min-w-0"><div className="font-semibold text-sm truncate">{source.name}</div><div className="text-xs text-[#b8a8d8] truncate">{source.url} · {source.games.length} jogos · {new Date(source.loadedAt).toLocaleString()}</div></div>
-            <div className="flex items-center gap-1 shrink-0"><button type="button" disabled={busy} onClick={() => void refreshSource(source)} className="p-2 rounded-lg hover:bg-violet-500/15 text-violet-200 disabled:opacity-40" aria-label={'Atualizar fonte ' + source.name}><RefreshCw size={17}/></button><button type="button" onClick={() => persist(sources.filter((item) => item.id !== source.id))} className="p-2 rounded-lg hover:bg-red-500/15 text-red-300" aria-label={'Remover fonte ' + source.name}><Trash2 size={17}/></button></div>
+            <div className="min-w-0"><div className="font-semibold text-sm truncate">{source.name}</div><div className="text-xs text-[#b8a8d8] truncate">{source.url || 'Arquivo local'} · {source.games.length} jogos · {new Date(source.loadedAt).toLocaleString()}</div></div>
+            <div className="flex items-center gap-1 shrink-0"><button type="button" disabled={busy || !source.url} onClick={() => void refreshSource(source)} className="p-2 rounded-lg hover:bg-violet-500/15 text-violet-200 disabled:opacity-40" aria-label={'Atualizar fonte ' + source.name}><RefreshCw size={17}/></button><button type="button" onClick={() => persist(sources.filter((item) => item.id !== source.id))} className="p-2 rounded-lg hover:bg-red-500/15 text-red-300" aria-label={'Remover fonte ' + source.name}><Trash2 size={17}/></button></div>
           </div>
         ))}
         {visibleGames.length === 0 ? <div className="rounded-xl border border-dashed border-white/15 p-8 text-center text-sm text-[#b8a8d8]">Nenhum jogo importado. Adicione uma URL de fonte Hydra.</div> : (
