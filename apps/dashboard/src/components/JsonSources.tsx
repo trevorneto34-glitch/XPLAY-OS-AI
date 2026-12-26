@@ -44,6 +44,12 @@ function safeHttpUrl(value: unknown): string {
     return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : '';
   } catch { return ''; }
 }
+function safeDownloadUri(value: unknown): string {
+  const raw = safeText(value);
+  if (!raw) return '';
+  if (/^magnet:\?xt=urn:btih:[a-f0-9]{32,40}/i.test(raw)) return raw;
+  return safeHttpUrl(raw);
+}
 function directArchiveUrl(value: unknown): string {
   const safe = safeHttpUrl(value);
   if (!safe) return '';
@@ -72,7 +78,7 @@ function normalizeGame(raw: unknown, index: number, sourceName: string): JsonCat
   const architecture: JsonCatalogGame['architecture'] =
     /^(x64|x86_64|amd64|64-bit)$/.test(architectureRaw) ? 'x64' :
     /^(x86|i386|i686|32-bit)$/.test(architectureRaw) ? 'x86' : 'unknown';
-  const uris = Array.isArray(item.uris) ? item.uris.map(safeHttpUrl).filter(Boolean) : [];
+  const uris = Array.isArray(item.uris) ? item.uris.map(safeDownloadUri).filter(Boolean) : [];
   const genericUrl = safeHttpUrl(item.downloadUrl ?? item.download ?? item.url);
   const downloadOptions = Array.from(new Set([...uris, genericUrl].filter(Boolean)));
   const directUri = downloadOptions.map(directArchiveUrl).find(Boolean) || '';
