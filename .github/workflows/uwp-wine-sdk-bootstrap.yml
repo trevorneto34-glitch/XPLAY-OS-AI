@@ -3,6 +3,8 @@ name: UWP Wine and SDK bootstrap
 on:
   push:
     branches: [integration/xplay-os-shell]
+  pull_request:
+    branches: [integration/xplay-os-shell]
   workflow_dispatch:
 
 permissions:
