@@ -92,6 +92,8 @@ std::map<std::string, winrt::Windows::Storage::StorageFile> g_usb_broker_files;
 std::vector<winrt::Windows::Storage::StorageFolder> g_user_picked_folders;
 winrt::Windows::Foundation::IAsyncOperation<winrt::Windows::Storage::StorageFolder>
     g_folder_picker_op{nullptr};
+winrt::Windows::Foundation::IAsyncOperation<winrt::Windows::Storage::StorageFile>
+    g_json_file_picker_op{nullptr};
 
 std::atomic<bool> g_usb_scan_running{false};
 std::atomic<bool> g_usb_scan_ready{false};
@@ -1115,6 +1117,53 @@ void begin_folder_picker() {
     g_folder_picker_op = nullptr;
     ui_toast(L"Xbox Folder Picker unavailable on this view", 2.8f);
   }
+}
+
+void begin_json_file_picker() {
+  if (g_json_file_picker_op) return;
+  try {
+    using namespace winrt::Windows::Storage::Pickers;
+    FileOpenPicker picker;
+    picker.SuggestedStartLocation(PickerLocationId::ComputerFolder);
+    picker.FileTypeFilter().Append(L".json");
+    g_json_file_picker_op = picker.PickSingleFileAsync();
+  } catch (...) {
+    g_json_file_picker_op = nullptr;
+    ui_toast(L"Xbox JSON file picker unavailable", 2.8f);
+  }
+}
+
+bool poll_json_file(std::string* out_name, std::string* out_content) {
+  using winrt::Windows::Foundation::AsyncStatus;
+  if (!g_json_file_picker_op || g_json_file_picker_op.Status() == AsyncStatus::Started)
+    return false;
+  bool ready = false;
+  try {
+    if (g_json_file_picker_op.Status() == AsyncStatus::Completed) {
+      auto file = g_json_file_picker_op.GetResults();
+      if (file) {
+        const auto props = file.GetBasicPropertiesAsync().get();
+        if (props.Size() > 16ULL * 1024ULL * 1024ULL) {
+          ui_toast(L"JSON file exceeds the 16 MB limit", 3.0f);
+        } else {
+          const auto text = winrt::Windows::Storage::FileIO::ReadTextAsync(file).get();
+          if (out_name) *out_name = host_ws2u8(file.Name().c_str());
+          if (out_content) *out_content = host_ws2u8(text.c_str());
+          ready = true;
+        }
+      }
+    }
+  } catch (const winrt::hresult_error& error) {
+    char line[96];
+    snprintf(line, sizeof(line), "json picker read failed: 0x%08x",
+             static_cast<unsigned>(error.code().value));
+    log_line(line);
+    ui_toast(L"Could not read the selected JSON file", 3.0f);
+  } catch (...) {
+    ui_toast(L"Could not read the selected JSON file", 3.0f);
+  }
+  g_json_file_picker_op = nullptr;
+  return ready;
 }
 
 void poll_folder_picker() {

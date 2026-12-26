@@ -31,6 +31,10 @@ bool poll(bool force = false);
 void begin_folder_picker();
 void poll_folder_picker();
 
+// Xbox UWP JSON file picker; poll returns one bounded UTF-8 document.
+void begin_json_file_picker();
+bool poll_json_file(std::string* out_name, std::string* out_content);
+
 // Start copying / extracting an external USB item (folder, .zip, or .iso)
 // into LocalState\games on a background worker thread.
 bool start_install_by_id(const std::string& item_id, const std::string& custom_name);
