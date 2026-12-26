@@ -4755,8 +4755,28 @@ struct tiramisu_host
   }
 
   void poll_json_catalog_file() {
+    static bool cache_checked = false;
     std::string file_name, json_text;
-    if (!longan::usb_storage::poll_json_file(&file_name, &json_text)) return;
+    bool fresh_file = longan::usb_storage::poll_json_file(&file_name, &json_text);
+    if (!fresh_file && !cache_checked) {
+      cache_checked = true;
+      std::ifstream saved(g_local_state + "\\json_catalog_last.json", std::ios::binary);
+      if (saved) {
+        json_text.assign(std::istreambuf_iterator<char>(saved),
+                         std::istreambuf_iterator<char>());
+        if (json_text.size() <= 16ULL * 1024ULL * 1024ULL) {
+          file_name = "Saved JSON catalog";
+          fresh_file = !json_text.empty();
+        }
+      }
+    }
+    if (!fresh_file) return;
+    cache_checked = true;
+    if (json_text.size() >= 3 &&
+        static_cast<unsigned char>(json_text[0]) == 0xEF &&
+        static_cast<unsigned char>(json_text[1]) == 0xBB &&
+        static_cast<unsigned char>(json_text[2]) == 0xBF)
+      json_text.erase(0, 3);
     try {
       using winrt::Windows::Data::Json::JsonArray;
       using winrt::Windows::Data::Json::JsonObject;
@@ -4815,6 +4835,11 @@ struct tiramisu_host
       if (preview.empty())
         throw winrt::hresult_invalid_argument();
       longan::ui_set_json_catalog(source_name, preview);
+      if (file_name != "Saved JSON catalog") {
+        std::ofstream saved(g_local_state + "\\json_catalog_last.json",
+                            std::ios::binary | std::ios::trunc);
+        if (saved) saved.write(json_text.data(), static_cast<std::streamsize>(json_text.size()));
+      }
       longan::ui_toast(L"JSON validated: " + std::to_wstring(preview.size()) +
                            L" game entries · " + source_name, 3.5f);
       longan::log_line(("json catalog imported: " + file_name + " (" +
