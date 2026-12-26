@@ -3271,7 +3271,7 @@ void draw_source_hub_screen(bool json_source) {
         ? L"No JSON file imported yet"
         : g_json_source_name + L" · " + std::to_wstring(g_json_catalog_items.size()) + L" games";
     text_out_line(g_f_body, right_x + sx(22.0f), card_y + sy(66.0f), card_w - sx(44.0f), sy(76.0f),
-      status, g_br_stm_white);
+      status.c_str(), g_br_stm_white);
     text_out_line(g_f_small, x + sx(36.0f), card_y + card_h + sy(18.0f), w - sx(72.0f),
       sy(28.0f), L"JSON PREVIEW", g_br_stm_blue_hi);
     const float list_y = card_y + card_h + sy(52.0f);
@@ -3281,7 +3281,7 @@ void draw_source_hub_screen(bool json_source) {
       const float ry = list_y + i * row_h;
       fill_rrect(x + sx(36.0f), ry, w - sx(72.0f), row_h - sy(5.0f), sc(8.0f), g_br_stm_panel);
       text_out_line(g_f_body, x + sx(52.0f), ry, w - sx(280.0f), row_h - sy(5.0f),
-        g_json_catalog_items[i].title, g_br_stm_white, DWRITE_TEXT_ALIGNMENT_LEADING,
+        g_json_catalog_items[i].title.c_str(), g_br_stm_white, DWRITE_TEXT_ALIGNMENT_LEADING,
         DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
       std::wstring detail = g_json_catalog_items[i].size;
       if (g_json_catalog_items[i].uri_count > 0) {
@@ -3293,7 +3293,7 @@ void draw_source_hub_screen(bool json_source) {
         detail += g_json_catalog_items[i].upload_date.substr(0, 10);
       }
       text_out_line(g_f_small, x + w - sx(270.0f), ry, sx(210.0f), row_h - sy(5.0f),
-        detail, g_br_sub, DWRITE_TEXT_ALIGNMENT_TRAILING,
+        detail.c_str(), g_br_sub, DWRITE_TEXT_ALIGNMENT_TRAILING,
         DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     }
     if (g_json_catalog_items.empty()) {
@@ -3312,42 +3312,6 @@ void draw_source_hub_screen(bool json_source) {
                 sy(28.0f), L"XPLAY OS · SOURCE HUB", g_br_dim);
 }
 
-  const float x = sx(292.0f), y = sy(126.0f);
-  const float w = g_w - x - sx(42.0f), h = g_h - y - sy(42.0f);
-  const wchar_t* title = json_source ? L"JSON CATALOGS" : L"EPIC GAMES";
-  const wchar_t* subtitle = json_source
-      ? L"Import user-provided game catalog definitions."
-      : L"Epic Games source workspace.";
-  draw_surface(x, y, w, h, 18);
-  text_out_line(g_f_hero_md, x + sx(34.0f), y + sy(26.0f), w - sx(68.0f),
-                sy(52.0f), title, g_br_stm_white);
-  text_out_line(g_f_body, x + sx(36.0f), y + sy(82.0f), w - sx(72.0f),
-                sy(34.0f), subtitle, g_br_sub);
-  const float gap = sx(18.0f), card_y = y + sy(146.0f);
-  const float card_w = (w - sx(72.0f) - gap) * 0.5f, card_h = sy(188.0f);
-  const float left_x = x + sx(36.0f), right_x = left_x + card_w + gap;
-  fill_rrect(left_x, card_y, card_w, card_h, sc(14.0f), g_br_stm_panel);
-  stroke_rrect(left_x, card_y, card_w, card_h, sc(14.0f), g_br_stm_border, sc(1.0f));
-  fill_rrect(right_x, card_y, card_w, card_h, sc(14.0f), g_br_stm_panel);
-  stroke_rrect(right_x, card_y, card_w, card_h, sc(14.0f), g_br_stm_border, sc(1.0f));
-  if (json_source) {
-    text_out_line(g_f_h2, left_x + sx(22.0f), card_y + sy(20.0f), card_w - sx(44.0f), sy(34.0f), L"IMPORT JSON", g_br_stm_blue_hi);
-    text_out_line(g_f_body, left_x + sx(22.0f), card_y + sy(66.0f), card_w - sx(44.0f), sy(76.0f),
-      L"Next: choose a local .json file, validate its schema and preview games before adding them.", g_br_stm_white);
-    text_out_line(g_f_h2, right_x + sx(22.0f), card_y + sy(20.0f), card_w - sx(44.0f), sy(34.0f), L"CATALOG SOURCES", g_br_stm_blue_hi);
-    text_out_line(g_f_body, right_x + sx(22.0f), card_y + sy(66.0f), card_w - sx(44.0f), sy(76.0f),
-      L"Next: manage trusted catalog URLs and refresh imported entries.", g_br_stm_white);
-  } else {
-    text_out_line(g_f_h2, left_x + sx(22.0f), card_y + sy(20.0f), card_w - sx(44.0f), sy(34.0f), L"ACCOUNT", g_br_stm_blue_hi);
-    text_out_line(g_f_body, left_x + sx(22.0f), card_y + sy(66.0f), card_w - sx(44.0f), sy(76.0f),
-      L"Epic account sign-in and owned-game synchronization are not connected yet.", g_br_stm_white);
-    text_out_line(g_f_h2, right_x + sx(22.0f), card_y + sy(20.0f), card_w - sx(44.0f), sy(34.0f), L"LIBRARY", g_br_stm_blue_hi);
-    text_out_line(g_f_body, right_x + sx(22.0f), card_y + sy(66.0f), card_w - sx(44.0f), sy(76.0f),
-      L"This screen is the entry point for the upcoming Epic library integration.", g_br_stm_white);
-  }
-  text_out_line(g_f_small, x + sx(36.0f), card_y + card_h + sy(24.0f), w - sx(72.0f),
-                sy(28.0f), L"XPLAY OS · SOURCE HUB", g_br_dim);
-}
 
 void draw_tools_screen() {
   const float pad_x = sx(48.0f);
