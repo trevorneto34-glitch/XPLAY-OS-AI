@@ -3656,6 +3656,52 @@ bool handle_one_request(sock_t s, bool* out_keep_alive) {
             "{\"queued\":true,\"name\":\"" + json_escape(name) + "\"}");
     return false;
   }
+  if (strcmp(method, "POST") == 0 && url_path == "/api/json-catalog/file") {
+    constexpr uint64_t kJsonLimit = 16ULL * 1024ULL * 1024ULL;
+    if (content_len == 0 || content_len > kJsonLimit) {
+      respond(s, content_len > kJsonLimit ? "413 Payload Too Large" : "400 Bad Request",
+              "text/plain", "JSON file must be between 1 byte and 16 MB");
+      return false;
+    }
+    const std::string sep(1, XFER_SEP);
+    const std::string temp = g_local_state_dir + sep + "json_catalog_pending.tmp";
+    const std::string final_path = g_local_state_dir + sep + "json_catalog_pending.json";
+    if (!stream_to_file(s, pre, pre_len, temp.c_str(), content_len)) {
+      ::remove(temp.c_str());
+      respond(s, "400 Bad Request", "text/plain", "Incomplete JSON upload");
+      return false;
+    }
+    ::remove(final_path.c_str());
+    if (::rename(temp.c_str(), final_path.c_str()) != 0) {
+      ::remove(temp.c_str());
+      respond(s, "500 Server Error", "text/plain", "Could not stage JSON catalog");
+      return false;
+    }
+    respond(s, "202 Accepted", "application/json", "{\"queued\":true}");
+    return false;
+  }
+  if (strcmp(method, "POST") == 0 && url_path == "/api/json-catalog/url") {
+    if (content_len == 0 || content_len > 2048) {
+      respond(s, "400 Bad Request", "text/plain", "Invalid URL length");
+      return false;
+    }
+    std::string url = trim_ws(read_control_body(s, pre, pre_len,
+                                                static_cast<size_t>(content_len)));
+    if (url.size() != content_len || url.rfind("https://", 0) != 0 ||
+        url.find_first_of("\r\n\t ") != std::string::npos) {
+      respond(s, "400 Bad Request", "text/plain", "Only a direct HTTPS URL is supported");
+      return false;
+    }
+    const std::string path = g_local_state_dir + std::string(1, XFER_SEP) +
+                             "json_catalog_url_pending.txt";
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out || !(out << url)) {
+      respond(s, "500 Server Error", "text/plain", "Could not queue JSON URL");
+      return false;
+    }
+    respond(s, "202 Accepted", "application/json", "{\"queued\":true}");
+    return false;
+  }
   if (strcmp(method, "POST") == 0 && url_path == "/api/stop") {
     {
       std::lock_guard<std::mutex> lk(g_mu);
