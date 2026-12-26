@@ -3726,7 +3726,26 @@ static i32 TRT_GUEST_ABI crt__pipe(i32* pfds, u32 psize, i32 textmode) {
   if (!pfds) { set_errno_from_host(EINVAL); return -1; }
   int h[2] = {-1, -1};
 #ifdef _WIN32
-  if (::_pipe(h, psize ? psize : 4096u, textmode) != 0) { set_errno_from_host(errno ? errno : EMFILE); return -1; }
+  // UWP's UCRT does not expose the desktop-only _pipe helper. Build the
+  // pipe with Win32 handles, then adapt them to CRT descriptors.
+  HANDLE read_pipe = nullptr, write_pipe = nullptr;
+  SECURITY_ATTRIBUTES sa = {};
+  sa.nLength = sizeof(sa);
+  sa.bInheritHandle = TRUE;
+  if (!::CreatePipe(&read_pipe, &write_pipe, &sa, psize ? psize : 4096u)) {
+    set_errno_from_host((int)::GetLastError());
+    return -1;
+  }
+  const int mode = (textmode & 0x4000) ? _O_TEXT : _O_BINARY;
+  h[0] = ::_open_osfhandle((intptr_t)read_pipe, _O_RDONLY | mode);
+  h[1] = (h[0] >= 0)
+      ? ::_open_osfhandle((intptr_t)write_pipe, _O_WRONLY | mode) : -1;
+  if (h[0] < 0 || h[1] < 0) {
+    if (h[0] >= 0) ::_close(h[0]); else ::CloseHandle(read_pipe);
+    if (h[1] >= 0) ::_close(h[1]); else ::CloseHandle(write_pipe);
+    set_errno_from_host(errno ? errno : EMFILE);
+    return -1;
+  }
 #else
   (void)psize;
   if (::pipe(h) != 0) { set_errno_from_host(errno ? errno : EMFILE); return -1; }
