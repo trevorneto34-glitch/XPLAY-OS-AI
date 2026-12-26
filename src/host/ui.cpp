@@ -1114,18 +1114,6 @@ struct nav_layout {
 
 nav_layout get_nav_layout() {
   nav_layout n{};
-  if (g_screen == UI_JSON) {
-    const float sx0 = sx(292.0f), sy0 = sy(126.0f);
-    const float ww = g_w - sx0 - sx(42.0f);
-    const float gap0 = sx(18.0f);
-    const float card_w0 = (ww - sx(72.0f) - gap0) * 0.5f;
-    const float card_y0 = sy0 + sy(146.0f);
-    const float left_x0 = sx0 + sx(36.0f);
-    if (hits(left_x0, card_y0, card_w0, sy(188.0f)))
-      return {ui_click_type::import_json_file, 0};
-    return {ui_click_type::none, 0};
-  }
-
   const home_columns cols = get_home_columns();
   const float bumper_reserve = g_controller_active ? sx(48.0f) : 0.0f;
   // XPLAY OS original vertical navigation rail: full labels, controller-sized rows.
@@ -6127,6 +6115,18 @@ ui_click ui_hit_test(int x, int y) {
   // Clicking Wi-Fi icon inside the status island jumps to Tools/Transfer
   if (hits(nl.wifi_hit_x, nl.wifi_hit_y, nl.wifi_hit_w, nl.wifi_hit_h)) {
     return {ui_click_type::open_transfer, 0};
+  }
+
+  if (g_screen == UI_JSON) {
+    const float sx0 = sx(292.0f), sy0 = sy(126.0f);
+    const float ww = g_w - sx0 - sx(42.0f);
+    const float gap0 = sx(18.0f);
+    const float card_w0 = (ww - sx(72.0f) - gap0) * 0.5f;
+    const float card_y0 = sy0 + sy(146.0f);
+    const float left_x0 = sx0 + sx(36.0f);
+    if (hits(left_x0, card_y0, card_w0, sy(188.0f)))
+      return {ui_click_type::import_json_file, 0};
+    return {ui_click_type::none, 0};
   }
 
   const home_columns cols = get_home_columns();
