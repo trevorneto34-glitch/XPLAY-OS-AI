@@ -111,7 +111,7 @@ dialog::backdrop { background: #080b08d9; }
       <label class="btn btn-sec" for=jsonCatalogFile>Selecionar arquivo JSON</label>
       <input id=jsonCatalogFile type=file accept=".json,application/json" style="max-width:100%">
     </div>
-    <div id=jsonCatalogStatus role=status class=conn-sub style="margin:8px 0">Formato aceito: um objeto JSON com uma lista <code>games</code>.</div>
+    <div id=jsonCatalogStatus role=status class=conn-sub style="margin:8px 0">Aceita JSON em lista direta ou objeto com <code>games</code>, <code>downloads</code>, <code>catalog</code> ou <code>items</code>.</div>
     <div id=jsonCatalogGames></div>
     <p class=conn-sub>Para baixar um jogo, o catálogo precisa informar um link HTTP(S) direto para o arquivo do jogo. Um link de página de loja não é um arquivo de instalação.</p>
   </div>
