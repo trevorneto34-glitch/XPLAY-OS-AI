@@ -4762,11 +4762,17 @@ struct tiramisu_host
       cache_checked = true;
       std::ifstream saved(g_local_state + "\\json_catalog_last.json", std::ios::binary);
       if (saved) {
-        json_text.assign(std::istreambuf_iterator<char>(saved),
-                         std::istreambuf_iterator<char>());
-        if (json_text.size() <= 16ULL * 1024ULL * 1024ULL) {
-          file_name = "Saved JSON catalog";
-          fresh_file = !json_text.empty();
+        saved.seekg(0, std::ios::end);
+        const auto saved_size = saved.tellg();
+        if (saved_size > 0 &&
+            saved_size <= static_cast<std::streamoff>(16ULL * 1024ULL * 1024ULL)) {
+          json_text.resize(static_cast<size_t>(saved_size));
+          saved.seekg(0, std::ios::beg);
+          saved.read(json_text.data(), static_cast<std::streamsize>(json_text.size()));
+          if (saved) {
+            file_name = "Saved JSON catalog";
+            fresh_file = !json_text.empty();
+          }
         }
       }
     }
