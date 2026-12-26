@@ -47,7 +47,7 @@ function safeHttpUrl(value: unknown): string {
 function safeDownloadUri(value: unknown): string {
   const raw = safeText(value);
   if (!raw) return '';
-  if (/^magnet:\?xt=urn:btih:[a-f0-9]{32,40}/i.test(raw)) return raw;
+  if (/^magnet:\?xt=urn:btih:[a-z0-9]{32,40}/i.test(raw)) return raw;
   return safeHttpUrl(raw);
 }
 function directArchiveUrl(value: unknown): string {
