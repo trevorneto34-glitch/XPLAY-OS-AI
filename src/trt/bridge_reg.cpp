@@ -3268,6 +3268,19 @@ int TRT_GUEST_ABI trt_RevertToSelf(void) {
   return 1;
 }
 
+// ImpersonateSelf(SECURITY_IMPERSONATION_LEVEL): the console guest runs as a
+// single interactive user with no token separation. There is no other token
+// to adopt, so a valid level succeeds (TRUE) without changing the thread's
+// token; RevertToSelf remains valid. Levels 0..3 are SecurityAnonymous,
+// SecurityIdentification, SecurityImpersonation and SecurityDelegation.
+int TRT_GUEST_ABI trt_ImpersonateSelf(u32 imp_level) {
+  if (imp_level > 3) {
+    token_set_last_error(87);  // ERROR_INVALID_PARAMETER
+    return 0;
+  }
+  return 1;
+}
+
 static u32 sid_byte_len(const u8* sid) {
   if (!sid) return 0;
   return 8u + (u32)sid[1] * 4u;
@@ -5495,6 +5508,319 @@ u32 TRT_GUEST_ABI trt_GetTraceEnableFlags(u64 session_handle) {
   return 0;
 }
 
+// ---- run388: Wallpaper Engine named surface (ACL / ETW / Nt*Key) ----
+// IsValidAcl: real structural walk of the guest ACL (revision, size,
+// every ACE inside the declared size). ERROR_INVALID_ACL (1336) on any
+// defect, exactly the code Windows reports for a malformed ACL.
+int TRT_GUEST_ABI trt_IsValidAcl(const void* acl) {
+  if (!acl) { token_set_last_error(1336); return 0; }
+  const u8* a = (const u8*)acl;
+  const u8 rev = a[0];
+  const u16 size = *(const u16*)(a + 2);
+  const u16 count = *(const u16*)(a + 4);
+  if (rev < 1 || rev > 4 || size < 8) { token_set_last_error(1336); return 0; }
+  u32 used = 8;
+  for (u32 i = 0; i < count; ++i) {
+    if (used + 4 > size) { token_set_last_error(1336); return 0; }
+    const u16 ace_size = *(const u16*)(a + used + 2);
+    if (ace_size < 4 || used + ace_size > size) {
+      token_set_last_error(1336);
+      return 0;
+    }
+    used += ace_size;
+  }
+  return 1;
+}
+
+// AddMandatoryAce: real append of a SYSTEM_MANDATORY_LABEL_ACE (0x11)
+// through the same acl_add_ace the access ACEs use; the MandatoryPolicy
+// dword sits where the access mask sits in an allowed ACE.
+int TRT_GUEST_ABI trt_AddMandatoryAce(void* acl, u32 revision, u32 ace_flags,
+                                      u32 mandatory_policy, const void* sid) {
+  if (revision != 2 && revision != 4) {  // ACL_REVISION / ACL_REVISION_DS
+    token_set_last_error(87);
+    return 0;
+  }
+  if (!trt_IsValidAcl(acl)) return 0;
+  return acl_add_ace(acl, 0x11, ace_flags, mandatory_policy, sid);
+}
+
+// ETW trace sessions: there is no ETW host on the console, so no session
+// is ever created and no handle is ever handed back. Honest
+// ERROR_NOT_SUPPORTED / INVALID_PROCESSTRACE_HANDLE, never a fake session
+// that silently swallows events.
+u32 TRT_GUEST_ABI trt_StartTraceW(u64* trace_handle, const u16* session_name,
+                                  void* properties) {
+  (void)session_name;
+  if (!trace_handle || !properties) return 87;
+  *trace_handle = 0;
+  return 50;  // ERROR_NOT_SUPPORTED
+}
+u32 TRT_GUEST_ABI trt_ControlTraceW(u64 trace_handle, const u16* session_name,
+                                    void* properties, u32 control_code) {
+  (void)trace_handle; (void)session_name; (void)control_code;
+  if (!properties) return 87;
+  return 50;  // ERROR_NOT_SUPPORTED (no session exists to control)
+}
+u64 TRT_GUEST_ABI trt_OpenTraceW(void* logfile) {
+  (void)logfile;
+  token_set_last_error(50);  // ERROR_NOT_SUPPORTED
+  return ~0ull;              // INVALID_PROCESSTRACE_HANDLE
+}
+u32 TRT_GUEST_ABI trt_ProcessTrace(u64* handle_array, u32 handle_count,
+                                   void* start_time, void* end_time) {
+  (void)start_time; (void)end_time;
+  if (!handle_array || !handle_count) return 87;
+  return 50;  // ERROR_NOT_SUPPORTED
+}
+u32 TRT_GUEST_ABI trt_CloseTrace(u64 trace_handle) {
+  if (!trace_handle || trace_handle == ~0ull) return 87;
+  return 4201;  // ERROR_WMI_INSTANCE_NOT_FOUND (no session was created)
+}
+
+// Nt*Key: the native registry surface, mapped onto the same private hive
+// the Reg* bridge uses. \Registry\Machine -> HKLM, \Registry\User\<our
+// SID> -> HKCU, \Registry\User\<other> -> HKU\<other>, a relative name
+// resolves under the OBJECT_ATTRIBUTES RootDirectory key handle.
+struct ntkey_unicode_str {
+  u16 length;
+  u16 max_length;
+  u32 pad;
+  const u16* buffer;
+};
+struct ntkey_object_attr {
+  u32 length;
+  u32 pad;
+  void* root_directory;
+  const ntkey_unicode_str* object_name;
+  u32 attributes;
+  u32 pad2;
+  void* security_descriptor;
+  void* security_qos;
+};
+constexpr u32 k_nt_success = 0;
+constexpr u32 k_nt_invalid_handle = 0xC0000008u;
+constexpr u32 k_nt_invalid_parameter = 0xC000000Du;
+constexpr u32 k_nt_no_memory = 0xC0000017u;
+constexpr u32 k_nt_access_denied = 0xC0000022u;
+constexpr u32 k_nt_buffer_too_small = 0xC0000023u;
+constexpr u32 k_nt_object_name_not_found = 0xC0000034u;
+constexpr u32 k_nt_object_name_invalid = 0xC0000033u;
+constexpr u32 k_nt_not_supported = 0xC00000BBu;
+constexpr u32 k_nt_cannot_delete = 0xC0000121u;
+constexpr u32 k_nt_buffer_overflow = 0x80000005u;
+
+static bool ntkey_ieq_prefix(const char* path, const char* prefix,
+                             const char** rest) {
+  const size_t n = strlen(prefix);
+  for (size_t i = 0; i < n; ++i) {
+    char ca = path[i], cb = prefix[i];
+    if (!ca) return false;
+    if (ca >= 'A' && ca <= 'Z') ca = (char)(ca - 'A' + 'a');
+    if (cb >= 'A' && cb <= 'Z') cb = (char)(cb - 'A' + 'a');
+    if (ca != cb) return false;
+  }
+  if (path[n] && path[n] != '\\') return false;
+  *rest = path[n] ? path + n + 1 : path + n;
+  return true;
+}
+
+// Resolve an OBJECT_ATTRIBUTES to (base key, relative path). Returns an
+// NTSTATUS; on success *base_out/*rel_out (into rel_buf) are set.
+static u32 ntkey_resolve(const void* obj_attr, reg_key** base_out,
+                         char* rel_buf, size_t rel_cap) {
+  if (!obj_attr) return k_nt_invalid_parameter;
+  const ntkey_object_attr* oa = (const ntkey_object_attr*)obj_attr;
+  if (oa->security_descriptor) return k_nt_not_supported;
+  const ntkey_unicode_str* us = oa->object_name;
+  if (!us || !us->buffer || (us->length & 1u)) return k_nt_invalid_parameter;
+  u16 wname[1024];
+  const u32 chars = us->length / 2u;
+  if (chars >= sizeof(wname) / sizeof(wname[0]))
+    return k_nt_object_name_invalid;
+  for (u32 i = 0; i < chars; ++i) {
+    if (!us->buffer[i]) return k_nt_object_name_invalid;
+    wname[i] = us->buffer[i];
+  }
+  wname[chars] = 0;
+  char path[REG_MAX_PATH];
+  reg_to_utf8(wname, path, sizeof(path));
+  if (oa->root_directory) {
+    reg_key* base = key_for_handle((u64)(uintptr_t)oa->root_directory);
+    if (!base) return k_nt_invalid_handle;
+    const char* rel = path[0] == '\\' ? path + 1 : path;
+    snprintf(rel_buf, rel_cap, "%s", rel);
+    *base_out = base;
+    return k_nt_success;
+  }
+  const char* rest = nullptr;
+  if (ntkey_ieq_prefix(path, "\\Registry\\Machine", &rest)) {
+    snprintf(rel_buf, rel_cap, "%s", rest);
+    *base_out = &g_roots[2];  // HKLM
+    return k_nt_success;
+  }
+  if (ntkey_ieq_prefix(path, "\\Registry\\User", &rest)) {
+    const char* sid_end = strchr(rest, '\\');
+    char sid[128];
+    const size_t sid_len = sid_end ? (size_t)(sid_end - rest) : strlen(rest);
+    if (sid_len >= sizeof(sid)) return k_nt_object_name_invalid;
+    memcpy(sid, rest, sid_len);
+    sid[sid_len] = 0;
+    if (!sid[0]) {
+      rel_buf[0] = 0;
+      *base_out = &g_roots[3];  // HKU
+      return k_nt_success;
+    }
+    if (reg_ieq(sid, "S-1-5-88-1-1001") || reg_ieq(sid, ".DEFAULT")) {
+      snprintf(rel_buf, rel_cap, "%s", sid_end ? sid_end + 1 : "");
+      *base_out = &g_roots[1];  // HKCU (our player account)
+      return k_nt_success;
+    }
+    snprintf(rel_buf, rel_cap, "%s", rest);
+    *base_out = &g_roots[3];  // HKU\<sid>\...
+    return k_nt_success;
+  }
+  return k_nt_object_name_not_found;
+}
+
+u32 TRT_GUEST_ABI trt_NtCreateKey(void** key_handle, u32 desired_access,
+                                  const void* obj_attr, u32 title_index,
+                                  const void* cls, u32 create_options,
+                                  u32* disposition) {
+  (void)title_index; (void)cls; (void)create_options;
+  if (!key_handle) return k_nt_invalid_parameter;
+  *key_handle = nullptr;
+  load_hive();
+  reg_key* base = nullptr;
+  char rel[REG_MAX_PATH];
+  const u32 st = ntkey_resolve(obj_attr, &base, rel, sizeof(rel));
+  if (st) return st;
+  reg_key* existing = rel[0] ? open_guest_path(base, rel, false,
+                                               desired_access)
+                             : base;
+  reg_key* key = existing;
+  if (!key) {
+    key = open_guest_path(base, rel, true, desired_access);
+    if (!key) return k_nt_access_denied;
+    if (disposition) *disposition = 1;  // REG_CREATED_NEW_KEY
+    g_hive_dirty = true;
+  } else if (disposition) {
+    *disposition = 2;  // REG_OPENED_EXISTING_KEY
+  }
+  const u64 handle = allocate_handle(key);
+  if (!handle) return k_nt_no_memory;
+  *key_handle = reinterpret_cast<void*>(static_cast<uintptr_t>(handle));
+  write_hive();
+  return k_nt_success;
+}
+
+u32 TRT_GUEST_ABI trt_NtOpenKeyEx(void** key_handle, u32 desired_access,
+                                  const void* obj_attr, u32 open_options) {
+  (void)open_options;
+  if (!key_handle) return k_nt_invalid_parameter;
+  *key_handle = nullptr;
+  load_hive();
+  reg_key* base = nullptr;
+  char rel[REG_MAX_PATH];
+  const u32 st = ntkey_resolve(obj_attr, &base, rel, sizeof(rel));
+  if (st) return st;
+  reg_key* key = rel[0] ? open_guest_path(base, rel, false, desired_access)
+                        : base;
+  if (!key) return k_nt_object_name_not_found;
+  const u64 handle = allocate_handle(key);
+  if (!handle) return k_nt_no_memory;
+  *key_handle = reinterpret_cast<void*>(static_cast<uintptr_t>(handle));
+  return k_nt_success;
+}
+
+u32 TRT_GUEST_ABI trt_NtDeleteKey(u64 key_handle) {
+  load_hive();
+  reg_key* key = key_for_handle(key_handle);
+  if (!key) return k_nt_invalid_handle;
+  if (key->is_root || key->child) return k_nt_cannot_delete;
+  free_subtree(key);
+  write_hive();
+  return k_nt_success;
+}
+
+u32 TRT_GUEST_ABI trt_NtSetValueKey(u64 key_handle,
+                                    const ntkey_unicode_str* value_name,
+                                    u32 title_index, u32 type,
+                                    const void* data, u32 data_size) {
+  (void)title_index;
+  load_hive();
+  reg_key* key = key_for_handle(key_handle);
+  if (!key) return k_nt_invalid_handle;
+  if (!value_name || !value_name->buffer || (value_name->length & 1u))
+    return k_nt_invalid_parameter;
+  if (data_size > REG_MAX_VALUE_DATA) return k_nt_invalid_parameter;
+  u16 wname[512];
+  const u32 chars = value_name->length / 2u;
+  if (chars >= sizeof(wname) / sizeof(wname[0]))
+    return k_nt_object_name_invalid;
+  for (u32 i = 0; i < chars; ++i) wname[i] = value_name->buffer[i];
+  wname[chars] = 0;
+  char vname[REG_MAX_VALUE_NAME];
+  reg_to_utf8(wname, vname, sizeof(vname));
+  if (!set_value(key, vname, type, data, data_size)) return k_nt_no_memory;
+  write_hive();
+  return k_nt_success;
+}
+
+u32 TRT_GUEST_ABI trt_NtQueryValueKey(u64 key_handle,
+                                      const ntkey_unicode_str* value_name,
+                                      u32 info_class, void* info,
+                                      u32 length, u32* result_length) {
+  load_hive();
+  reg_key* key = key_for_handle(key_handle);
+  if (!key) return k_nt_invalid_handle;
+  if (!value_name || !value_name->buffer || (value_name->length & 1u))
+    return k_nt_invalid_parameter;
+  u16 wname[512];
+  const u32 chars = value_name->length / 2u;
+  if (chars >= sizeof(wname) / sizeof(wname[0]))
+    return k_nt_object_name_invalid;
+  for (u32 i = 0; i < chars; ++i) wname[i] = value_name->buffer[i];
+  wname[chars] = 0;
+  char vname[REG_MAX_VALUE_NAME];
+  reg_to_utf8(wname, vname, sizeof(vname));
+  reg_value* v = find_value(key, vname);
+  if (!v) return k_nt_object_name_not_found;
+  const u32 name_bytes = chars * 2u;
+  u32 need = 0;
+  if (info_class == 0) {        // KeyValueBasicInformation
+    need = 12u + name_bytes;
+  } else if (info_class == 1) { // KeyValueFullInformation
+    need = 20u + name_bytes + v->size;
+  } else if (info_class == 2 || info_class == 3) {  // Partial(/Align64)
+    need = 12u + v->size;
+  } else {
+    return k_nt_invalid_parameter;
+  }
+  if (result_length) *result_length = need;
+  if (!info || length < need)
+    return info ? k_nt_buffer_overflow : k_nt_buffer_too_small;
+  u8* p = (u8*)info;
+  memset(p, 0, need);
+  if (info_class == 0) {
+    *(u32*)(p + 4) = v->type;
+    *(u32*)(p + 8) = name_bytes;
+    memcpy(p + 12, wname, name_bytes);
+  } else if (info_class == 1) {
+    *(u32*)(p + 4) = v->type;
+    *(u32*)(p + 8) = 20u + name_bytes;  // DataOffset
+    *(u32*)(p + 12) = v->size;          // DataLength
+    *(u32*)(p + 16) = name_bytes;       // NameLength
+    memcpy(p + 20, wname, name_bytes);
+    if (v->size) memcpy(p + 20 + name_bytes, v->data, v->size);
+  } else {
+    *(u32*)(p + 4) = v->type;
+    *(u32*)(p + 8) = v->size;  // DataLength
+    if (v->size) memcpy(p + 12, v->data, v->size);
+  }
+  return k_nt_success;
+}
+
 int TRT_GUEST_ABI trt_CryptDuplicateHash(void* hHash, u32* reserved, u32 flags,
                                          void** phHash) {
   if (reserved || flags || !phHash) { token_set_last_error(87); return 0; }
@@ -5568,6 +5894,40 @@ u32 TRT_GUEST_ABI trt_SystemFunction041(void* mem, u32 len, u32 flags) {
   return 0;
 }
 
+
+// IsTextUnicode (run 385, TLOU pattern named it os-fallback in 56 records):
+// the documented heuristic tests, no invented certainty. lpiResult carries
+// the IS_TEXT_UNICODE_* tests to run in and the ones that passed out;
+// nullptr means run all. Statistics/signature tests only -- the same tests
+// Wine's IsTextUnicode performs.
+int TRT_STDCALL trt_IsTextUnicode(const void* buf, int size, int* result) {
+  if (!buf || size <= 0) { trt_SetLastError(87); return 0; }
+  const u8* b = (const u8*)buf;
+  int tests = result ? *result : 0xFFFF;
+  if (!tests) tests = 0xFFFF;
+  int passed = 0;
+  // Signature: BOM / reversed BOM.
+  if (size >= 2 && b[0] == 0xFF && b[1] == 0xFE) passed |= 0x0001;
+  if (size >= 2 && b[0] == 0xFE && b[1] == 0xFF) passed |= 0x0002;
+  // Statistics over u16 units.
+  const int units = size / 2;
+  int hi_zero = 0, lo_zero = 0, controls = 0, printable = 0;
+  for (int i = 0; i < units; ++i) {
+    const u16 u = (u16)(b[2 * i] | (b[2 * i + 1] << 8));
+    if ((u >> 8) == 0 && (u & 0xFF)) ++hi_zero;
+    if ((u & 0xFF) == 0 && (u >> 8)) ++lo_zero;
+    if (u < 0x20 && u != 9 && u != 10 && u != 13) ++controls;
+    if (u >= 0x20 && u < 0x7F) ++printable;
+  }
+  if (units && hi_zero * 2 > units) passed |= 0x0004;   // ASCII16
+  if (units && lo_zero * 2 > units) passed |= 0x0008;   // REVERSE_ASCII16
+  if (units && controls == 0 && printable * 2 > units)
+    passed |= 0x0010;  // STATISTICS: mostly printable u16 units
+  passed &= tests;
+  if (result) *result = passed;
+  return passed ? 1 : 0;
+}
+
 int trt_bridge_register_registry(void) {
   static const trt_named_fn k_advapi32_fns[] = {
       {"RegOpenKeyExW", (void*)&trt_RegOpenKeyExW},
@@ -5588,6 +5948,7 @@ int trt_bridge_register_registry(void) {
       {"RegDeleteValueA", (void*)&trt_RegDeleteValueA},
       {"RegQueryInfoKeyW", (void*)&trt_RegQueryInfoKeyW},
       {"RegCloseKey", (void*)&trt_RegCloseKey},
+      {"CloseKey", (void*)&trt_RegCloseKey},  // run390 Thief import
       {"RegEnumKeyExW", (void*)&trt_RegEnumKeyExW},
       {"RegEnumKeyA", (void*)&trt_RegEnumKeyA},
       {"RegEnumKeyW", (void*)&trt_RegEnumKeyW},
@@ -5758,6 +6119,7 @@ int trt_bridge_register_registry(void) {
       {"OpenThreadToken", (void*)&trt_OpenThreadToken},
       {"DuplicateToken", (void*)&trt_DuplicateToken},
       {"ImpersonateLoggedOnUser", (void*)&trt_ImpersonateLoggedOnUser},
+      {"ImpersonateSelf", (void*)&trt_ImpersonateSelf},
       {"RevertToSelf", (void*)&trt_RevertToSelf},
       {"LookupAccountSidW", (void*)&trt_LookupAccountSidW},
       {"LookupAccountSidA", (void*)&trt_LookupAccountSidA},
@@ -5821,6 +6183,14 @@ int trt_bridge_register_registry(void) {
       {"CryptContextAddRef", (void*)&trt_CryptContextAddRef},
       {"SystemFunction040", (void*)&trt_SystemFunction040},
       {"SystemFunction041", (void*)&trt_SystemFunction041},
+      {"IsTextUnicode", (void*)&trt_IsTextUnicode},
+      {"IsValidAcl", (void*)&trt_IsValidAcl},
+      {"AddMandatoryAce", (void*)&trt_AddMandatoryAce},
+      {"StartTraceW", (void*)&trt_StartTraceW},
+      {"ControlTraceW", (void*)&trt_ControlTraceW},
+      {"OpenTraceW", (void*)&trt_OpenTraceW},
+      {"ProcessTrace", (void*)&trt_ProcessTrace},
+      {"CloseTrace", (void*)&trt_CloseTrace},
   };
   const int n_adv = (int)(sizeof(k_advapi32_fns) / sizeof(k_advapi32_fns[0]));
   trt_module_register("advapi32.dll", TRT_ROUTE_BUILTIN, k_advapi32_fns, n_adv);
@@ -5830,6 +6200,17 @@ int trt_bridge_register_registry(void) {
                       k_advapi32_fns, n_adv);
   trt_module_register("api-ms-win-core-registry-l2-1-0.dll", TRT_ROUTE_BUILTIN,
                       k_advapi32_fns, n_adv);
+
+  // Nt*Key lives in ntdll but operates on this hive (run388).
+  static const trt_named_fn k_ntkey_fns[] = {
+      {"NtCreateKey", (void*)&trt_NtCreateKey},
+      {"NtOpenKeyEx", (void*)&trt_NtOpenKeyEx},
+      {"NtDeleteKey", (void*)&trt_NtDeleteKey},
+      {"NtQueryValueKey", (void*)&trt_NtQueryValueKey},
+      {"NtSetValueKey", (void*)&trt_NtSetValueKey},
+  };
+  trt_module_register("ntdll.dll", TRT_ROUTE_BUILTIN, k_ntkey_fns,
+                      (int)(sizeof(k_ntkey_fns) / sizeof(k_ntkey_fns[0])));
 
   // authz.dll (ElyPrismLauncher / Qt QFileInfo NTFS permission checks)
   static std::mutex g_authz_mu;
