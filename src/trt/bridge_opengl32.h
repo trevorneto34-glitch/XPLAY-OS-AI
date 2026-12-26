@@ -8,6 +8,7 @@
 
 #include "trt.h"
 #include "texture_formats.h"
+#include "sampler_state.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -119,12 +120,10 @@ struct trt_gl_tex_desc {
   u32 h;
   u32 depth;
   u32 mip_count;
-  u32 min_filter;
-  u32 mag_filter;
-  u32 wrap_s;
-  u32 wrap_t;
-  u32 wrap_r;
-  u32 compare_mode;
+  // Texture-object sampler state at upload time (informational; the
+  // per-draw trt_gl_sampler_slot is authoritative because sampler
+  // objects and later TexParameter calls override it).
+  trt_sampler_desc sampler;
   // Sub-rectangle upload (glCompressedTexSubImage2D and friends):
   // when upload_w/upload_h are non-zero the data covers only this
   // rect of the mip level, at (upload_x, upload_y). Zero = whole level.
@@ -183,11 +182,11 @@ struct trt_gl_render_state {
 
 struct trt_gl_sampler_slot {
   u32 gl_tex;
-  u32 min_filter;
-  u32 mag_filter;
-  u32 wrap_s;
-  u32 wrap_t;
-  u32 compare_mode;
+  // Full effective sampler state for this unit (sampler object if one
+  // is bound, else the texture object's parameters), converted and
+  // normalized by the bridge. flags may carry SRGB_SKIP_DECODE, which
+  // the host honours by binding the texture's UNORM SRV.
+  trt_sampler_desc sampler;
 };
 
 struct trt_gl_ubo_slot {

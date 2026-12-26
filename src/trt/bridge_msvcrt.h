@@ -12,6 +12,7 @@ extern "C" {
 int trt_bridge_register_msvcrt(void);
 int trt_bridge_register_vcruntime_fallback(void);
 int trt_bridge_register_msvcp120(void);
+int trt_bridge_register_msvcp90(void);
 i64 TRT_GUEST_ABI trt_msvcp_query_perf_counter(void);
 i64 TRT_GUEST_ABI trt_msvcp_query_perf_frequency(void);
 u32 trt_crt_type_hash32(const char* name);
@@ -236,6 +237,7 @@ void trt_msvcp140_streambuf_setg(const trt_msvcp140_env* env, u64 self_va, u64 f
 void trt_msvcp140_streambuf_lock(const trt_msvcp140_env* env, u64 self_va);
 void trt_msvcp140_streambuf_unlock(const trt_msvcp140_env* env, u64 self_va);
 i32  trt_msvcp140_streambuf_sputc(const trt_msvcp140_env* env, u64 self_va, i32 ch);
+i32  trt_msvcp140_streambuf_sputc_w(const trt_msvcp140_env* env, u64 self_va, u16 ch);
 i64  trt_msvcp140_streambuf_sputn(const trt_msvcp140_env* env, u64 self_va, u64 ptr_va, i64 count);
 i64  trt_msvcp140_streambuf_xsputn(const trt_msvcp140_env* env, u64 self_va, u64 ptr_va, i64 count);
 i64  trt_msvcp140_streambuf_xsgetn(const trt_msvcp140_env* env, u64 self_va, u64 ptr_va, i64 count);
@@ -243,6 +245,7 @@ i64  trt_msvcp140_streambuf_xsgetn_w(const trt_msvcp140_env* env, u64 self_va, u
 i64  trt_msvcp140_streambuf_xsputn_w(const trt_msvcp140_env* env, u64 self_va, u64 ptr_va, i64 count);
 i64  trt_msvcp140_streambuf_sputn_w(const trt_msvcp140_env* env, u64 self_va, u64 ptr_va, i64 count);
 i32  trt_msvcp140_streambuf_uflow(const trt_msvcp140_env* env, u64 self_va);
+i32  trt_msvcp140_streambuf_uflow_w(const trt_msvcp140_env* env, u64 self_va);
 i32  trt_msvcp140_streambuf_pbackfail(const trt_msvcp140_env* env, u64 self_va, i32 ch);
 u64  trt_msvcp140_streambuf_seekoff(const trt_msvcp140_env* env, u64 self_va, u64 ret_va, i64 off, i32 way, i32 mode);
 u64  trt_msvcp140_streambuf_seekpos(const trt_msvcp140_env* env, u64 self_va, u64 ret_va, u64 pos_va, i32 mode);
@@ -278,7 +281,9 @@ void trt_msvcp140_basic_ostream_osfx(const trt_msvcp140_env* env, u64 self_va);
 u64  trt_msvcp140_basic_ostream_write(const trt_msvcp140_env* env, u64 self_va, u64 src_va, i64 count);
 u64  trt_msvcp140_basic_ostream_write_w(const trt_msvcp140_env* env, u64 self_va, u64 src_va, i64 count);
 u64  trt_msvcp140_basic_ostream_print_double(const trt_msvcp140_env* env, u64 self_va, double val);
+u64  trt_msvcp140_basic_ostream_w_print_ulonglong(const trt_msvcp140_env* env, u64 self_va, u64 val);
 u64  trt_msvcp140_basic_ostream_print_func_ios_base(const trt_msvcp140_env* env, u64 self_va, u64 pfunc_va);
+bool trt_msvcp140_fiopen_mode(i32 mode, char out[8]);
 
 u64  trt_msvcp140_basic_iostream_ctor(const trt_msvcp140_env* env, u64 self_va, u64 strbuf_va, bool virt_init);
 u64  trt_msvcp140_basic_iostream_ctor_init(const trt_msvcp140_env* env, u64 self_va, u64 strbuf_va,

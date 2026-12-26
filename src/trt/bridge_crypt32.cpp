@@ -5317,6 +5317,52 @@ int TRT_GUEST_ABI crypt_CryptHashCertificate(void* hprov, u32 alg_id, u32 flags,
   return 1;
 }
 
+
+// Run 385 (TLOU pattern named CryptVerifyMessageSignature/CryptMsgGetParam
+// os-fallback in 80 records): there is no PKCS#7 message-signing verifier
+// in this bridge and no HCRYPTMSG handles exist, so these answer the real
+// failure codes instead of resolving to the OS or faking a verified
+// signature. A guest probing for a signer gets CRYPT_E_NO_SIGNER, the
+// answer for an unsigned/unverifiable message.
+int TRT_GUEST_ABI crypt_CryptVerifyMessageSignature(
+    const void* para, u32 signer_index, const u8* blob, u32 cb_blob,
+    u8* decoded, u32* pcb_decoded, void** signer_cert) {
+  (void)para; (void)signer_index; (void)blob; (void)cb_blob; (void)decoded;
+  if (pcb_decoded) *pcb_decoded = 0;
+  if (signer_cert) *signer_cert = nullptr;
+  log_line("crypt32: CryptVerifyMessageSignature -> CRYPT_E_NO_SIGNER "
+           "(no message-signing verifier in bridge)");
+  trt_SetLastError(0x8009200Eu);  // CRYPT_E_NO_SIGNER
+  return 0;
+}
+int TRT_GUEST_ABI crypt_CryptMsgGetParam(void* msg, u32 type, u32 index,
+                                         void* data, u32* pcb_data) {
+  (void)msg; (void)type; (void)index; (void)data;
+  if (pcb_data) *pcb_data = 0;
+  log_line("crypt32: CryptMsgGetParam -> CRYPT_E_INVALID_MSG_TYPE "
+           "(no HCRYPTMSG handles exist here)");
+  trt_SetLastError(0x8009200Bu);  // CRYPT_E_INVALID_MSG_TYPE
+  return 0;
+}
+// run390 (GTA Vice City Nextgen): no HCRYPTMSG handles exist in this
+// bridge (CryptMsgGetParam already answers CRYPT_E_INVALID_MSG_TYPE),
+// so closing one is an honest invalid-handle failure, never fake success.
+int TRT_GUEST_ABI crypt_CryptMsgClose(void* msg) {
+  (void)msg;
+  log_line("crypt32: CryptMsgClose -> ERROR_INVALID_HANDLE "
+           "(no HCRYPTMSG handles exist here)");
+  trt_SetLastError(6u);  // ERROR_INVALID_HANDLE
+  return 0;
+}
+void* TRT_GUEST_ABI crypt_CryptGetMessageCertificates(
+    u32 encoding, void* provider, u32 flags, const u8* blob, u32 cb_blob) {
+  (void)encoding; (void)provider; (void)flags; (void)blob; (void)cb_blob;
+  log_line("crypt32: CryptGetMessageCertificates -> NULL "
+           "(no message certificates in bridge)");
+  trt_SetLastError(0x8009200Eu);  // CRYPT_E_NO_SIGNER
+  return nullptr;
+}
+
 int trt_bridge_register_crypt32(void) {
   static const trt_named_fn k_fns[] = {
       {"CertOpenSystemStoreW", (void*)&crypt_CertOpenSystemStoreW},
@@ -5383,6 +5429,12 @@ int trt_bridge_register_crypt32(void) {
       {"CryptMemRealloc", (void*)&crypt_CryptMemRealloc},
       {"CryptMemFree", (void*)&crypt_CryptMemFree},
       {"CryptHashCertificate", (void*)&crypt_CryptHashCertificate},
+      {"CryptVerifyMessageSignature",
+       (void*)&crypt_CryptVerifyMessageSignature},
+      {"CryptMsgGetParam", (void*)&crypt_CryptMsgGetParam},
+      {"CryptMsgClose", (void*)&crypt_CryptMsgClose},
+      {"CryptGetMessageCertificates",
+       (void*)&crypt_CryptGetMessageCertificates},
   };
   trt_module_register("crypt32.dll", TRT_ROUTE_BUILTIN, k_fns,
                       (int)(sizeof(k_fns) / sizeof(k_fns[0])));

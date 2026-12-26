@@ -129,6 +129,25 @@ void* dns_name_copy(const char* s, int wide) {
 u32 dns_query_impl(const char* name, u16 type, void** out, int wide) {
   if (out) *out = nullptr;
   if (!name || !name[0]) return 9003u;
+  // RFC 6761: .invalid is reserved and must never resolve. Some resolvers
+  // wildcard it to a proxy address; answer NXDOMAIN honestly instead.
+  {
+    size_t n = strlen(name);
+    if (n > 0 && name[n - 1] == '.') --n;
+    const char* suffix = ".invalid";
+    size_t sl = strlen(suffix);
+    const char* tail = (n > sl) ? name + n - sl : nullptr;
+    const char* bare = (n == sl - 1) ? name : nullptr;
+    if (tail || bare) {
+      bool match = true;
+      for (size_t i = 0; i < sl; ++i) {
+        char c = tail ? tail[i] : (i == 0 ? '.' : bare[i - 1]);
+        if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+        if (c != suffix[i]) { match = false; break; }
+      }
+      if (match) return 9003u;
+    }
+  }
   if (!dns_net_init_once()) return 9003u;
   if (type != 1 && type != 28 && type != 5 && type != 255) {
     return 9004u;  // DNS_ERROR_RCODE_NOT_IMPLEMENTED

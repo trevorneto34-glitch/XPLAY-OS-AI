@@ -73,6 +73,7 @@ u32 trt_file_query_directory(void* handle, void* buffer, u32 length,
                               u32 mask_length, bool restart, u32* written);
 int TRT_STDCALL trt_CloseHandle(void* h);
 int TRT_STDCALL trt_VerifyVersionInfoW(void* vi, u32 type_mask, u64 cond_mask);
+u64 TRT_STDCALL trt_VerSetConditionMask(u64 mask, u32 type_mask, u8 cond);
 
 // Cross-bridge sync/exit primitives (defined in bridge_thread.cpp /
 // bridge_kernel32.cpp). The Nt* wrappers route onto exactly these so guest
@@ -972,7 +973,9 @@ u32 TRT_GUEST_ABI nt_RaiseFailFastException(void* exrec, void* ctx,
   trt_core_log("ntdll: RaiseFailFastException -> fail-fast honored (exit)");
   // 0xC0000409 STATUS_STACK_BUFFER_OVERRUN / FAST_FAIL_FATAL_APP_EXIT;
   // trt_ExitProcess masks to the low byte for the host exit code.
-  trt_ExitProcess(0x09);
+  const u64 exit_caller =
+      static_cast<u64>(reinterpret_cast<uintptr_t>(__builtin_return_address(0)));
+  trt_ExitProcess_with_caller_via(0x09, exit_caller, "RaiseFailFastException");
   return k_status_ok;  // unreachable when the exit path is honest
 }
 
@@ -987,7 +990,7 @@ void TRT_GUEST_ABI nt_RtlExitUserProcess(u32 code) {
   char line[128];
   snprintf(line, sizeof(line), "ntdll: RtlExitUserProcess(0x%08x) called", code);
   trt_core_log(line);
-  trt_ExitProcess_with_caller(code, exit_caller);
+  trt_ExitProcess_with_caller_via(code, exit_caller, "RtlExitUserProcess");
 }
 u32 TRT_GUEST_ABI nt_NtTerminateProcess(void* proc, u32 code) {
   const u64 exit_caller =
@@ -997,7 +1000,8 @@ u32 TRT_GUEST_ABI nt_NtTerminateProcess(void* proc, u32 code) {
   trt_core_log(line);
   // NT permits a null handle for termination of the calling process.
   if (!proc || proc == (void*)-1 || reinterpret_cast<uintptr_t>(proc) == 0xffffffffu) {
-    trt_TerminateProcess_with_caller(reinterpret_cast<void*>(uintptr_t(-1)), code, exit_caller);
+    trt_TerminateProcess_with_caller_via(reinterpret_cast<void*>(uintptr_t(-1)),
+                                         code, exit_caller, "NtTerminateProcess");
     return 0;  // unreachable when the terminate path is honest
   }
   trt_core_log("ntdll: NtTerminateProcess foreign handle -> honest fail (no bridge kill)");
@@ -1192,6 +1196,29 @@ u8 TRT_GUEST_ABI nt_RtlEqualUnicodeString(const nt_unicode_str* s1,
 
 u32 TRT_GUEST_ABI nt_RtlGetLastWin32Error(void) { return trt_GetLastError(); }
 void TRT_GUEST_ABI nt_RtlSetLastWin32Error(u32 e) { trt_SetLastError(e); }
+
+// run388: the current-user key path for the player account
+// (S-1-5-88-1-1001, the same SID the token bridge reports). The buffer
+// is tracked so RtlFreeUnicodeString releases it like any other
+// Rtl-allocated string. Nt*Key in bridge_reg maps this path to HKCU.
+u32 TRT_GUEST_ABI nt_RtlFormatCurrentUserKeyPath(nt_unicode_str* out) {
+  if (!out) return 0xC000000Du;  // STATUS_INVALID_PARAMETER
+  static const char k_path[] = "\\Registry\\User\\S-1-5-88-1-1001";
+  const u32 chars = (u32)(sizeof(k_path) - 1);
+  u16* buf = (u16*)malloc((chars + 1u) * sizeof(u16));
+  if (!buf) return 0xC0000017u;  // STATUS_NO_MEMORY
+  for (u32 i = 0; i < chars; ++i) buf[i] = (u16)(u8)k_path[i];
+  buf[chars] = 0;
+  nt_str_track(buf);
+  out->buffer = buf;
+  out->length = (u16)(chars * 2u);
+  out->max_length = (u16)((chars + 1u) * 2u);
+  return 0;
+}
+
+// No NTSTATUS is retained per-thread by this bridge (the Win32 last
+// error is); STATUS_SUCCESS is the honest answer, not a stale code.
+u32 TRT_GUEST_ABI nt_RtlGetLastNtStatus(void) { return 0; }
 
 // ---- System / Process / VirtualMemory Query Surfaces -----------------------
 static u32 nt_cpu_count() {
@@ -2733,6 +2760,7 @@ int trt_bridge_register_ntdll(void) {
       {"LdrGetProcedureAddress", (void*)&nt_LdrGetProcedureAddress},
       {"wine_get_version", (void*)&nt_wine_get_version},
       {"RtlVerifyVersionInfo", (void*)&nt_RtlVerifyVersionInfo},
+      {"VerSetConditionMask", (void*)&trt_VerSetConditionMask},
       {"RtlGetDeviceFamilyInfoEnum", (void*)&nt_RtlGetDeviceFamilyInfoEnum},
       {"RtlInitAnsiString", (void*)&nt_RtlInitAnsiString},
       {"RtlInitUnicodeString", (void*)&nt_RtlInitUnicodeString},
@@ -2745,6 +2773,9 @@ int trt_bridge_register_ntdll(void) {
       {"RtlEqualUnicodeString", (void*)&nt_RtlEqualUnicodeString},
       {"RtlGetLastWin32Error", (void*)&nt_RtlGetLastWin32Error},
       {"RtlSetLastWin32Error", (void*)&nt_RtlSetLastWin32Error},
+      {"RtlFormatCurrentUserKeyPath",
+       (void*)&nt_RtlFormatCurrentUserKeyPath},
+      {"RtlGetLastNtStatus", (void*)&nt_RtlGetLastNtStatus},
       {"NtAllocateVirtualMemory", (void*)&nt_NtAllocateVirtualMemory},
       {"NtAllocateVirtualMemoryEx", (void*)&nt_NtAllocateVirtualMemoryEx},
       {"NtFreeVirtualMemory", (void*)&nt_NtFreeVirtualMemory},

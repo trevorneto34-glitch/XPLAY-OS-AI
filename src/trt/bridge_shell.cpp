@@ -2220,6 +2220,38 @@ void* TRT_GUEST_ABI shell_ExtractIconA(void* inst, const char* file, u32 index) 
 }
 
 
+// run388: PrivateExtractIconsW over the same PE group-icon scan
+// ExtractIconExW uses. phicon receives the icons, piconid (when given)
+// the resource ids -- the scan has no per-icon ids, so the icon index
+// is reported, matching the index the caller asked from.
+u32 TRT_GUEST_ABI shell_PrivateExtractIconsW(const u16* file, int index,
+                                             int cx_icon, int cy_icon,
+                                             void** phicon, u32* piconid,
+                                             u32 n_icons, u32 flags) {
+  (void)cx_icon; (void)cy_icon; (void)flags;
+  if (!file) return 0;
+  char nm[512] = "";
+  if (trt_utf16_to_utf8(file, nm, sizeof(nm)) != 0) nm[0] = 0;
+  if (!phicon) return extract_icons_common(nm, -1, nullptr, nullptr, 0);
+  const u32 got = extract_icons_common(nm, index, phicon, nullptr, n_icons);
+  if (piconid) {
+    for (u32 i = 0; i < got; ++i) piconid[i] = (u32)(index + (int)i);
+  }
+  return got;
+}
+
+// run389: SHGetImageList is shell32 ordinal 727 (the only Wallpaper
+// Engine named import still unregistered). There is no system image
+// list on the console, so this fails honestly: *ppv is nulled and
+// E_NOTIMPL returned, never a fake IImageList.
+i32 TRT_GUEST_ABI shell_SHGetImageList(int i_image_list, const void* riid,
+                                       void** ppv) {
+  (void)i_image_list; (void)riid;
+  if (!ppv) return (i32)0x80004003;  // E_POINTER
+  *ppv = nullptr;
+  return (i32)0x80004001;  // E_NOTIMPL
+}
+
 // ---- Tiramisu PIDL ---------------------------------------------------------
 // The only PIDLs in the system are the ones SHGetFolderLocation creates
 // (SHBrowseForFolderW returns NULL, so no real Windows PIDL ever arrives).
@@ -4917,6 +4949,9 @@ int trt_bridge_register_shell(void) {
       {"ExtractIconExA", (void*)&shell_ExtractIconExA},
       {"ExtractIconW", (void*)&shell_ExtractIconW},
       {"ExtractIconA", (void*)&shell_ExtractIconA},
+      {"PrivateExtractIconsW", (void*)&shell_PrivateExtractIconsW},
+      {"SHGetImageList", (void*)&shell_SHGetImageList},
+      {"#727", (void*)&shell_SHGetImageList},
   };
   trt_module_register("shell32.dll", TRT_ROUTE_BUILTIN, k_fns,
                       (int)(sizeof(k_fns) / sizeof(k_fns[0])));

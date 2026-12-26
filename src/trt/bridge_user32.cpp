@@ -2030,6 +2030,10 @@ constexpr u32 k_icon_tag = 0x49430000u;
 struct icon_rec {
   bool used;
   int w, h;
+  bool is_cursor;      // CreateCursor records carry hotspot + bit planes
+  int xhot, yhot;
+  const void* and_bits;
+  const void* xor_bits;
 };
 constexpr int k_max_icons = 128;
 icon_rec g_icons[k_max_icons];
@@ -2040,6 +2044,7 @@ void* trt_user32_icon_alloc(int w, int h) {
   std::lock_guard<std::mutex> lk(g_icon_mu);
   for (int i = 0; i < k_max_icons; ++i) {
     if (!g_icons[i].used) {
+      g_icons[i] = {};
       g_icons[i].used = true;
       g_icons[i].w = w > 0 ? w : 32;
       g_icons[i].h = h > 0 ? h : 32;
@@ -2047,6 +2052,44 @@ void* trt_user32_icon_alloc(int w, int h) {
     }
   }
   return nullptr;
+}
+
+// Cursor records share the icon handle pool; the hotspot and the caller's
+// AND/XOR bit-plane pointers are kept so GetIconInfo/GetCursorInfo report
+// real values for cursors created with CreateCursor.
+void* trt_user32_cursor_alloc(int w, int h, int xhot, int yhot,
+                              const void* and_bits, const void* xor_bits) {
+  std::lock_guard<std::mutex> lk(g_icon_mu);
+  for (int i = 0; i < k_max_icons; ++i) {
+    if (!g_icons[i].used) {
+      g_icons[i] = {};
+      g_icons[i].used = true;
+      g_icons[i].w = w > 0 ? w : 32;
+      g_icons[i].h = h > 0 ? h : 32;
+      g_icons[i].is_cursor = true;
+      g_icons[i].xhot = xhot;
+      g_icons[i].yhot = yhot;
+      g_icons[i].and_bits = and_bits;
+      g_icons[i].xor_bits = xor_bits;
+      return (void*)(uintptr_t)(k_icon_tag | (u32)(i + 1));
+    }
+  }
+  return nullptr;
+}
+
+int trt_user32_cursor_query(void* hcursor, int* xhot, int* yhot,
+                            const void** and_bits, const void** xor_bits) {
+  const u32 h = (u32)(uintptr_t)hcursor;
+  if ((h & 0xFFFF0000u) != k_icon_tag) return 0;
+  const u32 idx = h & 0xFFFFu;
+  if (idx == 0 || idx > k_max_icons) return 0;
+  std::lock_guard<std::mutex> lk(g_icon_mu);
+  if (!g_icons[idx - 1].used || !g_icons[idx - 1].is_cursor) return 0;
+  if (xhot) *xhot = g_icons[idx - 1].xhot;
+  if (yhot) *yhot = g_icons[idx - 1].yhot;
+  if (and_bits) *and_bits = g_icons[idx - 1].and_bits;
+  if (xor_bits) *xor_bits = g_icons[idx - 1].xor_bits;
+  return 1;
 }
 
 int trt_user32_icon_free(void* hicon) {
@@ -2166,9 +2209,11 @@ void* TRT_STDCALL trt_GetIconInfo(void* icon, void* info) {
   };
   static_assert(sizeof(win64_iconinfo) == 32, "Win64 ICONINFO size");
   win64_iconinfo* ii = (win64_iconinfo*)info;
-  ii->fIcon = 1;
-  ii->xHotspot = (u32)(w / 2);
-  ii->yHotspot = (u32)(h / 2);
+  int cx = 0, cy = 0;
+  const bool is_cursor = trt_user32_cursor_query(icon, &cx, &cy, nullptr, nullptr);
+  ii->fIcon = is_cursor ? 0 : 1;
+  ii->xHotspot = is_cursor ? (u32)cx : (u32)(w / 2);
+  ii->yHotspot = is_cursor ? (u32)cy : (u32)(h / 2);
   ii->_pad = 0;
   ii->hbmMask = (void*)(uintptr_t)0x80000015ull;  // stock placeholder HBITMAP tag
   ii->hbmColor = (void*)(uintptr_t)0x80000016ull;

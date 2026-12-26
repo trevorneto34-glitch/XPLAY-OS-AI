@@ -414,6 +414,34 @@ int trt_bridge_register_psapi(void) {
   };
   trt_module_register("psapi.dll", TRT_ROUTE_BUILTIN, k_fns,
                       (int)(sizeof(k_fns) / sizeof(k_fns[0])));
+  // run388: the K32* names live in kernel32 on Windows (psapi forwards
+  // to them); telemetry names them as KERNEL32.dll!K32* (Wallpaper
+  // Engine, TLOU), so register the same implementations there too.
+  static const trt_named_fn k_k32_fns[] = {
+      {"K32EnumProcessModules", (void*)&psapi_K32EnumProcessModules},
+      {"K32EnumProcessModulesEx", (void*)&psapi_K32EnumProcessModulesEx},
+      {"K32EnumProcesses", (void*)&psapi_EnumProcesses},
+      {"K32GetModuleFileNameExW", (void*)&psapi_K32GetModuleFileNameExW},
+      {"K32GetModuleFileNameExA", (void*)&psapi_K32GetModuleFileNameExA},
+      {"K32GetModuleBaseNameW", (void*)&psapi_K32GetModuleBaseNameW},
+      {"K32GetModuleBaseNameA", (void*)&psapi_GetModuleBaseNameA},
+      {"K32GetMappedFileNameW", (void*)&psapi_K32GetMappedFileNameW},
+      {"K32GetMappedFileNameA", (void*)&psapi_K32GetMappedFileNameA},
+      {"K32GetModuleInformation", (void*)&psapi_GetModuleInformation},
+      {"K32GetProcessMemoryInfo", (void*)&psapi_GetProcessMemoryInfo},
+      {"K32GetPerformanceInfo", (void*)&psapi_GetPerformanceInfo},
+      {"K32QueryWorkingSetEx", (void*)&psapi_QueryWorkingSetEx},
+      {"K32GetProcessImageFileNameW",
+       (void*)&psapi_K32GetProcessImageFileNameW},
+      {"K32GetProcessImageFileNameA",
+       (void*)&psapi_K32GetProcessImageFileNameA},
+      {"K32EmptyWorkingSet", (void*)&psapi_EmptyWorkingSet},
+      {"K32InitializeProcessForWsWatch",
+       (void*)&psapi_InitializeProcessForWsWatch},
+      {"K32GetWsChanges", (void*)&psapi_GetWsChanges},
+  };
+  trt_module_register("kernel32.dll", TRT_ROUTE_BUILTIN, k_k32_fns,
+                      (int)(sizeof(k_k32_fns) / sizeof(k_k32_fns[0])));
   return 0;
 }
 

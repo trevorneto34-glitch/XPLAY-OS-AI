@@ -2743,6 +2743,40 @@ int TRT_GUEST_ABI shw_SHRegGetValueA(u64 hkey, const char* subkey, const char* v
   return trt_RegGetValueA(hkey, subkey, value, flags, type, data, cb);
 }
 
+// run390 (Thief os-fallback): SHRegGetUSValue reads a per-user value
+// with a caller default. Real semantics over the registry core: read
+// any type; on a miss, copy the default (when given) and succeed.
+int TRT_GUEST_ABI shw_SHRegGetUSValueA(u64 hkey, const char* subkey,
+                                       const char* value, u32* type,
+                                       void* data, u32* cb, int ignore_hkcu,
+                                       const void* def_data, u32 def_cb) {
+  (void)ignore_hkcu;
+  u32 cb_in = cb ? *cb : 0;
+  int rc = trt_RegGetValueA(hkey, subkey, value, 0x0000ffffu /*RT_ANY*/,
+                            type, data, cb);
+  if (rc != 0 && def_data && data && cb_in >= def_cb) {
+    memcpy(data, def_data, def_cb);
+    if (cb) *cb = def_cb;
+    return 0;
+  }
+  return rc;
+}
+int TRT_GUEST_ABI shw_SHRegGetUSValueW(u64 hkey, const u16* subkey,
+                                       const u16* value, u32* type,
+                                       void* data, u32* cb, int ignore_hkcu,
+                                       const void* def_data, u32 def_cb) {
+  (void)ignore_hkcu;
+  u32 cb_in = cb ? *cb : 0;
+  int rc = trt_RegGetValueW(hkey, subkey, value, 0x0000ffffu /*RT_ANY*/,
+                            type, data, cb);
+  if (rc != 0 && def_data && data && cb_in >= def_cb) {
+    memcpy(data, def_data, def_cb);
+    if (cb) *cb = def_cb;
+    return 0;
+  }
+  return rc;
+}
+
 // -- VFS-backed File IStream (SHCreateStreamOnFileW/A/Ex) & IStream_* helpers --
 
 struct file_stream {
@@ -3109,6 +3143,8 @@ int trt_bridge_register_shlwapi(void) {
       {"SHQueryValueExA", (void*)&shw_SHQueryValueExA},
       {"SHRegGetValueW", (void*)&shw_SHRegGetValueW},
       {"SHRegGetValueA", (void*)&shw_SHRegGetValueA},
+      {"SHRegGetUSValueA", (void*)&shw_SHRegGetUSValueA},
+      {"SHRegGetUSValueW", (void*)&shw_SHRegGetUSValueW},
       {"SHCreateStreamOnFileW", (void*)&shw_SHCreateStreamOnFileW},
       {"SHCreateStreamOnFileA", (void*)&shw_SHCreateStreamOnFileA},
       {"SHCreateStreamOnFileEx", (void*)&shw_SHCreateStreamOnFileEx},

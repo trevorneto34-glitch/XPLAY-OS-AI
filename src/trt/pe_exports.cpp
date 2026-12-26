@@ -40,6 +40,19 @@ struct export_dir {
   u32 addr_name_ordinals;
 };
 
+// Export name strings are guest-controlled: a name RVA inside the image
+// whose string has no NUL before the image end would make strcmp read
+// past the mapping. Compare bounded by the image end; an unterminated
+// name never matches (cmp reports it as greater so binary search moves on).
+int export_name_cmp(const trt_image* img, u32 name_rva, const char* name) {
+  if (name_rva >= img->size_of_image) return 1;
+  const char* s = (const char*)(img->base + name_rva);
+  const size_t room = img->size_of_image - name_rva;
+  const size_t slen = strnlen(s, room);
+  if (slen == room) return 1;  // unterminated within the image
+  return strcmp(s, name);
+}
+
 bool read_export_dir(const trt_image* img, export_dir* out) {
   if (!img || !img->base) return false;
   const u8* base = img->base;
@@ -51,7 +64,7 @@ bool read_export_dir(const trt_image* img, export_dir* out) {
   const trt_data_directory* dir =
       trt_pe_directories(opt, magic) + TRT_PE_DIR_EXPORT;
   if (!dir->virtual_address || !dir->size) return false;
-  if (dir->virtual_address + dir->size > img->size_of_image) return false;
+  if ((u64)dir->virtual_address + dir->size > img->size_of_image) return false;
   const u8* ed = base + dir->virtual_address;
   out->rva = dir->virtual_address;
   out->size = dir->size;
@@ -61,7 +74,18 @@ bool read_export_dir(const trt_image* img, export_dir* out) {
   out->addr_functions = rd32(ed + 28);
   out->addr_names = rd32(ed + 32);
   out->addr_name_ordinals = rd32(ed + 36);
-  return out->num_functions <= (1u << 20) && out->num_names <= (1u << 20);
+  if (out->num_functions > (1u << 20) || out->num_names > (1u << 20))
+    return false;
+  // The three arrays must lie inside the image: a malformed export
+  // directory otherwise turns a guest GetProcAddress into a host AV
+  // (name_rva was checked per-entry, the arrays themselves were not).
+  const u64 img_sz = img->size_of_image;
+  auto range_ok = [img_sz](u32 rva, u64 bytes) {
+    return bytes == 0 || ((u64)rva + bytes <= img_sz);
+  };
+  return range_ok(out->addr_functions, (u64)out->num_functions * 4) &&
+         range_ok(out->addr_names, (u64)out->num_names * 4) &&
+         range_ok(out->addr_name_ordinals, (u64)out->num_names * 2);
 }
 
 } // namespace
@@ -74,8 +98,7 @@ int trt_pe_has_export(const trt_image* img, const char* name) {
   const u8* base = img->base;
   for (u32 i = 0; i < ed.num_names; ++i) {
     const u32 name_rva = rd32(base + ed.addr_names + i * 4);
-    if (name_rva >= img->size_of_image) continue;
-    if (strcmp((const char*)(base + name_rva), name) == 0) return 1;
+    if (export_name_cmp(img, name_rva, name) == 0) return 1;
   }
   return 0;
 }
@@ -97,7 +120,7 @@ void* trt_pe_find_export(const trt_backend* be, const trt_resolver* rs,
       const u32 mid = lo + (hi - lo) / 2;
       const u32 name_rva = rd32(base + ed.addr_names + mid * 4);
       if (name_rva >= img->size_of_image) { hi = mid; continue; }
-      const int cmp = strcmp((const char*)(base + name_rva), name);
+      const int cmp = export_name_cmp(img, name_rva, name);
       if (cmp == 0) {
         const u16 ord = rd16(base + ed.addr_name_ordinals + mid * 2);
         index = ord;
@@ -105,6 +128,22 @@ void* trt_pe_find_export(const trt_backend* be, const trt_resolver* rs,
         break;
       }
       if (cmp < 0) lo = mid + 1; else hi = mid;
+    }
+    if (!have_index) {
+      // Gravity Circuit (8 records): every luaJIT_BC_* probe against the
+      // fused LOVE exe missed, slash names and plain ones alike. The PE
+      // spec says AddressOfNames is sorted, but fused/toolchain-generated
+      // tables are not always strcmp-sorted (case-insensitive or insertion
+      // order), and a binary search then misses names that are present.
+      // Fall back to a linear scan on miss only; hits stay binary.
+      for (u32 i = 0; i < ed.num_names; ++i) {
+        const u32 name_rva = rd32(base + ed.addr_names + i * 4);
+        if (export_name_cmp(img, name_rva, name) == 0) {
+          index = rd16(base + ed.addr_name_ordinals + i * 2);
+          have_index = true;
+          break;
+        }
+      }
     }
     if (!have_index) return nullptr;
   } else {
@@ -121,6 +160,9 @@ void* trt_pe_find_export(const trt_backend* be, const trt_resolver* rs,
   // forwarder? (the RVA points into the export directory itself)
   if (func_rva >= ed.rva && func_rva < ed.rva + ed.size) {
     const char* fwd = (const char*)(base + func_rva);
+    if (strnlen(fwd, img->size_of_image - func_rva) ==
+        img->size_of_image - func_rva)
+      return nullptr;  // unterminated forwarder string
     const char* dot = strchr(fwd, '.');
     if (!dot || !rs || !rs->resolve) return nullptr;
     char mod[128];

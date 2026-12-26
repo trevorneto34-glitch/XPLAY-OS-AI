@@ -35,6 +35,8 @@
 #include <string.h>
 #include <vector>
 
+extern "C" void TRT_STDCALL trt_SetLastError(u32 e);
+
 namespace reslog {
 static void line(const char* s) { trt_core_log(s); }
 }
@@ -511,6 +513,68 @@ int TRT_STDCALL trt_EnumResourceNamesA(void* hmod, const char* type_a,
   return trt_EnumResourceNamesW(hmod, (const u16*)type_a, callback, param);
 }
 
+// EnumResourceLanguagesA(HMODULE, type, name, callback, param): walk the
+// real .rsrc tree type -> name -> lang and call the guest callback for each
+// language entry. A null callback is ERROR_INVALID_PARAMETER; a module with
+// no reachable resource of that type/name answers ERROR_RESOURCE_TYPE_NOT_FOUND
+// (1813) honestly. Returning FALSE from the callback stops the walk; the
+// function still returns TRUE, as Windows does.
+int TRT_STDCALL trt_EnumResourceLanguagesA(void* hmod, const char* type_a,
+                                           const char* name_a, void* callback,
+                                           i64 param) {
+  if (!callback) {
+    trt_SetLastError(87);  // ERROR_INVALID_PARAMETER
+    return 0;
+  }
+  trt_image* img = hmod ? trt_images_by_handle(hmod) : trt_images_first();
+  const u64 rsrc = img ? rsrc_rva_of(img) : 0;
+  if (!img || !rsrc) {
+    trt_SetLastError(1813);  // ERROR_RESOURCE_TYPE_NOT_FOUND
+    return 0;
+  }
+  const uintptr_t tv = (uintptr_t)type_a;
+  if (!type_a || (tv >> 16) != 0) {
+    trt_SetLastError(1813);
+    return 0;
+  }
+  const u32 type = (u32)(tv & 0xFFFFu);
+  const u64 type_rva = res_dir_find(img->base, rsrc, rsrc, type, true, 0);
+  if (!type_rva) {
+    trt_SetLastError(1813);
+    return 0;
+  }
+  const uintptr_t nv = (uintptr_t)name_a;
+  u64 name_rva = 0;
+  if (name_a && (nv >> 16) == 0) {
+    name_rva = res_dir_find(img->base, rsrc, type_rva,
+                            (u32)(nv & 0xFFFFu), true, 1);
+  } else if (name_a) {
+    name_rva = res_dir_find_named(img->base, rsrc, type_rva, name_a, 1);
+  }
+  if (!name_rva) {
+    trt_SetLastError(1813);
+    return 0;
+  }
+  const u8* dir = img->base + name_rva;
+  const u16 named = rd16r(dir + 12);
+  const u16 ided = rd16r(dir + 14);
+  const u32 count = (u32)(named + ided);
+  if (count == 0) {
+    trt_SetLastError(1813);
+    return 0;
+  }
+  typedef int (TRT_STDCALL *lang_fn)(void*, const char*, const char*, u32, i64);
+  const lang_fn cb = (lang_fn)(void*)callback;
+  const u8* entry = dir + 16;
+  for (u32 i = 0; i < count; ++i, entry += k_res_dir_entry_size) {
+    const u32 name_or_id = rd32r(entry);
+    if (name_or_id & 0x80000000u) continue;  // language ids are numeric entries
+    const u32 lang = name_or_id & 0xFFFFu;
+    if (!cb(hmod, type_a, name_a, lang, param)) break;  // callback FALSE stops
+  }
+  return 1;
+}
+
 // LoadStringW(HINSTANCE, uID, LPWSTR buf, int cch) -> chars copied, 0 miss.
 // String tables live in RT_STRING: blocks of 16 (uID/16 = block name id,
 // each entry is a length-prefixed wide string). Real format, no faking.
@@ -580,6 +644,7 @@ static const trt_named_fn k_res_fns[] = {
     {"FreeResource", (void*)&trt_FreeResource},
     {"EnumResourceNamesW", (void*)&trt_EnumResourceNamesW},
     {"EnumResourceNamesA", (void*)&trt_EnumResourceNamesA},
+    {"EnumResourceLanguagesA", (void*)&trt_EnumResourceLanguagesA},
     {"LoadStringW", (void*)&trt_LoadStringW},
     {"LoadStringA", (void*)&trt_LoadStringA},
 };

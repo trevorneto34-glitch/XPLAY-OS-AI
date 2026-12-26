@@ -10,6 +10,7 @@
 #include "../src/trt/bridge_audio.h"
 #include "../src/trt/bridge_ole.h"
 #include "../src/trt/bridge_dmusic.h"
+#include "../src/trt/engine_synthesizer.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -358,6 +359,43 @@ int main() {
   trt_bridge_register_ole();
   trt_bridge_register_dmusic();
   trt_bridge_register_dmusic();  // idempotent
+
+  // Wave J2 honestsurf remainder: public DirectMusic classifier
+  // (parity with trt_directshow_module_name) + impl-class defaults
+  // for the family (registered real entries stay REAL, named and
+  // unregistered symbols are NAMED_SILENT, never counted REAL).
+  CHECK(trt_directmusic_module_name("dmusic.dll"),
+        "classifier: dmusic.dll is DirectMusic");
+  CHECK(trt_directmusic_module_name("DMLOADER.DLL"),
+        "classifier: DMLOADER.DLL is DirectMusic (case-insensitive)");
+  CHECK(trt_directmusic_module_name("dmcompos.dll"),
+        "classifier: dmcompos.dll is DirectMusic");
+  CHECK(!trt_directmusic_module_name("quartz.dll"),
+        "classifier: quartz.dll is not DirectMusic");
+  CHECK(!trt_directmusic_module_name(nullptr),
+        "classifier: nullptr is not DirectMusic");
+  {
+    int cls = -1;
+    CHECK(trt_symbol_class("dmusic.dll", "DllGetClassObject", &cls) == 1 &&
+              cls == TRT_IMPL_REAL,
+          "impl class: dmusic DllGetClassObject is REAL");
+    cls = -1;
+    CHECK(trt_symbol_class("dmusic.dll", "DirectMusicCreate", &cls) == 1 &&
+              cls == TRT_IMPL_REAL,
+          "impl class: DirectMusicCreate is REAL");
+    cls = -1;
+    CHECK(trt_symbol_class("dmusic.dll", "DllRegisterServer", &cls) == 1 &&
+              cls == TRT_IMPL_NAMED_SILENT,
+          "impl class: dmusic DllRegisterServer is NAMED_SILENT");
+    cls = -1;
+    CHECK(trt_symbol_class("dmloader.dll", "NoSuchExport", &cls) == 1 &&
+              cls == TRT_IMPL_NAMED_SILENT,
+          "impl class: unregistered dmloader symbol is NAMED_SILENT");
+    cls = -1;
+    CHECK(trt_symbol_class("dmsynth.dll", "DllGetClassObject", &cls) == 1 &&
+              cls == TRT_IMPL_REAL,
+          "impl class: dmsynth DllGetClassObject is REAL");
+  }
   trt_audio_set_voice_hook(&capture_hook, nullptr);
 
   const int S_OK_ = 0, S_FALSE_ = 1;

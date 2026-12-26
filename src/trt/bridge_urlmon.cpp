@@ -701,6 +701,7 @@ i32 download_http(const char* url, sink* s, download_ctx* ctx) {
     u64 total = 0;
     if (trt_http_header(conn, "Content-Length", cl, sizeof(cl)))
       total = strtoull(cl, nullptr, 10);
+    if (!total) trt_http_progress(conn, nullptr, &total);
     ctx->total_known = total;
     char ct[128] = {0};
     if (trt_http_header(conn, "Content-Type", ct, sizeof(ct))) {
@@ -738,6 +739,12 @@ i32 download_http(const char* url, sink* s, download_ctx* ctx) {
         hr = kE_ABORT;
         break;
       }
+    }
+    if (hr == kS_OK && total > 0 && s->total_written < total) {
+      // Short body against a known Content-Length: truncated, not
+      // a successful download of fewer bytes.
+      hr = kINET_E_DOWNLOAD_FAILURE;
+      set_bind_error(ctx->bind, hr, "truncated download");
     }
     trt_http_close(conn);
     if (hr == kS_OK) {
