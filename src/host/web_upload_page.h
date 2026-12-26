@@ -99,6 +99,23 @@ dialog::backdrop { background: #080b08d9; }
   "<div id=usbList></div></div>"
   "<div id=bar><div id=fill></div></div>"
   "<div id=log role=status style='font-size:13px;color:#d5cecc;min-height:18px'>Ready over LAN</div></div>"
+  R"HTML(
+  <div class=card id=jsoncatalog>
+    <h2>Importar catálogo JSON</h2>
+    <p class=conn-sub>Adicione uma lista de jogos por URL ou envie um arquivo .json. Os jogos aparecem aqui para baixar no Xbox.</p>
+    <div class=row style="margin:12px 0">
+      <input id=jsonCatalogUrl type=url placeholder="URL pública que retorna um catálogo JSON" aria-label="URL do catálogo JSON" style="flex:1;min-width:190px">
+      <button class=btn onclick=importCatalogUrl()>Importar URL</button>
+    </div>
+    <div class=row style="margin:10px 0">
+      <label class="btn btn-sec" for=jsonCatalogFile>Selecionar arquivo JSON</label>
+      <input id=jsonCatalogFile type=file accept=".json,application/json" style="max-width:100%">
+    </div>
+    <div id=jsonCatalogStatus role=status class=conn-sub style="margin:8px 0">Formato aceito: um objeto JSON com uma lista <code>games</code>.</div>
+    <div id=jsonCatalogGames></div>
+    <p class=conn-sub>Para baixar um jogo, o catálogo precisa informar um link HTTP(S) direto para o arquivo do jogo. Um link de página de loja não é um arquivo de instalação.</p>
+  </div>
+  )HTML"
   "<dialog id=profileEdit class=card><form method=dialog><h2 id=profileTitle>Game settings</h2>"
   "<p>Settings in this file apply on the next launch for this game.</p>"
   "<textarea id=profileText rows=12 cols=46 aria-label='Per-game settings'></textarea>"
@@ -619,6 +636,120 @@ dialog::backdrop { background: #080b08d9; }
   "try{const r=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)});"
   "E('setstat').textContent=r.ok?'Saved. Launch settings apply to the next game.':'Save failed (HTTP '+r.status+')';if(r.ok)loadSettings();"
   "}catch(e){E('setstat').textContent='Save failed: '+e.message;}}"
+  R"JS(
+  let portalCatalog = [];
+  try {
+    const savedPortalCatalog = localStorage.getItem('xplay.portal.catalog.v1');
+    if (savedPortalCatalog) {
+      const saved = JSON.parse(savedPortalCatalog);
+      if (Array.isArray(saved)) portalCatalog = saved;
+    }
+  } catch (_) {}
+  function normalizePortalCatalog(payload) {
+    if (!payload || typeof payload !== 'object' || !Array.isArray(payload.games)) {
+      throw new Error('O JSON precisa conter uma lista "games".');
+    }
+    const games = payload.games.map((item) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+      const title = String(item.title || item.name || item.game || '').trim();
+      if (!title) return null;
+      let downloadUrl = String(item.downloadUrl || item.download_url || item.download || item.url || '').trim();
+      if (downloadUrl && !/^https?:\/\//i.test(downloadUrl)) downloadUrl = '';
+      return {
+        title: title.slice(0, 160),
+        downloadUrl,
+        description: String(item.description || item.summary || '').slice(0, 400),
+        size: String(item.size || item.fileSize || item.sizeBytes || '').slice(0, 40)
+      };
+    }).filter(Boolean);
+    if (!games.length) throw new Error('Nenhum jogo válido foi encontrado em games[].');
+    return games;
+  }
+  function renderPortalCatalog() {
+    const target = E('jsonCatalogGames');
+    if (!target) return;
+    if (!portalCatalog.length) {
+      target.innerHTML = '<p class=conn-sub>Nenhum catálogo importado ainda.</p>';
+      return;
+    }
+    target.innerHTML = portalCatalog.map((game, index) =>
+      '<div class=steam-row><div class=steam-info><div class=steam-title>' + esc(game.title) + '</div>' +
+      (game.description ? '<div class=steam-meta>' + esc(game.description) + '</div>' : '') +
+      (game.size ? '<div class=steam-meta>' + esc(game.size) + '</div>' : '') +
+      '</div><div class=steam-act>' +
+      (game.downloadUrl ? '<button class=btn onclick="downloadPortalCatalogGame(' + index + ')">Baixar no Xbox</button>' :
+        '<span class=pill>Sem link direto</span>') +
+      '</div></div>'
+    ).join('');
+  }
+  function acceptPortalCatalog(payload, label) {
+    portalCatalog = normalizePortalCatalog(payload);
+    try { localStorage.setItem('xplay.portal.catalog.v1', JSON.stringify(portalCatalog)); }
+    catch (_) {}
+    renderPortalCatalog();
+    E('jsonCatalogStatus').textContent = portalCatalog.length + ' jogos importados de ' + label + '.';
+  }
+  async function importCatalogUrl() {
+    const url = E('jsonCatalogUrl').value.trim();
+    if (!/^https?:\/\//i.test(url)) {
+      E('jsonCatalogStatus').textContent = 'Informe uma URL HTTP ou HTTPS válida.';
+      return;
+    }
+    E('jsonCatalogStatus').textContent = 'Buscando catálogo no Xbox...';
+    try {
+      const response = await fetch('/api/catalog', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url })
+      });
+      const text = await response.text();
+      if (!response.ok) throw new Error(text || ('HTTP ' + response.status));
+      acceptPortalCatalog(JSON.parse(text), url);
+    } catch (error) {
+      E('jsonCatalogStatus').textContent = 'Falha ao importar URL: ' + (error.message || error);
+    }
+  }
+  async function importCatalogFile() {
+    const input = E('jsonCatalogFile');
+    const file = input.files && input.files[0];
+    if (!file) return;
+    input.value = '';
+    if (!file.name.toLowerCase().endsWith('.json')) {
+      E('jsonCatalogStatus').textContent = 'Selecione um arquivo .json.';
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      E('jsonCatalogStatus').textContent = 'O arquivo JSON excede o limite de 8 MB.';
+      return;
+    }
+    E('jsonCatalogStatus').textContent = 'Lendo ' + file.name + '...';
+    try {
+      acceptPortalCatalog(JSON.parse(await file.text()), file.name);
+    } catch (error) {
+      E('jsonCatalogStatus').textContent = 'Falha ao importar arquivo: ' + (error.message || error);
+    }
+  }
+  async function downloadPortalCatalogGame(index) {
+    const game = portalCatalog[index];
+    if (!game || !game.downloadUrl) return;
+    E('jsonCatalogStatus').textContent = 'Solicitando download de ' + game.title + ' no Xbox...';
+    try {
+      const response = await fetch('/api/download-url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: game.downloadUrl, game: game.title })
+      });
+      const message = await response.text();
+      if (!response.ok) throw new Error(message || ('HTTP ' + response.status));
+      E('jsonCatalogStatus').textContent = message || ('Download de ' + game.title + ' iniciado no Xbox.');
+      refreshStatus();
+    } catch (error) {
+      E('jsonCatalogStatus').textContent = 'Não foi possível iniciar o download: ' + (error.message || error);
+    }
+  }
+  E('jsonCatalogFile').addEventListener('change', importCatalogFile);
+  renderPortalCatalog();
+  )JS"
   "E('connurl').textContent=location.href.split('?')[0];"
   "loadSettings();refresh();refreshStorage();setInterval(()=>{if(!uploadBusy)refreshStorage();},7000);refreshStatus();loadSteam();loadLogs();setInterval(()=>{if(!uploadBusy)refreshStatus();},2000);setInterval(()=>{if(!uploadBusy)loadSteam();},4000);setInterval(()=>{if(!uploadBusy)loadLogs();},5000);</script></body></html>";
 
