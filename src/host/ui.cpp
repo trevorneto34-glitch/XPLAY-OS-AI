@@ -3283,8 +3283,17 @@ void draw_source_hub_screen(bool json_source) {
       text_out_line(g_f_body, x + sx(52.0f), ry, w - sx(280.0f), row_h - sy(5.0f),
         g_json_catalog_items[i].title, g_br_stm_white, DWRITE_TEXT_ALIGNMENT_LEADING,
         DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-      text_out_line(g_f_small, x + w - sx(210.0f), ry, sx(150.0f), row_h - sy(5.0f),
-        g_json_catalog_items[i].size, g_br_sub, DWRITE_TEXT_ALIGNMENT_TRAILING,
+      std::wstring detail = g_json_catalog_items[i].size;
+      if (g_json_catalog_items[i].uri_count > 0) {
+        if (!detail.empty()) detail += L" · ";
+        detail += std::to_wstring(g_json_catalog_items[i].uri_count) + L" links";
+      }
+      if (!g_json_catalog_items[i].upload_date.empty()) {
+        if (!detail.empty()) detail += L" · ";
+        detail += g_json_catalog_items[i].upload_date.substr(0, 10);
+      }
+      text_out_line(g_f_small, x + w - sx(270.0f), ry, sx(210.0f), row_h - sy(5.0f),
+        detail, g_br_sub, DWRITE_TEXT_ALIGNMENT_TRAILING,
         DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     }
     if (g_json_catalog_items.empty()) {
