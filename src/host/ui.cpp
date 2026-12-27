@@ -1,6 +1,5 @@
-// tiramisu/src/host/ui.cpp
-// Native Direct2D / DirectWrite implementation of the Tiramisu Xbox Series X|S
-// Tiramisu dashboard, controllers, settings, and in-game overlays.
+// XPLAY OS native dashboard UI.
+// Direct2D / DirectWrite presentation layer for the XPLAY OS console shell.
 #include "ui.h"
 #include <cwchar>
 #include <chrono>
@@ -1289,7 +1288,7 @@ void draw_top_navigation() {
       fill_rrect(center - mark * .5f, nl.nav_y + nl.nav_h - sy(5), mark,
                  sy(4), sc(2), g_br_accent);
       const wchar_t* names[UI_TAB_COUNT] = {
-          L"Home", L"Library", L"Steam", L"Tools", L"Settings"};
+          L"Home", L"Library", L"Steam", L"Epic", L"JSON", L"Tools", L"Settings"};
       for (int i = 0; i < UI_TAB_COUNT; ++i) {
         const float tx = nl.nav_x + i * pill_w;
         const bool active = (target_tab == i);
@@ -2710,6 +2709,44 @@ void draw_steam_screen() {
 
 // Compact sections use inline help. Display keeps a pinned explanation while scrolling.
 constexpr int settings_window = 7;
+void draw_source_hub_screen(bool json_source) {
+  const float x = sx(292.0f), y = sy(126.0f);
+  const float w = g_w - x - sx(42.0f), h = g_h - y - sy(42.0f);
+  const wchar_t* title = json_source ? L"JSON CATALOGS" : L"EPIC GAMES";
+  const wchar_t* subtitle = json_source
+      ? L"Import user-provided game catalog definitions."
+      : L"Epic Games source workspace.";
+  draw_surface(x, y, w, h, 18);
+  text_out_line(g_f_hero_md, x + sx(34.0f), y + sy(26.0f), w - sx(68.0f),
+                sy(52.0f), title, g_br_stm_white);
+  text_out_line(g_f_body, x + sx(36.0f), y + sy(82.0f), w - sx(72.0f),
+                sy(34.0f), subtitle, g_br_sub);
+  const float gap = sx(18.0f), card_y = y + sy(146.0f);
+  const float card_w = (w - sx(72.0f) - gap) * 0.5f, card_h = sy(188.0f);
+  const float left_x = x + sx(36.0f), right_x = left_x + card_w + gap;
+  fill_rrect(left_x, card_y, card_w, card_h, sc(14.0f), g_br_stm_panel);
+  stroke_rrect(left_x, card_y, card_w, card_h, sc(14.0f), g_br_stm_border, sc(1.0f));
+  fill_rrect(right_x, card_y, card_w, card_h, sc(14.0f), g_br_stm_panel);
+  stroke_rrect(right_x, card_y, card_w, card_h, sc(14.0f), g_br_stm_border, sc(1.0f));
+  if (json_source) {
+    text_out_line(g_f_h2, left_x + sx(22.0f), card_y + sy(20.0f), card_w - sx(44.0f), sy(34.0f), L"IMPORT JSON", g_br_stm_blue_hi);
+    text_out_line(g_f_body, left_x + sx(22.0f), card_y + sy(66.0f), card_w - sx(44.0f), sy(76.0f),
+      L"Import catalogs through the XPLAY OS transfer portal using a JSON file or URL.", g_br_stm_white);
+    text_out_line(g_f_h2, right_x + sx(22.0f), card_y + sy(20.0f), card_w - sx(44.0f), sy(34.0f), L"CATALOG SOURCES", g_br_stm_blue_hi);
+    text_out_line(g_f_body, right_x + sx(22.0f), card_y + sy(66.0f), card_w - sx(44.0f), sy(76.0f),
+      L"Manage trusted catalog URLs and refresh imported entries from portal 9127.", g_br_stm_white);
+  } else {
+    text_out_line(g_f_h2, left_x + sx(22.0f), card_y + sy(20.0f), card_w - sx(44.0f), sy(34.0f), L"ACCOUNT", g_br_stm_blue_hi);
+    text_out_line(g_f_body, left_x + sx(22.0f), card_y + sy(66.0f), card_w - sx(44.0f), sy(76.0f),
+      L"Epic account sign-in and owned-game synchronization are not connected yet.", g_br_stm_white);
+    text_out_line(g_f_h2, right_x + sx(22.0f), card_y + sy(20.0f), card_w - sx(44.0f), sy(34.0f), L"LIBRARY", g_br_stm_blue_hi);
+    text_out_line(g_f_body, right_x + sx(22.0f), card_y + sy(66.0f), card_w - sx(44.0f), sy(76.0f),
+      L"Epic library integration is not connected yet.", g_br_stm_white);
+  }
+  text_out_line(g_f_small, x + sx(36.0f), card_y + card_h + sy(24.0f), w - sx(72.0f),
+                sy(28.0f), L"XPLAY OS · SOURCE HUB", g_br_dim);
+}
+
 void draw_setting_meter(int id, const wchar_t* value, float left, float y, float width) {
   const auto range = slider_range(id);
   const int low = range.low, high = range.high;
@@ -6118,6 +6155,13 @@ void ui_render() {
                                  g_h * 0.5f);
                 if (tab_a.visible)
                   draw_steam_screen();
+                break;
+              }
+              case UI_EPIC:
+              case UI_JSON: {
+                anim_scope tab_a(g_tab_t, 0.00f, 0.38f, 0.0f, sy(22.0f), 0.985f, g_w * 0.5f,
+                                 g_h * 0.5f);
+                if (tab_a.visible) draw_source_hub_screen(g_screen == UI_JSON);
                 break;
               }
               case UI_TOOLS: {
