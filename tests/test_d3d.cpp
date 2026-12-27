@@ -1774,6 +1774,7 @@ int main(int argc, char** argv) {
         VK_D(vkAllocateCommandBuffers);
         VK_D(vkBeginCommandBuffer);
         VK_D(vkEndCommandBuffer);
+        VK_D(vkResetCommandBuffer);
         VK_D(vkQueueSubmit);
         VK_D(vkQueueWaitIdle);
         VK_D(vkCreateBuffer);
@@ -2177,14 +2178,23 @@ int main(int argc, char** argv) {
             }
             pfn_vkCmdDispatch(cmd, gx, gy, gz);
             mem_barrier();
-            // Diagnostic mode waits after every individual shader dispatch.
-            // This identifies the exact FSR pass that triggers a software-driver
-            // fault instead of reporting only the final queue submission.
+            // Diagnostic mode submits and waits after each shader dispatch.
+            // Waiting before submission would not execute recorded GPU work.
+            // Split the command stream here so a driver crash is attributed to
+            // the exact FSR pass, then continue with a fresh command buffer.
             if (getenv("TRT_DEBUG_LAVAPIPE_TFX")) {
-              const VkResult wait_result = pfn_vkQueueWaitIdle(queue);
-              printf("  Vulkan dispatch %d wait result=%d\\n", pipe_idx, (int)wait_result);
+              VkResult end_result = pfn_vkEndCommandBuffer(cmd);
+              VkSubmitInfo debug_si{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, 0, nullptr, nullptr, 1, &cmd, 0, nullptr};
+              VkResult submit_result = end_result == VK_SUCCESS
+                  ? pfn_vkQueueSubmit(queue, 1, &debug_si, VK_NULL_HANDLE) : end_result;
+              VkResult wait_result = submit_result == VK_SUCCESS
+                  ? pfn_vkQueueWaitIdle(queue) : submit_result;
+              printf("  Vulkan dispatch %d submitted/waited: end=%d submit=%d wait=%d\\n",
+                     pipe_idx, (int)end_result, (int)submit_result, (int)wait_result);
               fflush(stdout);
-              if (wait_result != VK_SUCCESS) return;
+              if (wait_result != VK_SUCCESS) abort();
+              if (pfn_vkResetCommandBuffer(cmd, 0) != VK_SUCCESS) abort();
+              if (pfn_vkBeginCommandBuffer(cmd, &cbbi) != VK_SUCCESS) abort();
             }
           };
 
