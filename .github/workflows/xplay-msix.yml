@@ -2,7 +2,7 @@ name: XPLAY OS updated UWP MSIX build
 
 on:
   push:
-    branches: [xplay-os-upstream-latest-20261225, xplay-os-native-port-20261226]
+    branches: [xplay-os-upstream-latest-20261225, xplay-os-native-port-20261226,xplay-os-unified-20261227] 
   workflow_dispatch:
 
 permissions:
