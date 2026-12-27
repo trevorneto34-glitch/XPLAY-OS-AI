@@ -197,7 +197,8 @@ jobs:
           # diagnostics. Preserve the package input even if that diagnostic crashes.
           test -s tests/out/guest_hello.exe
           if [ "$test_status" -ne 0 ]; then
-            echo "::warning::Offline diagnostic suite returned $test_status; guest package executable was generated, continuing with UWP host build."
+            echo "::error::Offline diagnostic suite failed with exit code $test_status (including test_d3d/Vulkan). Refusing to package an unverified build."
+            exit "$test_status"
           fi
 
       - name: Build Microsoft makemsix packer
