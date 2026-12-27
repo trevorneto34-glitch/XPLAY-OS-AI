@@ -2237,6 +2237,14 @@ int main(int argc, char** argv) {
           trt_tfx_camera_result cam_res{};
           const bool hud_on = (hud_cb && hud_cb->hud_enabled != 0u);
           if (camera_en) {
+            // The optical-flow dispatches write of_b[0] from COMPUTE_SHADER.
+            // Make those writes visible to the following TRANSFER read before
+            // copying the image into the host-visible camera-analysis buffer.
+            VkMemoryBarrier compute_to_transfer{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
+                                                VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT};
+            pfn_vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                     VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                                     1, &compute_to_transfer, 0, nullptr, 0, nullptr);
             VkBufferImageCopy of_region{0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {of_w, of_h, 1}};
             pfn_vkCmdCopyImageToBuffer(cmd, of_b[0].img, VK_IMAGE_LAYOUT_GENERAL, stg_of.buf, 1, &of_region);
             VkMemoryBarrier host_mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
@@ -2299,6 +2307,13 @@ int main(int argc, char** argv) {
                         gen_img.view, nullptr, nullptr, nullptr, nullptr, nullptr,
                         (W + 7u) / 8u, (H + 7u) / 8u, 1u);
 
+          // The final interpolation/inpainting dispatch writes gen_img.
+          // Synchronize compute writes before the TRANSFER readback.
+          VkMemoryBarrier compute_to_transfer{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
+                                              VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT};
+          pfn_vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                   VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                                   1, &compute_to_transfer, 0, nullptr, 0, nullptr);
           pfn_vkCmdCopyImageToBuffer(cmd, gen_img.img, VK_IMAGE_LAYOUT_GENERAL, stg_out.buf, 1, &region);
           VkMemoryBarrier host_mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
                                   VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
