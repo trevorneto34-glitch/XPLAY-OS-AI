@@ -2169,8 +2169,23 @@ int main(int argc, char** argv) {
             pfn_vkUpdateDescriptorSets(dev, 4, writes, 0, nullptr);
             pfn_vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipes[pipe_idx]);
             pfn_vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_layout, 0, 1, &dsets[di], 0, nullptr);
+            if (getenv("TRT_DEBUG_LAVAPIPE_TFX")) {
+              printf("  Vulkan dispatch %d (%s) groups=%u,%u,%u\\n", pipe_idx,
+                     pipe_idx >= 0 && pipe_idx < 11 ? pass_macros[pipe_idx] : "unknown",
+                     gx, gy, gz);
+              fflush(stdout);
+            }
             pfn_vkCmdDispatch(cmd, gx, gy, gz);
             mem_barrier();
+            // Diagnostic mode waits after every individual shader dispatch.
+            // This identifies the exact FSR pass that triggers a software-driver
+            // fault instead of reporting only the final queue submission.
+            if (getenv("TRT_DEBUG_LAVAPIPE_TFX")) {
+              const VkResult wait_result = pfn_vkQueueWaitIdle(queue);
+              printf("  Vulkan dispatch %d wait result=%d\\n", pipe_idx, (int)wait_result);
+              fflush(stdout);
+              if (wait_result != VK_SUCCESS) return;
+            }
           };
 
           const uint32_t wg_x = (W + 63u) / 64u, wg_y = (H + 63u) / 64u;
