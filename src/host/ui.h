@@ -1,7 +1,7 @@
-// tiramisu/src/host/ui.h
-// Obsidian & Champagne Glassmorphic Xbox Series X|S Dashboard UI.
-#ifndef TIRAMISU_UI_H
-#define TIRAMISU_UI_H
+// XPLAY OS native dashboard interface
+// XPLAY OS neon gaming dashboard UI.
+#ifndef XPLAY_OS_UI_H
+#define XPLAY_OS_UI_H
 
 #include <cstdint>
 #include <string>
@@ -39,18 +39,19 @@ struct ui_usb_item {
   bool installed_internal = false;
 };
 
-// Seven XPLAY OS dashboard tabs:
-// Home | Library | Steam | Epic | JSON | Tools | Settings
+// 7 primary XPLAY OS dashboard tabs:
+// Home | Library | Steam | Epic | JSON | Tools (Transfer & Logs) | Settings
 enum ui_screen {
-  UI_SHELF = 0,
-  UI_LIBRARY = 1,
-  UI_STEAM = 2,
-  UI_EPIC = 3,
-  UI_JSON = 4,
-  UI_TOOLS = 5,
-  UI_SETTINGS = 6,
+  UI_SHELF = 0,     // Home (Hero spotlight + Library/Storage cards + Continue Playing)
+  UI_LIBRARY = 1,   // Full cover-art library grid & inspector
+  UI_STEAM = 2,     // On-console Steam library, QR auth & native depot downloader
+  UI_EPIC = 3,      // Epic Games source hub (integration entry point)
+  UI_JSON = 4,      // User JSON catalog/import hub
+  UI_TOOLS = 5,     // LAN File Transfer + QR Code + System Health + Live Log
+  UI_SETTINGS = 6,  // Xbox Console & Runtime Settings
   UI_TAB_COUNT = 7,
-  UI_QUICKMENU = UI_TAB_COUNT,
+  UI_QUICKMENU = UI_TAB_COUNT,  // In-game Steam Community & Quick Overlay
+  // Legacy aliases kept so older callers stay readable:
   UI_SETUP = UI_TOOLS,
   UI_LOG = UI_TOOLS
 };
@@ -180,6 +181,15 @@ void ui_set_upload_progress(uint64_t done_bytes, uint64_t total_bytes,
                             std::wstring label);
 
 // Interactive tools on the Tools screen
+struct ui_json_catalog_item {
+  std::wstring title;
+  std::wstring size;
+  std::wstring upload_date;
+  unsigned uri_count = 0;
+};
+void ui_set_json_catalog(std::wstring source_name,
+                         std::vector<ui_json_catalog_item> items);
+
 struct ui_tool_item {
   std::wstring title;
   std::wstring desc;
@@ -321,7 +331,8 @@ enum class ui_click_type {
   launch_retry,
   launch_view_log,
   launch_dismiss,
-  crash_log_close
+  crash_log_close,
+  import_json_file
 };
 struct ui_click {
   ui_click_type type;

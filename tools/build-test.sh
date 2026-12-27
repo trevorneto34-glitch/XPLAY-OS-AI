@@ -305,10 +305,16 @@ rm -f "$out/d3d11.lib" "$out/dxgi.lib"
 "$LLD_LINK" "$out/guest_d3d.obj" "$out/d3d11.lib" "$out/dxgi.lib" \
   /NODEFAULTLIB /ENTRY:d3d_boot /SUBSYSTEM:WINDOWS /MACHINE:X64 \
   /DYNAMICBASE /BASE:0x1A00000 /OUT:"$out/guest_d3d.exe"
-clang++ -std=c++20 -O2 -Wall -no-pie \
+clang++ -std=c++20 -O1 -g -fno-omit-frame-pointer -Wall -no-pie \
   tests/test_d3d.cpp "$out/libtrt.a" \
   -o "$out/test_d3d"
-LP_NUM_THREADS="${LP_NUM_THREADS:-1}" "$out/test_d3d" "$out/guest_d3d.exe"
+if command -v gdb >/dev/null 2>&1; then
+  TRT_SKIP_LAVAPIPE_TFX="${TRT_SKIP_LAVAPIPE_TFX:-0}" TRT_DEBUG_LAVAPIPE_TFX="${TRT_DEBUG_LAVAPIPE_TFX:-}" LP_NUM_THREADS="${LP_NUM_THREADS:-1}" gdb --batch --return-child-result \
+    -ex "set pagination off" -ex run -ex "thread apply all bt full" \
+    --args "$out/test_d3d" "$out/guest_d3d.exe"
+else
+  TRT_SKIP_LAVAPIPE_TFX="${TRT_SKIP_LAVAPIPE_TFX:-0}" TRT_DEBUG_LAVAPIPE_TFX="${TRT_DEBUG_LAVAPIPE_TFX:-}" LP_NUM_THREADS="${LP_NUM_THREADS:-1}" "$out/test_d3d" "$out/guest_d3d.exe"
+fi
 else
   echo "SKIP graphics bridge suite: no Windows SDK at $SDK"
 fi

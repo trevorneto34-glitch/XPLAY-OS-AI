@@ -3733,7 +3733,7 @@ static i32 TRT_GUEST_ABI crt__pipe(i32* pfds, u32 psize, i32 textmode) {
   sa.nLength = sizeof(sa);
   sa.bInheritHandle = TRUE;
   if (!::CreatePipe(&read_pipe, &write_pipe, &sa, psize ? psize : 4096u)) {
-    set_errno_from_host((int)::GetLastError());
+    set_errno_from_host(::GetLastError() == ERROR_NOT_ENOUGH_MEMORY ? ENOMEM : EMFILE);
     return -1;
   }
   const int mode = (textmode & 0x4000) ? _O_TEXT : _O_BINARY;

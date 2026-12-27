@@ -6,6 +6,7 @@
 set -euo pipefail
 export PATH="$HOME/.local/bin:$PATH"
 here="$(cd "$(dirname "$0")/.." && pwd)"; cd "$here"
+# GameInput v0 header is fetched from the pinned Microsoft source by the UWP workflow.
 out="${1:-out}"; mkdir -p "$out/layout" "$out/obj"
 
 CB="${UWP_CROSSBUILD:-$here/../gow-uwp/ref/uwp-crossbuild}"
@@ -80,13 +81,14 @@ UWP_OBJ_DIR="$out/obj" "$CB/scripts/build.sh" --uwp \
   -I third_party/mono/usr/include/mono-2.0 \
   -I third_party/faudio-src/include \
   -I third_party/faudio-src/src \
+  -I third_party/gameinput/include \
   src/host/main.cpp src/host/dashboard_shelf.cpp src/host/game_library.cpp src/host/usb_storage.cpp src/host/portal_drop.cpp \
   src/host/host_log.cpp src/host/swapchain.cpp \
   src/host/ui.cpp src/host/webxfer.cpp src/host/audio.cpp src/host/settings.cpp \
   src/host/dev_drive.cpp \
   src/host/record_core.cpp src/host/record_encoder.cpp src/host/record_fmp4.cpp \
   src/host/mod_manager.cpp src/host/mod_manager_vfs.cpp \
-  src/host/crash_report.cpp src/host/launch_failure.cpp src/host/launch_guard.cpp src/host/launch_guard.cpp src/host/launch_stage.cpp src/host/launch_verdict.cpp src/host/launch_verdict_scan.cpp src/host/telemetry.cpp src/host/runtime_depot_source.cpp src/host/bounded_https.cpp src/host/update_check.cpp src/host/steam_client.cpp src/host/steam_dashboard.cpp src/host/steam_install.cpp src/host/cover_art.cpp \
+  src/host/crash_report.cpp src/host/launch_failure.cpp src/host/launch_guard.cpp src/host/launch_stage.cpp src/host/launch_verdict.cpp src/host/launch_verdict_scan.cpp src/host/telemetry.cpp src/host/runtime_depot_source.cpp src/host/bounded_https.cpp src/host/update_check.cpp src/host/steam_client.cpp src/host/steam_dashboard.cpp src/host/steam_install.cpp src/host/cover_art.cpp \
   src/host/boot_anim.cpp src/host/console_detect.cpp \
   src/trt/pe_loader.cpp src/trt/module_table.cpp src/trt/vfs.cpp src/trt/vfs_remote.cpp src/trt/iso.cpp \
   src/trt/dynamic_api.cpp src/trt/engine_synthesizer.cpp src/trt/needs_live.cpp \
@@ -112,7 +114,7 @@ UWP_OBJ_DIR="$out/obj" "$CB/scripts/build.sh" --uwp \
   src/trt/bridge_nvapi.cpp src/trt/bridge_gdiplus.cpp src/trt/bridge_fmod.cpp src/trt/bridge_fmod_event.cpp \
   src/trt/bridge_wldap32.cpp src/trt/bridge_directplay.cpp src/trt/bridge_ktmw32.cpp \
   src/trt/bridge_fmod_studio.cpp \
-  src/trt/x86_exec.cpp src/trt/x86_bridge.cpp src/trt/x86_image.cpp src/trt/x86_32.cpp src/trt/x86_jit.cpp src/trt/x86_heap.cpp \
+  src/trt/x86_exec.cpp src/trt/x86_bridge.cpp src/trt/x86_jit.cpp src/trt/x86_heap.cpp \
   src/trt/bridge_membudget.cpp src/trt/bridge_esram.cpp src/trt/mono_host.cpp src/trt/fna_platform.cpp \
   src/trt/trt_trace.cpp \
   third_party/mono-bridges/mono_steam_door.cpp \

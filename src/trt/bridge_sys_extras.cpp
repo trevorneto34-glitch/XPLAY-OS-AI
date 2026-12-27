@@ -7019,6 +7019,35 @@ bool icu_zone_is_utc(const std::string& z) {
   return z.empty() || z == "UTC" || z == "GMT" || z == "Etc/UTC" ||
          z == "Etc/GMT" || z == "Universal" || z == "Zulu";
 }
+// Use the platform's thread-safe time conversion APIs. Windows/UWP exposes
+// gmtime_s/localtime_s (destination first); POSIX exposes the *_r variants.
+bool icu_safe_gmtime(const time_t* value, struct tm* out) {
+#if defined(_WIN32)
+  return ::gmtime_s(out, value) == 0;
+#else
+  return ::gmtime_r(value, out) != nullptr;
+#endif
+}
+bool icu_safe_localtime(const time_t* value, struct tm* out) {
+#if defined(_WIN32)
+  return ::localtime_s(out, value) == 0;
+#else
+  return ::localtime_r(value, out) != nullptr;
+#endif
+}
+
+// Return seconds east of UTC without relying on the non-standard tm_gmtoff
+// member, which is absent from the Windows/UWP tm structure.
+long icu_tm_gmtoff_seconds(time_t value) {
+  struct tm utc_tm {};
+  if (!icu_safe_gmtime(&value, &utc_tm)) return 0;
+  // Interpret the UTC wall-clock fields as local time; the difference from
+  // the original epoch is the local UTC offset.
+  time_t utc_fields_as_local = ::mktime(&utc_tm);
+  if (utc_fields_as_local == (time_t)-1) return 0;
+  return (long)difftime(value, utc_fields_as_local);
+}
+
 bool icu_calendar_tm(const IcuCalendar* cal, struct tm* out, i32* ms_part) {
   double ms = cal->millis;
   i64 whole_ms = (i64)ms;
@@ -7027,13 +7056,8 @@ bool icu_calendar_tm(const IcuCalendar* cal, struct tm* out, i32* ms_part) {
   i64 rem = whole_ms % 1000;
   if (rem < 0) { rem += 1000; --secs; }
   if (ms_part) *ms_part = (i32)rem;
-#if defined(_WIN32)
-  if (icu_zone_is_utc(cal->zone)) return ::gmtime_s(out, &secs) == 0;
-  return ::localtime_s(out, &secs) == 0;
-#else
-  if (icu_zone_is_utc(cal->zone)) return gmtime_r(&secs, out) != nullptr;
-  return localtime_r(&secs, out) != nullptr;
-#endif
+  if (icu_zone_is_utc(cal->zone)) return icu_safe_gmtime(&secs, out);
+  return icu_safe_localtime(&secs, out);
 }
 const char* const kIcuZoneIds[] = {
     "Etc/UTC", "America/New_York", "America/Chicago", "America/Denver",
@@ -7099,7 +7123,7 @@ i32 TRT_GUEST_ABI icu_ucal_get(const void* cal_v, i32 field, i32* status) {
     case 12: return t.tm_min;                              // MINUTE
     case 13: return t.tm_sec;                              // SECOND
     case 14: return ms;                                    // MILLISECOND
-    case 15:  // ZONE_OFFSET ms: raw offset; tm_gmtoff already includes DST
+    case 15:  // ZONE_OFFSET ms: raw offset (excluding daylight saving)
 #if defined(_WIN32)
       if (icu_zone_is_utc(cal->zone)) return 0;
       {
@@ -7110,7 +7134,9 @@ i32 TRT_GUEST_ABI icu_ucal_get(const void* cal_v, i32 field, i32* status) {
 #else
       return icu_zone_is_utc(cal->zone)
                  ? 0
-                 : (i32)t.tm_gmtoff * 1000 - (t.tm_isdst > 0 ? 3600000 : 0);
+                 : (i32)icu_tm_gmtoff_seconds(
+                       (time_t)(cal->millis / 1000.0)) * 1000 -
+                       (t.tm_isdst > 0 ? 3600000 : 0);
 #endif
     case 16: return t.tm_isdst > 0 ? 3600000 : 0;          // DST_OFFSET ms
     case 17: return t.tm_year + 1900;                      // YEAR_WOY (approx)

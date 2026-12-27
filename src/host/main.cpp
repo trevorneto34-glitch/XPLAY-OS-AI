@@ -3219,7 +3219,7 @@ const wchar_t* k_input_choices[4] = {L"auto", L"controller", L"kbm",
 const wchar_t* k_cap_choices[4] = {L"0", L"30", L"60", L"120"};
 const wchar_t* k_theme_choices[] = {
     L"Champagne", L"Azure", L"Crimson", L"Emerald",
-    L"Ultraviolet", L"Sunset", L"Sakura", L"Ghost", L"Graphite", L"Christmas", L"Halloween", L"Midnight", L"Northern Lights"};
+    L"Ultraviolet", L"Sunset", L"Sakura", L"Ghost", L"Graphite", L"Neon", L"Christmas", L"Halloween", L"Midnight", L"Northern Lights"};
 const wchar_t* k_pack_choices[] = {L"Glass", L"Velvet", L"Silent"};
 const wchar_t* k_title_background_choices[] = {L"Off", L"Banner", L"Full screen"};
 const wchar_t* k_bg_style_choices[] = {
@@ -5137,6 +5137,130 @@ struct tiramisu_host
     longan::ui_crash_log_show(std::move(title), std::move(lines));
   }
 
+  void poll_json_catalog_file() {
+    static bool cache_checked = false;
+    std::string file_name, json_text;
+    bool fresh_file = longan::webxfer_poll_json_catalog(&file_name, &json_text);
+    if (!fresh_file)
+      fresh_file = longan::usb_storage::poll_json_file(&file_name, &json_text);
+    if (!fresh_file && !cache_checked) {
+      cache_checked = true;
+      std::ifstream saved(g_local_state + "\\json_catalog_last.json", std::ios::binary);
+      if (saved) {
+        saved.seekg(0, std::ios::end);
+        const auto saved_size = saved.tellg();
+        if (saved_size > 0 &&
+            saved_size <= static_cast<std::streamoff>(16ULL * 1024ULL * 1024ULL)) {
+          json_text.resize(static_cast<size_t>(saved_size));
+          saved.seekg(0, std::ios::beg);
+          saved.read(json_text.data(), static_cast<std::streamsize>(json_text.size()));
+          if (saved) {
+            file_name = "Saved JSON catalog";
+            fresh_file = !json_text.empty();
+          }
+        }
+      }
+    }
+    if (!fresh_file) return;
+    cache_checked = true;
+    if (json_text.size() >= 3 &&
+        static_cast<unsigned char>(json_text[0]) == 0xEF &&
+        static_cast<unsigned char>(json_text[1]) == 0xBB &&
+        static_cast<unsigned char>(json_text[2]) == 0xBF)
+      json_text.erase(0, 3);
+    try {
+      using winrt::Windows::Data::Json::JsonArray;
+      using winrt::Windows::Data::Json::JsonObject;
+      using winrt::Windows::Data::Json::JsonValue;
+      using winrt::Windows::Data::Json::JsonValueType;
+      const auto root = JsonValue::Parse(winrt::to_hstring(json_text));
+      JsonArray entries{nullptr};
+      std::wstring source_name = u82ws(file_name);
+      bool found_array = false;
+      if (root.ValueType() == JsonValueType::Array) {
+        entries = root.GetArray();
+        found_array = true;
+      } else if (root.ValueType() == JsonValueType::Object) {
+        const auto object = root.GetObject();
+        if (object.HasKey(L"name") &&
+            object.GetNamedValue(L"name").ValueType() == JsonValueType::String)
+          source_name = object.GetNamedString(L"name").c_str();
+        for (const wchar_t* key : {L"downloads", L"games", L"catalog", L"items"}) {
+          if (object.HasKey(key) &&
+              object.GetNamedValue(key).ValueType() == JsonValueType::Array) {
+            entries = object.GetNamedArray(key);
+            found_array = true;
+            break;
+          }
+        }
+      }
+      if (!found_array) throw winrt::hresult_invalid_argument();
+      std::vector<longan::ui_json_catalog_item> preview;
+      const uint32_t count = std::min<uint32_t>(entries.Size(), 5000);
+      for (uint32_t i = 0; i < count; ++i) {
+        const auto value = entries.GetAt(i);
+        if (value.ValueType() != JsonValueType::Object) continue;
+        const auto item = value.GetObject();
+        std::wstring title;
+        for (const wchar_t* key : {L"title", L"name", L"game"}) {
+          if (item.HasKey(key) &&
+              item.GetNamedValue(key).ValueType() == JsonValueType::String) {
+            title = item.GetNamedString(key);
+            if (!title.empty()) break;
+          }
+        }
+        if (title.empty()) continue;
+        std::wstring size;
+        for (const wchar_t* key : {L"fileSize", L"size", L"sizeBytes"}) {
+          if (item.HasKey(key)) {
+            const auto field = item.GetNamedValue(key);
+            if (field.ValueType() == JsonValueType::String)
+              size = field.GetString().c_str();
+            else if (field.ValueType() == JsonValueType::Number)
+              size = field.ToString().c_str();
+            if (!size.empty()) break;
+          }
+        }
+        std::wstring upload_date;
+        if (item.HasKey(L"uploadDate") &&
+            item.GetNamedValue(L"uploadDate").ValueType() == JsonValueType::String)
+          upload_date = item.GetNamedString(L"uploadDate").c_str();
+        unsigned uri_count = 0;
+        if (item.HasKey(L"uris") &&
+            item.GetNamedValue(L"uris").ValueType() == JsonValueType::Array) {
+          const auto uris = item.GetNamedArray(L"uris");
+          for (uint32_t uri = 0; uri < uris.Size(); ++uri) {
+            const auto link = uris.GetAt(uri);
+            if (link.ValueType() == JsonValueType::String &&
+                !link.GetString().empty())
+              ++uri_count;
+          }
+        }
+        preview.push_back({std::move(title), std::move(size),
+                            std::move(upload_date), uri_count});
+      }
+      if (preview.empty())
+        throw winrt::hresult_invalid_argument();
+      longan::ui_set_json_catalog(source_name, preview);
+      if (file_name != "Saved JSON catalog") {
+        std::ofstream saved(g_local_state + "\\json_catalog_last.json",
+                            std::ios::binary | std::ios::trunc);
+        if (saved) saved.write(json_text.data(), static_cast<std::streamsize>(json_text.size()));
+      }
+      longan::ui_toast(L"JSON validated: " + std::to_wstring(preview.size()) +
+                           L" game entries · " + source_name, 3.5f);
+      longan::log_line(("json catalog imported: " + file_name + " (" +
+                        std::to_string(preview.size()) + " entries)").c_str());
+    } catch (const winrt::hresult_error& error) {
+      char line[128];
+      snprintf(line, sizeof(line), "json catalog parse failed: 0x%08x",
+               static_cast<unsigned>(error.code().value));
+      longan::log_line(line);
+      longan::ui_toast(L"Invalid JSON or unsupported Hydra catalog structure", 3.2f);
+    } catch (...) {
+      longan::ui_toast(L"Could not import this JSON catalog", 3.2f);
+    }
+  }
 #include "dashboard_actions.inl"
 
   void launcher_click() {
@@ -5185,6 +5309,7 @@ struct tiramisu_host
         break;
       case longan::ui_click_type::tab:
         if (g_setup_active) break;
+        longan::ui_sfx_tab();
         enter_dashboard(static_cast<longan::ui_screen>(hit.index));
         if (g_screen == longan::UI_SETTINGS) {
           sync_settings_rows();
@@ -5220,6 +5345,10 @@ struct tiramisu_host
         rescan_games("manual");
         longan::ui_sfx_confirm();
         longan::ui_toast(L"Rescanned USB & Library: " + std::to_wstring(g_games.size()) + L" games", 2.5f);
+        break;
+      case longan::ui_click_type::import_json_file:
+        longan::ui_sfx_confirm();
+        longan::usb_storage::begin_json_file_picker();
         break;
       case longan::ui_click_type::pick_usb_folder:
         longan::ui_sfx_confirm();
@@ -5801,7 +5930,10 @@ struct tiramisu_host
       const bool custom = !short_intro && !g_local_state.empty() &&
           GetFileAttributesA(custom_intro.c_str()) != INVALID_FILE_ATTRIBUTES &&
           longan::boot_anim_start(custom_intro);
-      if (short_intro || (!custom && !longan::boot_anim_start(install + "\\boot_anim.tanim"))) {
+      const bool boot_started = custom ||
+          (!short_intro && longan::boot_anim_start(install + "\\boot_anim.tanim"));
+      if (boot_started) longan::ui_sfx_launch();
+      if (short_intro || !boot_started) {
         longan::console_ui.intro = 1.35f;
         longan::ui_sfx_detail::emit_chord(.90,293.66,440.,659.25,.43f);
       }
@@ -6209,8 +6341,8 @@ struct tiramisu_host
           try {
             active_window.PointerCursor(hide_system ? CoreCursor{nullptr} : system_arrow);
             system_cursor_hidden = hide_system;
-            longan::log_line(hide_system ? "input: Tiramisu owns the pointer"
-                                        : "input: shell owns the pointer");
+            longan::log_line(hide_system ? "input: XPLAY OS owns the pointer"
+                                        : "input: system owns the pointer");
           } catch (...) {
             next_cursor_update_ms = now_input_ms + 2000;
             if (!cursor_error_logged) {
@@ -6263,6 +6395,7 @@ struct tiramisu_host
         // RB/LB cycle XPLAY OS screens (Home -> Library -> Steam -> Epic -> JSON -> Tools -> Settings)
         // on the launcher; keyboard: Tab / Shift+Tab.
         auto on_screen_enter = [&](longan::ui_screen s) {
+          if (g_screen != s) longan::ui_sfx_tab();
           enter_dashboard(s);
           if (g_screen == longan::UI_SETTINGS) {
             sync_settings_rows();
@@ -6670,6 +6803,12 @@ struct tiramisu_host
           g_del_confirm_idx = -1;
           longan::ui_set_delete_confirm(-1);
         }
+        if ((step_up || step_dn || step_lt || step_rt) &&
+            !g_guest_running.load() && !text_typing &&
+            !longan::boot_anim_is_active())
+          longan::ui_sfx_move();
+        if (want_go && !a_btn && !g_guest_running.load()) longan::ui_sfx_confirm();
+        if (want_back && !b_btn && !g_guest_running.load()) longan::ui_sfx_back();
         if (!woke && want_go && !a_btn && !g_guest_running.load() && !longan::ui_feedback_visible())
           longan::ui_motion_confirm(-1, -1);
         if (longan::boot_anim_is_active()) {
@@ -6970,6 +7109,19 @@ struct tiramisu_host
               on_screen_enter(longan::UI_SHELF);
             } else if (!want_back) b_btn = false;
           }
+        } else if (!g_guest_running.load() && g_screen == longan::UI_JSON) {
+          if (want_go && !a_btn) {
+            a_btn = true;
+            longan::ui_sfx_confirm();
+            longan::usb_storage::begin_json_file_picker();
+          } else if (!want_go) a_btn = false;
+          if (want_back && !b_btn) {
+            b_btn = true;
+            longan::ui_sfx_back();
+            on_screen_enter(longan::UI_SHELF);
+          } else if (!want_back) b_btn = false;
+          x_btn = want_x;
+          y_btn = want_st;
         } else if (!g_guest_running.load() && g_screen == longan::UI_TOOLS) {
           if (step_up || step_dn || step_lt || step_rt)
             longan::ui_tools_move(int(step_rt) - int(step_lt), int(step_dn) - int(step_up));
@@ -7254,6 +7406,7 @@ struct tiramisu_host
       if (!g_guest_running.load()) {
         longan::portal_drop_poll(g_local_state, g_portal_games_dir);
         longan::usb_storage::poll_folder_picker();
+        poll_json_catalog_file();
         if (longan::usb_storage::poll()) rescan_games("usb-poll");
         {
           std::string u_id, u_name;

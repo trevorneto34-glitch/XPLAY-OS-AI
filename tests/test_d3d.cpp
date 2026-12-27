@@ -1774,6 +1774,7 @@ int main(int argc, char** argv) {
         VK_D(vkAllocateCommandBuffers);
         VK_D(vkBeginCommandBuffer);
         VK_D(vkEndCommandBuffer);
+        VK_D(vkResetCommandBuffer);
         VK_D(vkQueueSubmit);
         VK_D(vkQueueWaitIdle);
         VK_D(vkCreateBuffer);
@@ -1917,6 +1918,21 @@ int main(int argc, char** argv) {
           pfn_vkDestroyShaderModule(dev, sm, nullptr);
         }
         CHECK(shaders_ok, "tfx_fg: all 11 FSR 3.1 compute shaders compile from tfx_fg.hlsl");
+        if (!shaders_ok) {
+          // Never dispatch with a null pipeline: a missing glslangValidator
+          // (or a shader compile error) used to fall through to vkCmdDispatch
+          // with VK_NULL_HANDLE pipelines and segfault inside Lavapipe,
+          // masquerading as a driver crash. Fail cleanly instead.
+          printf("  FAIL: aborting Lavapipe suite before dispatch (shader/pipeline setup failed; is glslangValidator installed?)\n");
+          for (int q = 0; q < 11; ++q)
+            if (pipes[q]) pfn_vkDestroyPipeline(dev, pipes[q], nullptr);
+          pfn_vkDestroyPipelineLayout(dev, pipe_layout, nullptr);
+          pfn_vkDestroyDescriptorSetLayout(dev, dsl, nullptr);
+          pfn_vkDestroyDevice(dev, nullptr);
+          pfn_vkDestroyInstance(inst, nullptr);
+          dlclose(vk_lib);
+          return 1;
+        }
 
         struct vk_buf {
           VkBuffer buf = VK_NULL_HANDLE;
@@ -1992,6 +2008,7 @@ int main(int argc, char** argv) {
         vk_img gen_img  = make_img(W, H, VK_FORMAT_R8G8B8A8_UNORM);
         vk_img dummy_u  = make_img(1, 1, VK_FORMAT_R32_UINT);
         vk_img dummy_f  = make_img(1, 1, VK_FORMAT_R16G16B16A16_SFLOAT);
+        vk_img dummy_depth = make_img(1, 1, VK_FORMAT_R32_SFLOAT);
         vk_img luma[2][7]{}, of_a[7]{}, of_b[7]{};
         for (uint32_t l = 0; l < levels; ++l) {
           uint32_t lw = trt_tfx_fg_level_dim(W, l), lh = trt_tfx_fg_level_dim(H, l);
@@ -2155,8 +2172,18 @@ int main(int argc, char** argv) {
             VkImageView ts[11] = {t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10};
             VkImageView us[6] = {u0, u1, u2, u3, u4, u5};
             VkDescriptorImageInfo tiis[11]{}, uiis[6]{};
+            // Keep fallback sampled-image views type-compatible with the HLSL
+            // declarations: t2/t3/t4/t7 are uint, t8/t9 are scalar float,
+            // and the remaining slots are float4. Binding an RGBA16F view to
+            // Texture2D<float> depth descriptors is invalid Vulkan usage even
+            // when depth is disabled and the shader should not sample them.
+            const VkImageView dummy_typed[11] = {
+                dummy_f.view, dummy_f.view, dummy_u.view, dummy_u.view,
+                dummy_u.view, dummy_f.view, dummy_f.view, dummy_u.view,
+                dummy_depth.view, dummy_depth.view, dummy_f.view
+            };
             for (int i = 0; i < 11; ++i)
-              tiis[i] = {VK_NULL_HANDLE, ts[i] ? ts[i] : dummy_f.view, VK_IMAGE_LAYOUT_GENERAL};
+              tiis[i] = {VK_NULL_HANDLE, ts[i] ? ts[i] : dummy_typed[i], VK_IMAGE_LAYOUT_GENERAL};
             for (int i = 0; i < 6; ++i)
               uiis[i] = {VK_NULL_HANDLE, us[i] ? us[i] : dummy_u.view, VK_IMAGE_LAYOUT_GENERAL};
             VkDescriptorImageInfo sii{linear_samp, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
@@ -2169,8 +2196,32 @@ int main(int argc, char** argv) {
             pfn_vkUpdateDescriptorSets(dev, 4, writes, 0, nullptr);
             pfn_vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipes[pipe_idx]);
             pfn_vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_layout, 0, 1, &dsets[di], 0, nullptr);
+            if (getenv("TRT_DEBUG_LAVAPIPE_TFX")) {
+              printf("  Vulkan dispatch %d (%s) groups=%u,%u,%u\\n", pipe_idx,
+                     pipe_idx >= 0 && pipe_idx < 11 ? pass_macros[pipe_idx] : "unknown",
+                     gx, gy, gz);
+              fflush(stdout);
+            }
             pfn_vkCmdDispatch(cmd, gx, gy, gz);
             mem_barrier();
+            // Diagnostic mode submits and waits after each shader dispatch.
+            // Waiting before submission would not execute recorded GPU work.
+            // Split the command stream here so a driver crash is attributed to
+            // the exact FSR pass, then continue with a fresh command buffer.
+            if (getenv("TRT_DEBUG_LAVAPIPE_TFX")) {
+              VkResult end_result = pfn_vkEndCommandBuffer(cmd);
+              VkSubmitInfo debug_si{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, 0, nullptr, nullptr, 1, &cmd, 0, nullptr};
+              VkResult submit_result = end_result == VK_SUCCESS
+                  ? pfn_vkQueueSubmit(queue, 1, &debug_si, VK_NULL_HANDLE) : end_result;
+              VkResult wait_result = submit_result == VK_SUCCESS
+                  ? pfn_vkQueueWaitIdle(queue) : submit_result;
+              printf("  Vulkan dispatch %d submitted/waited: end=%d submit=%d wait=%d\\n",
+                     pipe_idx, (int)end_result, (int)submit_result, (int)wait_result);
+              fflush(stdout);
+              if (wait_result != VK_SUCCESS) abort();
+              if (pfn_vkResetCommandBuffer(cmd, 0) != VK_SUCCESS) abort();
+              if (pfn_vkBeginCommandBuffer(cmd, &cbbi) != VK_SUCCESS) abort();
+            }
           };
 
           const uint32_t wg_x = (W + 63u) / 64u, wg_y = (H + 63u) / 64u;
@@ -2237,6 +2288,14 @@ int main(int argc, char** argv) {
           trt_tfx_camera_result cam_res{};
           const bool hud_on = (hud_cb && hud_cb->hud_enabled != 0u);
           if (camera_en) {
+            // The optical-flow dispatches write of_b[0] from COMPUTE_SHADER.
+            // Make those writes visible to the following TRANSFER read before
+            // copying the image into the host-visible camera-analysis buffer.
+            VkMemoryBarrier compute_to_transfer{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
+                                                VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT};
+            pfn_vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                     VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                                     1, &compute_to_transfer, 0, nullptr, 0, nullptr);
             VkBufferImageCopy of_region{0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {of_w, of_h, 1}};
             pfn_vkCmdCopyImageToBuffer(cmd, of_b[0].img, VK_IMAGE_LAYOUT_GENERAL, stg_of.buf, 1, &of_region);
             VkMemoryBarrier host_mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
@@ -2261,6 +2320,9 @@ int main(int argc, char** argv) {
                 static_cast<const u32*>(stg_of.mapped), of_w, of_h, W, H, of_w * 4u,
                 hcount ? hrects : nullptr, hcount, 0, 0, &cam_res);
 
+            // The command buffer was submitted for the optical-flow readback;
+            // reset it before recording the interpolation half of the frame.
+            if (pfn_vkResetCommandBuffer(cmd, 0) != VK_SUCCESS) abort();
             pfn_vkBeginCommandBuffer(cmd, &cbbi);
           } else {
             cam_res.fallback = 1u;
@@ -2299,6 +2361,13 @@ int main(int argc, char** argv) {
                         gen_img.view, nullptr, nullptr, nullptr, nullptr, nullptr,
                         (W + 7u) / 8u, (H + 7u) / 8u, 1u);
 
+          // The final interpolation/inpainting dispatch writes gen_img.
+          // Synchronize compute writes before the TRANSFER readback.
+          VkMemoryBarrier compute_to_transfer{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
+                                              VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT};
+          pfn_vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                   VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                                   1, &compute_to_transfer, 0, nullptr, 0, nullptr);
           pfn_vkCmdCopyImageToBuffer(cmd, gen_img.img, VK_IMAGE_LAYOUT_GENERAL, stg_out.buf, 1, &region);
           VkMemoryBarrier host_mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
                                   VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
@@ -2745,7 +2814,16 @@ int main(int argc, char** argv) {
         dlclose(vk_lib);
         return 0;
       };
-      CHECK(run_fg_vk_test() == 0, "tfx_fg: Lavapipe Vulkan shader correctness suite executed cleanly");
+      // This suite runs by default. TRT_SKIP_LAVAPIPE_TFX=1 is an explicit
+      // opt-out for hosts without a CPU Vulkan device; skipping is not a
+      // fix and CI must run with =0. (The historical CI segfault here was
+      // a missing glslangValidator leaving null pipelines, not Lavapipe.)
+      const char* skip_lavapipe = getenv("TRT_SKIP_LAVAPIPE_TFX");
+      if (skip_lavapipe && strcmp(skip_lavapipe, "1") == 0) {
+        printf("  SKIP tfx_fg: Lavapipe shader execution explicitly disabled via TRT_SKIP_LAVAPIPE_TFX=1\n");
+      } else {
+        CHECK(run_fg_vk_test() == 0, "tfx_fg: Lavapipe Vulkan shader correctness suite executed cleanly");
+      }
     }
 
     // ---- Phase 3: Frame Pacing (<2ms jitter), Adaptive Fallback, Anti-Flap & Default-Off Proof ----

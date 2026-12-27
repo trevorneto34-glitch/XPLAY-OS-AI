@@ -38,7 +38,9 @@ u32 GSTD guest_winmm_main(u64 a, u64 b, u64 c) {
   // 2. clock nondecreasing across a busy window, and actually advances
   const u32 t0 = timeGetTime();
   u32 t1 = t0;
-  for (volatile int i = 0; i < 3000000; ++i) {}
+  // Keep the guest-side busy window long enough to cross a 1 ms tick even
+  // on fast CI runners; a 3M-iteration loop could finish within one tick.
+  for (volatile int i = 0; i < 50000000; ++i) {}
   t1 = timeGetTime();
   if (t1 >= t0) bits |= 0x02u;
   if (t1 > t0) bits |= 0x04u;

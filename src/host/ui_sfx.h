@@ -166,6 +166,10 @@ inline void ui_sfx_delete() {
   ui_sfx_detail::emit_tone(0.120, 330.0, 220.0, 1.5, 0.004, 5.0, 0.55f);
 }
 
+// Open/close cues preserved from the PR #19 shell (pack-aware via emit_tone).
+inline void ui_sfx_open()  { ui_sfx_detail::emit_tone(0.145, 360, 920, 1.5, 0.004, 4.6, 0.62f); }
+inline void ui_sfx_close() { ui_sfx_detail::emit_tone(0.120, 720, 310, 0.75, 0.003, 5.4, 0.56f); }
+
 } // namespace longan
 
 #endif // TIRAMISU_HOST_UI_SFX_H

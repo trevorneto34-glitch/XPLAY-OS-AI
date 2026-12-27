@@ -1316,7 +1316,10 @@ static int x86_special_crt_fileio(x86_context* ctx, const char* module,
     int hfd = x86_crt_host_fd(ctx, (int)args[0]);
     if (hfd < 0) { trt_crt_errno_set(9); *out = (uint32_t)-1; return 1; }
 #ifdef _WIN32
-    *out = (::_commit(hfd) == 0) ? 0u : (uint32_t)-1;
+    const i64 raw_handle = trt_crt_osfhandle_host(hfd);
+    HANDLE file_handle = (HANDLE)(intptr_t)raw_handle;
+    *out = (raw_handle != -1 && file_handle != INVALID_HANDLE_VALUE &&
+            ::FlushFileBuffers(file_handle)) ? 0u : (uint32_t)-1;
 #else
     *out = (::fsync(hfd) == 0 || errno == EINVAL || errno == EROFS) ? 0u : (uint32_t)-1;
 #endif
@@ -1328,7 +1331,17 @@ static int x86_special_crt_fileio(x86_context* ctx, const char* module,
     if (sz < 0) { *out = 22; return 1; }
     if (hfd < 0) { *out = 9; return 1; }
 #ifdef _WIN32
-    *out = (uint32_t)::_chsize_s(hfd, sz);
+    const i64 raw_handle = trt_crt_osfhandle_host(hfd);
+    HANDLE file_handle = (HANDLE)(intptr_t)raw_handle;
+    LARGE_INTEGER new_size{};
+    new_size.QuadPart = sz;
+    if (raw_handle == -1 || file_handle == INVALID_HANDLE_VALUE ||
+        !::SetFilePointerEx(file_handle, new_size, nullptr, FILE_BEGIN) ||
+        !::SetEndOfFile(file_handle)) {
+      *out = 5u;
+    } else {
+      *out = 0u;
+    }
 #else
     *out = (::ftruncate(hfd, (off_t)sz) == 0) ? 0u : (uint32_t)(errno ? errno : 5);
 #endif

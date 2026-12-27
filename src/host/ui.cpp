@@ -54,6 +54,8 @@ void queue_steam_item_art(uint32_t app_id, const std::string& title_u8,
                           const std::string& install_dir_u8, bool want_portrait);
 
 float g_w = 1920.0f, g_h = 1080.0f;
+std::wstring g_json_source_name;
+std::vector<ui_json_catalog_item> g_json_catalog_items;
 ID2D1Factory1* g_factory = nullptr;
 ID2D1PathGeometry* g_cursor_shape = nullptr;
 ID2D1DeviceContext* g_ctx = nullptr;
@@ -3242,7 +3244,7 @@ void draw_source_hub_screen(bool json_source) {
   const float w = g_w - x - sx(42.0f), h = g_h - y - sy(42.0f);
   const wchar_t* title = json_source ? L"JSON CATALOGS" : L"EPIC GAMES";
   const wchar_t* subtitle = json_source
-      ? L"Import user-provided game catalog definitions."
+      ? L"Import Hydra JSON files and preview their game entries."
       : L"Epic Games source workspace.";
   draw_surface(x, y, w, h, 18);
   text_out_line(g_f_hero_md, x + sx(34.0f), y + sy(26.0f), w - sx(68.0f),
@@ -3257,12 +3259,47 @@ void draw_source_hub_screen(bool json_source) {
   fill_rrect(right_x, card_y, card_w, card_h, sc(14.0f), g_br_stm_panel);
   stroke_rrect(right_x, card_y, card_w, card_h, sc(14.0f), g_br_stm_border, sc(1.0f));
   if (json_source) {
-    text_out_line(g_f_h2, left_x + sx(22.0f), card_y + sy(20.0f), card_w - sx(44.0f), sy(34.0f), L"IMPORT JSON", g_br_stm_blue_hi);
+    text_out_line(g_f_h2, left_x + sx(22.0f), card_y + sy(20.0f), card_w - sx(44.0f), sy(34.0f), L"IMPORT JSON FILE", g_br_stm_blue_hi);
     text_out_line(g_f_body, left_x + sx(22.0f), card_y + sy(66.0f), card_w - sx(44.0f), sy(76.0f),
-      L"Next: choose a local .json file, validate its schema and preview games before adding them.", g_br_stm_white);
-    text_out_line(g_f_h2, right_x + sx(22.0f), card_y + sy(20.0f), card_w - sx(44.0f), sy(34.0f), L"CATALOG SOURCES", g_br_stm_blue_hi);
+      L"Choose a .json file from Xbox storage. XPLAY validates the Hydra schema and previews its game entries.", g_br_stm_white);
+    fill_rrect(left_x + sx(22.0f), card_y + sy(142.0f), sx(190.0f), sy(32.0f), sc(8.0f), g_br_stm_blue_dim);
+    text_out_line(g_f_small, left_x + sx(22.0f), card_y + sy(142.0f), sx(190.0f), sy(32.0f),
+      L"A  SELECT JSON FILE", g_br_stm_blue_hi, DWRITE_TEXT_ALIGNMENT_CENTER,
+      DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+    text_out_line(g_f_h2, right_x + sx(22.0f), card_y + sy(20.0f), card_w - sx(44.0f), sy(34.0f), L"IMPORTED SOURCE", g_br_stm_blue_hi);
+    const std::wstring status = g_json_source_name.empty()
+        ? L"No JSON file imported yet"
+        : g_json_source_name + L" · " + std::to_wstring(g_json_catalog_items.size()) + L" games";
     text_out_line(g_f_body, right_x + sx(22.0f), card_y + sy(66.0f), card_w - sx(44.0f), sy(76.0f),
-      L"Next: manage trusted catalog URLs and refresh imported entries.", g_br_stm_white);
+      status.c_str(), g_br_stm_white);
+    text_out_line(g_f_small, x + sx(36.0f), card_y + card_h + sy(18.0f), w - sx(72.0f),
+      sy(28.0f), L"JSON PREVIEW", g_br_stm_blue_hi);
+    const float list_y = card_y + card_h + sy(52.0f);
+    const float row_h = sy(48.0f);
+    const int visible = std::min<int>(8, static_cast<int>(g_json_catalog_items.size()));
+    for (int i = 0; i < visible; ++i) {
+      const float ry = list_y + i * row_h;
+      fill_rrect(x + sx(36.0f), ry, w - sx(72.0f), row_h - sy(5.0f), sc(8.0f), g_br_stm_panel);
+      text_out_line(g_f_body, x + sx(52.0f), ry, w - sx(280.0f), row_h - sy(5.0f),
+        g_json_catalog_items[i].title.c_str(), g_br_stm_white, DWRITE_TEXT_ALIGNMENT_LEADING,
+        DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+      std::wstring detail = g_json_catalog_items[i].size;
+      if (g_json_catalog_items[i].uri_count > 0) {
+        if (!detail.empty()) detail += L" · ";
+        detail += std::to_wstring(g_json_catalog_items[i].uri_count) + L" links";
+      }
+      if (!g_json_catalog_items[i].upload_date.empty()) {
+        if (!detail.empty()) detail += L" · ";
+        detail += g_json_catalog_items[i].upload_date.substr(0, 10);
+      }
+      text_out_line(g_f_small, x + w - sx(270.0f), ry, sx(210.0f), row_h - sy(5.0f),
+        detail.c_str(), g_br_sub, DWRITE_TEXT_ALIGNMENT_TRAILING,
+        DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    }
+    if (g_json_catalog_items.empty()) {
+      text_out_line(g_f_small, x + sx(36.0f), list_y, w - sx(72.0f), sy(34.0f),
+        L"Import a Hydra source JSON to see its game list here.", g_br_dim);
+    }
   } else {
     text_out_line(g_f_h2, left_x + sx(22.0f), card_y + sy(20.0f), card_w - sx(44.0f), sy(34.0f), L"ACCOUNT", g_br_stm_blue_hi);
     text_out_line(g_f_body, left_x + sx(22.0f), card_y + sy(66.0f), card_w - sx(44.0f), sy(76.0f),
@@ -3271,9 +3308,10 @@ void draw_source_hub_screen(bool json_source) {
     text_out_line(g_f_body, right_x + sx(22.0f), card_y + sy(66.0f), card_w - sx(44.0f), sy(76.0f),
       L"This screen is the entry point for the upcoming Epic library integration.", g_br_stm_white);
   }
-  text_out_line(g_f_small, x + sx(36.0f), card_y + card_h + sy(24.0f), w - sx(72.0f),
+  text_out_line(g_f_small, x + sx(36.0f), y + h - sy(36.0f), w - sx(72.0f),
                 sy(28.0f), L"XPLAY OS · SOURCE HUB", g_br_dim);
 }
+
 
 void draw_tools_screen() {
   const float pad_x = sx(48.0f);
@@ -5888,6 +5926,12 @@ void ui_motion_click(int x, int y) {
     ed.activate(u < panel_x + panel_w * .5f ? -1 : 1, true);
   }
 }
+void ui_set_json_catalog(std::wstring source_name,
+                         std::vector<ui_json_catalog_item> items) {
+  g_json_source_name = std::move(source_name);
+  g_json_catalog_items = std::move(items);
+}
+
 void ui_set_screen(ui_screen s) {
   if (s != UI_SETTINGS)
     motion::session.cancel();
@@ -6044,6 +6088,18 @@ ui_click ui_hit_test(int x, int y) {
   // Clicking Wi-Fi icon inside the status island jumps to Tools/Transfer
   if (hits(nl.wifi_hit_x, nl.wifi_hit_y, nl.wifi_hit_w, nl.wifi_hit_h)) {
     return {ui_click_type::open_transfer, 0};
+  }
+
+  if (g_screen == UI_JSON) {
+    const float sx0 = sx(292.0f), sy0 = sy(126.0f);
+    const float ww = g_w - sx0 - sx(42.0f);
+    const float gap0 = sx(18.0f);
+    const float card_w0 = (ww - sx(72.0f) - gap0) * 0.5f;
+    const float card_y0 = sy0 + sy(146.0f);
+    const float left_x0 = sx0 + sx(36.0f);
+    if (hits(left_x0, card_y0, card_w0, sy(188.0f)))
+      return {ui_click_type::import_json_file, 0};
+    return {ui_click_type::none, 0};
   }
 
   const home_columns cols = get_home_columns();

@@ -143,8 +143,9 @@ struct host_settings {
   int apply_ini(const std::string& text);
 };
 
-inline constexpr int christmas_theme = 9;
-inline constexpr int halloween_theme = 10, midnight_theme = 11, aurora_theme = 12;
+inline constexpr int neon_theme = 9;
+inline constexpr int christmas_theme = 10;
+inline constexpr int halloween_theme = 11, midnight_theme = 12, aurora_theme = 13;
 inline constexpr int custom_wallpaper = 8;
 struct trt_theme_def {
   const char* name;
