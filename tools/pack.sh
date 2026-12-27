@@ -2,9 +2,9 @@
 # tiramisu/tools/pack.sh — package + sign + verify (proven recipe).
 #
 # Normal build:  manifest Identity = Xan.Tiramisu / CN=TiramisuDev
-#                -> out/Tiramisu.msix + out/dev.cer
+#                -> out/XPLAY-OS.msix + out/dev.cer
 # KBM edition:   EDGE_SPOOF=1 (or --edge-spoof)
-#                -> out/Tiramisu-EdgeSpoof.msix + out/edge-dev.cer
+#                -> out/XPLAY-OS-EdgeSpoof.msix + out/edge-dev.cer
 #                (experimental Microsoft Edge identity; see XBOX-MOUSE.md)
 #
 # Self-signed cert subject MUST equal the manifest Publisher. Verify =
@@ -29,13 +29,13 @@ spoof="${EDGE_SPOOF:-0}"
 
 if [[ "$spoof" == "1" || "$spoof" == "true" ]]; then
   spoof=1
-  pkg_name="Tiramisu-EdgeSpoof"
+  pkg_name="XPLAY-OS-EdgeSpoof"
   cert_prefix="$out/edge-dev"
   cert_subj="$(python3 tools/edge_spoof.py --cert-subj)"
   cert_label="Edge identity (KBM edition)"
 else
   spoof=0
-  pkg_name="Tiramisu"
+  pkg_name="XPLAY-OS"
   cert_prefix="$out/dev"
   cert_subj="/CN=TiramisuDev"
   cert_label="Xan.Tiramisu"

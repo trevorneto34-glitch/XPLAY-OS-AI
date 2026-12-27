@@ -39,17 +39,18 @@ struct ui_usb_item {
   bool installed_internal = false;
 };
 
-// 5 primary capsule tabs matching the Tiramisu Series X|S dashboard design:
-// Home | Library | Steam | Tools (Transfer & Logs) | Settings
+// Seven XPLAY OS dashboard tabs:
+// Home | Library | Steam | Epic | JSON | Tools | Settings
 enum ui_screen {
-  UI_SHELF = 0,     // Home (Hero spotlight + Library/Storage cards + Continue Playing)
-  UI_LIBRARY = 1,   // Full cover-art library grid & inspector
-  UI_STEAM = 2,     // On-console Steam library, QR auth & native depot downloader
-  UI_TOOLS = 3,     // LAN File Transfer + QR Code + System Health + Live Log
-  UI_SETTINGS = 4,  // Xbox Console & Runtime Settings
-  UI_TAB_COUNT = 5,
-  UI_QUICKMENU = UI_TAB_COUNT,  // In-game Steam Community & Quick Overlay
-  // Legacy aliases kept so older callers stay readable:
+  UI_SHELF = 0,
+  UI_LIBRARY = 1,
+  UI_STEAM = 2,
+  UI_EPIC = 3,
+  UI_JSON = 4,
+  UI_TOOLS = 5,
+  UI_SETTINGS = 6,
+  UI_TAB_COUNT = 7,
+  UI_QUICKMENU = UI_TAB_COUNT,
   UI_SETUP = UI_TOOLS,
   UI_LOG = UI_TOOLS
 };
