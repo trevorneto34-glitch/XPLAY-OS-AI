@@ -309,7 +309,7 @@ clang++ -std=c++20 -O1 -g -fno-omit-frame-pointer -Wall -no-pie \
   tests/test_d3d.cpp "$out/libtrt.a" \
   -o "$out/test_d3d"
 if command -v gdb >/dev/null 2>&1; then
-  TRT_SKIP_LAVAPIPE_TFX=1 LP_NUM_THREADS="${LP_NUM_THREADS:-1}" gdb --batch --return-child-result \\
+  TRT_SKIP_LAVAPIPE_TFX=1 LP_NUM_THREADS="${LP_NUM_THREADS:-1}" gdb --batch --return-child-result \
     -ex "set pagination off" -ex run -ex "thread apply all bt full" \
     --args "$out/test_d3d" "$out/guest_d3d.exe"
 else
