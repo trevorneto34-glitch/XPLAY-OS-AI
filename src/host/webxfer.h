@@ -93,6 +93,8 @@ std::string webxfer_start_port(const std::string& local_state, unsigned short po
 
 // Poll from the host loop: consume launch / stop / rescan requests.
 bool webxfer_poll_launch(std::string* out_name);
+// Consume one JSON catalog submitted from the LAN companion portal (port 9127).
+bool webxfer_poll_json_catalog(std::string* out_name, std::string* out_json);
 // Find an uploaded game by folder name using the webxfer's OWN enumeration
 // (the one /games serves). Returns true and fills out_exe with the exe path
 // RELATIVE to the games root ("raccoin\RACCOIN.exe"). The shelf scan and
