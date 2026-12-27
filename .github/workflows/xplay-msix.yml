@@ -248,7 +248,7 @@ jobs:
           export PATH="/usr/local/bin:$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
           mkdir -p out/xplay-uwp
           NO_SPOOF=1 tools/release.sh out/xplay-uwp
-          test -s out/xplay-uwp/Tiramisu.msix
+          test -s out/xplay-uwp/XPLAY-OS.msix
           test -s out/xplay-uwp/dev.cer
           test -s out/xplay-uwp/SHA256SUMS
           (cd out/xplay-uwp && sha256sum -c SHA256SUMS)
