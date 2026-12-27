@@ -6260,7 +6260,7 @@ struct tiramisu_host
           }
         }
 
-        // RB/LB cycle dashboard screens (Home -> Library -> Steam -> Tools -> Settings)
+        // RB/LB cycle XPLAY OS screens (Home -> Library -> Steam -> Epic -> JSON -> Tools -> Settings)
         // on the launcher; keyboard: Tab / Shift+Tab.
         auto on_screen_enter = [&](longan::ui_screen s) {
           enter_dashboard(s);
