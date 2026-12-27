@@ -6,8 +6,8 @@
 #   SPOOF_ONLY=1 tools/release.sh        # KBM only
 #
 # Output (default out/release):
-#   Tiramisu.msix + dev.cer                     public Xan.Tiramisu identity
-#   Tiramisu-EdgeSpoof.msix + edge-dev.cer      KBM / hardware-mouse experiment
+#   XPLAY-OS.msix + dev.cer                     public Xan.Tiramisu identity
+#   XPLAY-OS-EdgeSpoof.msix + edge-dev.cer      KBM / hardware-mouse experiment
 #   SHA256SUMS
 #
 # The Edge-identity package is shipped in the same release on purpose: public
@@ -30,7 +30,7 @@ fi
 
 # Keep the release directory self-describing.
 {
-  echo "# Tiramisu $out release artifacts"
+  echo "# XPLAY OS $out release artifacts"
   echo "# Generated $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "# Normal: Xan.Tiramisu / CN=TiramisuDev"
   echo "# KBM:    Microsoft.MicrosoftEdge experiment / CN=Microsoft Corporation"
@@ -41,5 +41,5 @@ echo
 echo "---- release artifacts ----"
 ls -l "$out"/*.msix "$out"/*.cer "$out"/SHA256SUMS 2>/dev/null || ls -l "$out"
 echo
-echo "KBM users install Tiramisu-EdgeSpoof.msix + edge-dev.cer."
-echo "All other users install Tiramisu.msix + dev.cer."
+echo "KBM users install XPLAY-OS-EdgeSpoof.msix + edge-dev.cer."
+echo "All other users install XPLAY-OS.msix + dev.cer."
