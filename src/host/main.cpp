@@ -4757,7 +4757,9 @@ struct tiramisu_host
   void poll_json_catalog_file() {
     static bool cache_checked = false;
     std::string file_name, json_text;
-    bool fresh_file = longan::usb_storage::poll_json_file(&file_name, &json_text);
+    bool fresh_file = longan::webxfer_poll_json_catalog(&file_name, &json_text);
+    if (!fresh_file)
+      fresh_file = longan::usb_storage::poll_json_file(&file_name, &json_text);
     if (!fresh_file && !cache_checked) {
       cache_checked = true;
       std::ifstream saved(g_local_state + "\\json_catalog_last.json", std::ios::binary);
