@@ -1993,6 +1993,7 @@ int main(int argc, char** argv) {
         vk_img gen_img  = make_img(W, H, VK_FORMAT_R8G8B8A8_UNORM);
         vk_img dummy_u  = make_img(1, 1, VK_FORMAT_R32_UINT);
         vk_img dummy_f  = make_img(1, 1, VK_FORMAT_R16G16B16A16_SFLOAT);
+        vk_img dummy_depth = make_img(1, 1, VK_FORMAT_R32_SFLOAT);
         vk_img luma[2][7]{}, of_a[7]{}, of_b[7]{};
         for (uint32_t l = 0; l < levels; ++l) {
           uint32_t lw = trt_tfx_fg_level_dim(W, l), lh = trt_tfx_fg_level_dim(H, l);
@@ -2156,8 +2157,18 @@ int main(int argc, char** argv) {
             VkImageView ts[11] = {t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10};
             VkImageView us[6] = {u0, u1, u2, u3, u4, u5};
             VkDescriptorImageInfo tiis[11]{}, uiis[6]{};
+            // Keep fallback sampled-image views type-compatible with the HLSL
+            // declarations: t2/t3/t4/t7 are uint, t8/t9 are scalar float,
+            // and the remaining slots are float4. Binding an RGBA16F view to
+            // Texture2D<float> depth descriptors is invalid Vulkan usage even
+            // when depth is disabled and the shader should not sample them.
+            const VkImageView dummy_typed[11] = {
+                dummy_f.view, dummy_f.view, dummy_u.view, dummy_u.view,
+                dummy_u.view, dummy_f.view, dummy_f.view, dummy_u.view,
+                dummy_depth.view, dummy_depth.view, dummy_f.view
+            };
             for (int i = 0; i < 11; ++i)
-              tiis[i] = {VK_NULL_HANDLE, ts[i] ? ts[i] : dummy_f.view, VK_IMAGE_LAYOUT_GENERAL};
+              tiis[i] = {VK_NULL_HANDLE, ts[i] ? ts[i] : dummy_typed[i], VK_IMAGE_LAYOUT_GENERAL};
             for (int i = 0; i < 6; ++i)
               uiis[i] = {VK_NULL_HANDLE, us[i] ? us[i] : dummy_u.view, VK_IMAGE_LAYOUT_GENERAL};
             VkDescriptorImageInfo sii{linear_samp, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
