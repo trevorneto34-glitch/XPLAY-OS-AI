@@ -18,7 +18,13 @@ XPLAY OS accepts public source URLs that return the official Hydra download-sour
 }
 ```
 
-The dashboard source manager reads `name`, `downloads[]`, `title`, `fileSize`, `uris[]`, and `uploadDate`. Each download entry becomes a catalog card. URL sources can be refreshed individually or together, and removed from the list. The dashboard also accepts a local `.json` file. The native Xbox JSON tab accepts a local `.json` file (16 MB maximum), validates the top-level catalog structure, previews up to eight titles/sizes, and caches the last valid file in LocalState. Native URL entry and native persistent library insertion are not implemented yet.
+The dashboard source manager reads `name`, `downloads[]`, `title`, `fileSize`, `uris[]`, and `uploadDate`. Each download entry becomes a catalog card. URL sources can be refreshed individually or together, and removed from the list. The LAN companion portal on port `9127` now accepts a local `.json` file or an HTTP(S) source URL (16 MB maximum); URL fetching is performed by the Xbox host, so browser CORS restrictions do not apply. The submitted catalog is validated by the native Xbox JSON parser, previewed in the JSON tab, and cached as the last valid catalog in LocalState. The native JSON tab itself still previews entries only and does not yet turn catalog metadata into installed-game records or launchable games.
+
+## Portal JSON import API
+
+- `POST /api/json-catalog` accepts the raw contents of a `.json` file.
+- `POST /api/json-catalog-url` accepts an HTTP(S) URL as its request body; the Xbox host fetches the JSON source.
+- Both endpoints enforce a 16 MB limit and hand the received catalog to the native JSON validator.
 
 ## Download integration
 
