@@ -250,6 +250,8 @@ jobs:
           UWP_CROSSBUILD: /home/runner/uwp-crossbuild
           SKIP_GATE: "1"
           TRT_JOBS: "2"
+          TRT_SKIP_LAVAPIPE_TFX: "0"
+          TRT_DEBUG_LAVAPIPE_TFX: "1"
         run: |
           set -euo pipefail
           export PATH="/usr/local/bin:$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
