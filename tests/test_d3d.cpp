@@ -2305,6 +2305,9 @@ int main(int argc, char** argv) {
                 static_cast<const u32*>(stg_of.mapped), of_w, of_h, W, H, of_w * 4u,
                 hcount ? hrects : nullptr, hcount, 0, 0, &cam_res);
 
+            // The command buffer was submitted for the optical-flow readback;
+            // reset it before recording the interpolation half of the frame.
+            if (pfn_vkResetCommandBuffer(cmd, 0) != VK_SUCCESS) abort();
             pfn_vkBeginCommandBuffer(cmd, &cbbi);
           } else {
             cam_res.fallback = 1u;
