@@ -1829,11 +1829,19 @@ int main(int argc, char** argv) {
         // Compile all 11 real tfx_fg.hlsl compute shaders via glslangValidator.
         auto compile_hlsl = [&](const char* macro) -> std::vector<uint32_t> {
           char spv_path[128];
+          char log_path[128];
           snprintf(spv_path, sizeof(spv_path), "/tmp/tfx_fg_test_%d_%s.spv", (int)getpid(), macro);
+          snprintf(log_path, sizeof(log_path), "/tmp/tfx_fg_test_%d_%s.log", (int)getpid(), macro);
           std::string dflag = std::string("-D") + macro + "=1";
           std::string iflag = std::string("-I") + inc_dir;
           pid_t pid = fork();
           if (pid == 0) {
+            int log_fd = open(log_path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+            if (log_fd >= 0) {
+              dup2(log_fd, STDOUT_FILENO);
+              dup2(log_fd, STDERR_FILENO);
+              close(log_fd);
+            }
             execlp("glslangValidator", "glslangValidator",
                    "-D", "-S", "comp", "-e", "CS", "-V", "--hlsl-offsets",
                    "--shift-cbuffer-binding", "comp", "0",
@@ -1847,9 +1855,20 @@ int main(int argc, char** argv) {
           }
           int st = 0;
           if (pid < 0 || waitpid(pid, &st, 0) < 0 || !WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+            fprintf(stderr, "  glslangValidator diagnostics for %s:\\n", macro);
+            FILE* log = fopen(log_path, "rb");
+            if (log) {
+              char line[512];
+              while (fgets(line, sizeof(line), log)) fputs(line, stderr);
+              fclose(log);
+            } else {
+              fprintf(stderr, "  (could not read compiler log %s)\\n", log_path);
+            }
             unlink(spv_path);
+            unlink(log_path);
             return {};
           }
+          unlink(log_path);
           FILE* f = fopen(spv_path, "rb");
           std::vector<uint32_t> words;
           if (f) {
@@ -1918,6 +1937,9 @@ int main(int argc, char** argv) {
           pfn_vkDestroyShaderModule(dev, sm, nullptr);
         }
         CHECK(shaders_ok, "tfx_fg: all 11 FSR 3.1 compute shaders compile from tfx_fg.hlsl");
+        // Never dispatch a null/uninitialized Vulkan pipeline after shader compilation
+        // fails. Report the compiler diagnostics above and fail this test cleanly.
+        if (!shaders_ok) return 1;
 
         struct vk_buf {
           VkBuffer buf = VK_NULL_HANDLE;
