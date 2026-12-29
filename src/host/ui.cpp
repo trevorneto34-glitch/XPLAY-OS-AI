@@ -1102,7 +1102,7 @@ struct home_columns {
 };
 
 home_columns get_home_columns() {
-  const float pad_x = sx(48.0f);
+  const float pad_x = sx(292.0f);
   const float gap = sx(16.0f);
   const float full_w = g_w - pad_x - sx(48.0f);
   const float hero_w = full_w * 0.742f;
@@ -1312,14 +1312,15 @@ void draw_top_navigation() {
     g_nav_pill_pos = (float)target_tab;
 
   // XPLAY OS signature rail: five full-height destinations with a violet focus lane.
-  if (!g_controller_active && g_ptr_x <= sx(280.0f)) {
+  if ((g_screen != UI_STEAM && g_controller_active) ||
+      (!g_controller_active && g_ptr_x <= sx(280.0f))) {
     anim_scope nav_a(g_intro_t, 0.00f, 0.34f, -sx(18.0f), 0.0f, 0.985f,
                      nl.nav_x + nl.nav_w * 0.5f, nl.nav_y + nl.nav_h * 0.5f);
     if (nav_a.visible) {
       fill_rrect(nl.nav_x, nl.nav_y, nl.nav_w, nl.nav_h, sc(14.0f), g_br_stm_panel);
       stroke_rrect(nl.nav_x, nl.nav_y, nl.nav_w, nl.nav_h, sc(14.0f), g_br_stm_border, sc(1.0f));
       const wchar_t* labels[UI_TAB_COUNT] = {
-          L"HOME", L"LIBRARY", L"STEAM", L"EPIC", L"JSON", L"TOOLS", L"SETTINGS"};
+          L"INÍCIO", L"BIBLIOTECA", L"STEAM", L"EPIC", L"CATÁLOGOS JSON", L"FERRAMENTAS", L"CONFIGURAÇÕES"};
       const float row_h = nl.tab_w;
       const float selected_y = nl.nav_y + g_nav_pill_pos * row_h;
       const float glow_x = nl.nav_x + sx(5.0f);
@@ -1586,7 +1587,7 @@ struct dashboard_box {
 };
 
 struct shelf_layout {
-  const float margin = sx(48);
+  const float margin = sx(300);
   const float width = g_w - margin - sx(48);
   const float tile_w = (width - sx(48)) / 4;
   // Console-first Home: primary actions stay in a single horizontal command row.
@@ -1603,14 +1604,14 @@ struct shelf_layout {
 
 // Shared by the renderer, hover preview and pointer activation, including mid-scroll.
 struct library_tiles {
-  static constexpr int cols = 4;
+  static constexpr int cols = 3;
   const float width = (g_w - sx(96)) * .75f - sx(16);
   const float pad = sx(18), gap = sx(16);
   const float x = g_w - sx(48) - width + pad;
   const float y = sy(304) + gap + pad;
   const float bottom = g_h - sy(54);
   const float w = (width - 2 * pad - (cols - 1) * gap) / cols;
-  const float h = w / 1.92f;
+  const float h = w / 1.48f;
   const int rows = std::max(1, int((bottom - y - pad + gap) / (h + gap)));
   const int target = std::max(0, g_selected / cols - rows + 1);
   const float offset = motion::enabled(motion::scrolling)
@@ -1793,8 +1794,8 @@ void draw_home_screen() {
     }
   }
 
-  const float content_x = sx(48.0f);
-  const float content_w = g_w - sx(96.0f);
+  const float content_x = l.margin;
+  const float content_w = l.width;
   const float heading_y = sy(452.0f);
   motion_heading(content_x, heading_y, sx(520.0f), sy(34.0f),
                  total ? L"Your library" : L"Start your library");
@@ -1856,7 +1857,7 @@ void draw_home_screen() {
 // SCREEN 2: LIBRARY (2-Pane Inspector + 4-Column Cover Art Grid)
 // ============================================================================
 void draw_library_screen() {
-  const float pad_x = sx(48.0f);
+  const float pad_x = sx(292.0f);
   const float top_y = sy(108.0f);
   const float full_w = g_w - pad_x - sx(48.0f);
   const float full_h = g_h - top_y - sy(54.0f);
@@ -1896,8 +1897,8 @@ void draw_library_screen() {
   text_out_line(g_f_small, pad_x + sx(30), top_y + sy(190), left_w - sx(52),
                 sy(30), L"Add games", g_br_dim);
   constexpr const wchar_t* add_actions[] = {
-      L"Scan USB drives", L"Choose a folder", L"Transfer over LAN", L"Open Steam"};
-  constexpr int source_icons[] = {8, 14, 15, 0};
+      L"Scan USB drives", L"Choose a folder", L"Transfer over LAN", L"JSON Catalogs"};
+  constexpr int source_icons[] = {8, 14, 15, 11};
   for (int i = 0; i < 4; ++i) {
     const float x = pad_x + sx(18.0f);
     const float y = top_y + sy(226.0f + i * 44.0f);
@@ -2198,7 +2199,7 @@ void draw_library_screen() {
     text_out_line(g_f_hero_md, right_x + sx(28), top_y + sy(40), right_w - sx(56),
                   sy(54), L"Add your first game", g_br_white);
     text_out_line(g_f_body, right_x + sx(28), top_y + sy(108), right_w - sx(56),
-                  sy(34), L"Connect a USB drive, transfer over LAN or open Steam.", g_br_sub);
+                  sy(34), L"Browse your JSON catalog, select a game cover and launch when supported.", g_br_sub);
   }
 
   const library_tiles tiles;
@@ -6088,42 +6089,13 @@ ui_click ui_hit_test(int x, int y) {
   const float full_w = cols.full_w;
 
   if (g_screen == UI_SHELF) {
-    const float home_x = sx(48.0f);
-    const float home_w = g_w - sx(96.0f);
-    const float home_heading_y = sy(452.0f);
-    const dashboard_box home_search{g_w - sx(48.0f) - sx(220.0f),
-                                    home_heading_y + sy(1.0f), sx(220.0f), sy(38.0f)};
-    if (hits(home_search.x, home_search.y, home_search.w, home_search.h)) {
-      open_steam_panel(steam_search_row);
-      return {ui_click_type::tab, UI_STEAM};
-    }
-    const auto featured = home_discovery_items();
-    const float card_gap_x = sx(14.0f), card_gap_y = sy(12.0f);
-    const float card_w = (home_w - 3.0f * card_gap_x) / 4.0f;
-    const float card_h = sy(94.0f);
-    const float cards_y = sy(500.0f);
-    for (int i = 0; i < static_cast<int>(featured.size()) && i < 12; ++i) {
-      const int col = i % 4, row = i / 4;
-      const float cx = home_x + col * (card_w + card_gap_x);
-      const float cy = cards_y + row * (card_h + card_gap_y);
-      if (hits(cx, cy, card_w, card_h)) {
-        g_steam_panel = steam_panel::none;
-        g_steam_focus = steam_focus_zone::content;
-        g_steam_section = steam_section::store;
-        g_store_row = i;
-        auto item = featured[i];
-        sync_store_item_with_library(item);
-        open_steam_detail_from_store(item);
-        return {ui_click_type::tab, UI_STEAM};
-      }
-    }
     const shelf_layout l;
     auto inside = [&](dashboard_box b) { return hits(b.x,b.y,b.w,b.h); };
     if (inside(l.library)) return {ui_click_type::tab, UI_LIBRARY};
     if (inside(l.storage)) return {ui_click_type::open_transfer, 0};
     if (inside(l.transfer)) return {ui_click_type::rescan_usb, 0};
     if (inside(l.play))
-      return g_games.empty() ? ui_click{ui_click_type::tab, UI_STEAM}
+      return g_games.empty() ? ui_click{ui_click_type::tab, UI_JSON}
                              : ui_click{ui_click_type::play, g_selected};
     if (!g_games.empty() && inside(l.executables)) return {ui_click_type::cycle_exe, g_selected};
     const int tile = shelf_tile_at(l, float(x), float(y));
@@ -6149,7 +6121,7 @@ ui_click ui_hit_test(int x, int y) {
     if (hits(pad_x + sx(18.0f), top_y + sy(314.0f), left_w - sx(36.0f), sy(36.0f)))
       return {ui_click_type::tab, UI_TOOLS};
     if (hits(pad_x + sx(18.0f), top_y + sy(358.0f), left_w - sx(36.0f), sy(36.0f)))
-      return {ui_click_type::tab, UI_STEAM};
+      return {ui_click_type::tab, UI_JSON};
 
     const float insp_h = sy(196.0f);
     const float by = top_y + insp_h - sy(58.0f);
