@@ -1697,9 +1697,8 @@ std::vector<steam_store_item> home_discovery_items() {
 }
 
 void draw_home_screen() {
-  // Home discovery reuses the same public Steam Store feed as the Steam tab.
-  // Fetching is asynchronous and cached by ensure_store_category_loaded().
-  ensure_store_category_loaded(0, false);
+  // JSON-first Home: the installed library is the source of truth.
+  // No Steam Store requests or remote discovery are started from this screen.
   shade_shelf();
   const shelf_layout l;
   const float x = l.margin;
@@ -1708,8 +1707,7 @@ void draw_home_screen() {
   const auto* game = shown >= 0 && shown < total ? &g_games[shown] : nullptr;
   const float t = std::min(g_intro_t, g_tab_t);
 
-  // Steam Deck / Big Picture hero: artwork is full-bleed on the right,
-  // while title and actions remain left-aligned and controller-readable.
+  // Full-bleed selected-game artwork with a readable left-side information rail.
   if (game) {
     ID2D1Bitmap* hero = get_hero_bitmap(game->key_utf8);
     if (!hero) hero = get_cover_bitmap(game->key_utf8);
@@ -1722,8 +1720,7 @@ void draw_home_screen() {
           {0.0f, D2D1::ColorF(0.035f, 0.012f, 0.075f, 0.99f)},
           {0.48f, D2D1::ColorF(0.035f, 0.012f, 0.075f, 0.72f)},
           {1.0f, D2D1::ColorF(0.035f, 0.012f, 0.075f, 0.06f)}};
-      if (auto* b = position_gradient(g_ambient_scrim, fade,
-                                      {hx, hy}, {hx + hw, hy}))
+      if (auto* b = position_gradient(g_ambient_scrim, fade, {hx, hy}, {hx + hw, hy}))
         g_ctx->FillRectangle(D2D1::RectF(hx, hy, hx + hw, hy + hh), b);
     }
   }
@@ -1732,7 +1729,7 @@ void draw_home_screen() {
     anim_scope reveal(t, 0.0f, 0.28f, 0, sy(12));
     if (reveal.visible) {
       text_out_line(g_f_small, x, sy(116), sx(520), sy(24),
-                    L"XPLAY OS  /  GAMING MODE", g_br_stm_blue_hi,
+                    L"XPLAY OS  /  YOUR GAME SPACE", g_br_stm_blue_hi,
                     DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
       if (game) {
         const std::wstring title = game->name;
@@ -1758,12 +1755,11 @@ void draw_home_screen() {
                       L"Your games. Your console.", g_br_white,
                       DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
         text_out_line(g_f_body, x, sy(246), sx(560), sy(52),
-                      L"Your XPLAY OS library is ready. Add games from your files or browse Steam.",
+                      L"Import a JSON catalog to build your library.",
                       g_br_sub, DWRITE_TEXT_ALIGNMENT_LEADING,
                       DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
       }
 
-      // Live values only: never invent storage capacity or installed games.
       wchar_t used[72]{}, free_space[72]{};
       if (g_storage_total_gb > .1) {
         swprintf(used, 72, L"%.1f GB USED", g_storage_used_gb);
@@ -1771,10 +1767,9 @@ void draw_home_screen() {
                  std::max(0.0, g_storage_total_gb - g_storage_used_gb));
       } else {
         wcscpy(used, L"STORAGE UNAVAILABLE");
-        wcscpy(free_space, L"");
       }
       const std::wstring count = std::to_wstring(total) +
-          (total == 1 ? L" INSTALLED GAME" : L" INSTALLED GAMES");
+          (total == 1 ? L" GAME IN LIBRARY" : L" GAMES IN LIBRARY");
       text_out_line(g_f_small, x, sy(338), sx(260), sy(24), count.c_str(),
                     g_br_white, DWRITE_TEXT_ALIGNMENT_LEADING,
                     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
@@ -1792,98 +1787,65 @@ void draw_home_screen() {
             g_br_xbox_a, true);
         draw_shelf_action(l.executables, L'X', L"Switch exe", g_br_xbox_x, false);
       } else {
-        draw_shelf_action(l.play, L'A', L"Open Steam", g_br_xbox_a, true);
+        draw_shelf_action(l.play, L'A', L"Open JSON catalogs", g_br_xbox_a, true);
       }
-      draw_shelf_action(l.transfer, L'Y', L"Scan USBs", g_br_xbox_y, false);
+      draw_shelf_action(l.transfer, L'Y', L"Scan storage", g_br_xbox_y, false);
     }
-  }
-
-  // Home is a real discovery catalogue: merge Steam featured, top-selling
-  // and new-release feeds, deduplicated by app id. Store requests stay async.
-  std::vector<steam_store_item> discovery = home_discovery_items();
-  bool discovery_loading = false;
-  {
-    std::lock_guard<std::mutex> lock(g_store_mu);
-    for (int category = 0; category < 3; ++category)
-      discovery_loading = discovery_loading || g_store_cats[category].loading ||
-                          !g_store_cats[category].loaded;
   }
 
   const float content_x = sx(48.0f);
   const float content_w = g_w - sx(96.0f);
   const float heading_y = sy(452.0f);
-  text_out_line(g_f_h2, content_x, heading_y, sx(520.0f), sy(34.0f),
-                L"Discover games", g_br_white,
-                DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
-  text_out_line(g_f_small, content_x + sx(250.0f), heading_y, sx(480.0f), sy(34.0f),
-                L"STEAM STORE  /  FEATURED  /  POPULAR", g_br_stm_blue_hi,
-                DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
-
-  const dashboard_box search_box{g_w - sx(48.0f) - sx(220.0f),
-                                 heading_y + sy(1.0f), sx(220.0f), sy(38.0f)};
-  fill_rrect(search_box.x, search_box.y, search_box.w, search_box.h, sc(10.0f), g_br_stm_panel_hi);
-  stroke_rrect(search_box.x, search_box.y, search_box.w, search_box.h, sc(10.0f), g_br_stm_blue_hi, sc(1.4f));
-  draw_section_icon(4, search_box.x + sx(22.0f), search_box.y + search_box.h * .5f,
-                    g_br_stm_blue_hi, 18.0f);
-  text_out_line(g_f_nav, search_box.x + sx(42.0f), search_box.y,
-                search_box.w - sx(54.0f), search_box.h, L"Search games",
-                g_br_stm_white, DWRITE_TEXT_ALIGNMENT_CENTER,
+  motion_heading(content_x, heading_y, sx(520.0f), sy(34.0f),
+                 total ? L"Your library" : L"Start your library");
+  text_out_line(g_f_small, content_x + sx(270.0f), heading_y, sx(500.0f), sy(34.0f),
+                total ? L"SELECT A COVER  /  A TO PLAY" : L"JSON CATALOGS  /  LOCAL LIBRARY",
+                g_br_stm_blue_hi, DWRITE_TEXT_ALIGNMENT_LEADING,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
 
-  const int discover_cols = 4;
-  const float card_gap_x = sx(14.0f), card_gap_y = sy(12.0f);
-  const float card_w = (content_w - (discover_cols - 1) * card_gap_x) / discover_cols;
-  const float card_h = sy(94.0f);
-  const float cards_y = sy(500.0f);
-  if (discovery.empty()) {
-    const wchar_t* message = discovery_loading ? L"Loading games from Steam..." : L"Steam discovery is unavailable right now";
-    text_out_line(g_f_body, content_x, cards_y, content_w, sy(48.0f), message,
-                  g_br_sub, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
-  }
-  for (int i = 0; i < static_cast<int>(discovery.size()) && i < 12; ++i) {
-    const auto& item = discovery[i];
-    const int col = i % discover_cols, row = i / discover_cols;
-    const float cx = content_x + col * (card_w + card_gap_x);
-    const float cy = cards_y + row * (card_h + card_gap_y);
-    const bool hot = ptr_in(cx, cy, card_w, card_h);
-    fill_rrect(cx, cy, card_w, card_h, sc(11.0f), hot ? g_br_stm_panel_hi : g_br_stm_panel);
-    stroke_rrect(cx, cy, card_w, card_h, sc(11.0f), hot ? g_br_stm_blue_hi : g_br_stm_border, sc(hot ? 2.0f : 1.0f));
-    queue_steam_item_art(item.app_id, item.title, {}, false);
-    const float art_x = cx + sx(6.0f), art_y = cy + sy(6.0f);
-    const float art_w = sx(132.0f), art_h = card_h - sy(12.0f);
-    ID2D1Bitmap* art = get_cover_bitmap("steam_" + std::to_string(item.app_id));
-    if (art) draw_clipped_cover(art, art_x, art_y, art_w, art_h, sc(7.0f), 1.0f, false);
-    else fill_rrect(art_x, art_y, art_w, art_h, sc(7.0f), g_br_stm_track);
-    const float tx = art_x + art_w + sx(12.0f);
-    const float tw = std::max(sx(48.0f), cx + card_w - tx - sx(10.0f));
-    const std::wstring title = utf8_to_wstring(item.title);
-    text_out_line(g_f_nav, tx, cy + sy(12.0f), tw, sy(38.0f), title.c_str(),
-                  g_br_stm_white, DWRITE_TEXT_ALIGNMENT_LEADING,
-                  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
-    const std::wstring price = utf8_to_wstring(item.price_str.empty() ? "View on Steam" : item.price_str);
-    text_out_line(g_f_small, tx, cy + sy(52.0f), tw, sy(26.0f), price.c_str(),
-                  item.discounted ? g_br_stm_green_txt : g_br_stm_blue_hi,
+  const int first = l.start(total);
+  for (int slot = 0; slot < 4 && first + slot < total; ++slot) {
+    const int index = first + slot;
+    const auto& item = g_games[index];
+    const auto card = l.tile(slot);
+    const bool selected = index == shown;
+    const bool hot = card.hover();
+    fill_rrect(card.x, card.y, card.w, card.h, sc(12.0f),
+               selected || hot ? g_br_stm_panel_hi : g_br_stm_panel);
+    if (auto* art = get_cover_bitmap(item.key_utf8)) {
+      draw_clipped_cover(art, card.x + sx(5), card.y + sy(5),
+                         card.w - sx(10), card.h - sy(10), sc(9), 1.0f, false);
+      const D2D1_GRADIENT_STOP shade[] = {
+          {0.0f, D2D1::ColorF(0.02f,0.025f,0.04f,0.0f)},
+          {0.55f, D2D1::ColorF(0.02f,0.025f,0.04f,0.12f)},
+          {1.0f, D2D1::ColorF(0.02f,0.025f,0.04f,0.94f)}};
+      if (auto* b = position_gradient(g_ambient_scrim, shade,
+              {card.x, card.y + card.h * .38f}, {card.x, card.y + card.h}))
+        g_ctx->FillRectangle(D2D1::RectF(card.x, card.y, card.x + card.w, card.y + card.h), b);
+    } else {
+      fill_rrect(card.x + sx(5), card.y + sy(5), card.w - sx(10),
+                 card.h - sy(10), sc(9), g_br_stm_track);
+    }
+    stroke_rrect(card.x, card.y, card.w, card.h, sc(12),
+                 selected ? g_br_stm_blue_hi : (hot ? g_br_white : g_br_stm_border),
+                 sc(selected ? 2.6f : 1.0f));
+    text_out_line(g_f_nav, card.x + sx(13), card.y + card.h - sy(48),
+                  card.w - sx(26), sy(34), item.name.c_str(), g_br_stm_white,
                   DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+    if (selected && g_controller_active)
+      draw_xbox_btn(card.x + card.w - sx(22), card.y + sy(20), sc(11), L'A', g_br_xbox_a, true);
   }
 
-  // Keep the user's installed games visible as a compact row beneath discovery.
-  const float installed_y = sy(824.0f);
-  motion_heading(content_x, installed_y, sx(520.0f), sy(30.0f),
-                 total ? L"Your installed games" : L"Your library");
-  const int installed_count = std::min(6, total);
-  const float installed_gap = sx(12.0f);
-  const float installed_w = (content_w - (installed_count > 0 ? (installed_count - 1) * installed_gap : 0)) /
-                            std::max(1, installed_count);
-  for (int i = 0; i < installed_count; ++i) {
-    const auto& installed = g_games[i];
-    const float cx = content_x + i * (installed_w + installed_gap);
-    const float cy = installed_y + sy(38.0f);
-    fill_rrect(cx, cy, installed_w, sy(62.0f), sc(8.0f), g_br_glass2);
-    if (auto* art = get_cover_bitmap(installed.key_utf8))
-      draw_clipped_cover(art, cx + sx(4.0f), cy + sy(4.0f), sx(76.0f), sy(54.0f), sc(5.0f), 1.0f, false);
-    text_out_line(g_f_small, cx + sx(88.0f), cy, installed_w - sx(96.0f), sy(62.0f),
-                  installed.name.c_str(), g_br_white, DWRITE_TEXT_ALIGNMENT_LEADING,
-                  DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+  if (!total) {
+    const dashboard_box empty{content_x, sy(510), content_w, sy(194)};
+    fill_rrect(empty.x, empty.y, empty.w, empty.h, sc(14), g_br_stm_panel);
+    stroke_rrect(empty.x, empty.y, empty.w, empty.h, sc(14), g_br_stm_border, sc(1.2f));
+    text_out_line(g_f_h2, empty.x + sx(28), empty.y + sy(34), empty.w - sx(56), sy(42),
+                  L"Your library starts with a JSON catalog",
+                  g_br_white, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
+    text_out_line(g_f_body, empty.x + sx(28), empty.y + sy(88), empty.w - sx(56), sy(52),
+                  L"Open JSON Catalogs to import your game list. Your catalog stays local to XPLAY OS.",
+                  g_br_sub, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, true);
   }
 
   if (!launch_failure_card_on_screen()) {
