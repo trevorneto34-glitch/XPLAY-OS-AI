@@ -1,6 +1,7 @@
 // Drawing and hit testing share the same design-space geometry.
 constexpr float panel_x = 844, panel_y = 116, panel_w = 550, tab_y = 199, row_y = 259, row_h = 48;
 void draw_motion_panel() {
+  const auto style = dashboard_preferences_get();
   auto& ed = motion::editor;
   // A live view of the actual Home cards occupies the left side of the preview.
   {
