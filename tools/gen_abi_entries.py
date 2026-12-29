@@ -381,6 +381,36 @@ def headers_for(mod: str) -> list[str]:
 # is auditable instead of guessed.  (module-independent: these names belong to
 # one API each.)
 PINNED: dict[str, tuple[str, int, int, str]] = {
+    # run385: TLOU/Wallpaper named surface (Win32 headers, WINAPI stdcall;
+    # mask = pointer-arg bits for the x86 trap dispatcher).
+    "LocalLock": ("stdcall", 1, 0, "winbase.h LocalLock(HLOCAL)"),
+    "LocalUnlock": ("stdcall", 1, 0, "winbase.h LocalUnlock(HLOCAL)"),
+    "LocalFlags": ("stdcall", 1, 0, "winbase.h LocalFlags(HLOCAL)"),
+    "LocalHandle": ("stdcall", 1, 0, "winbase.h LocalHandle(LPCVOID)"),
+    "GetProfileIntW": ("stdcall", 3, 0x3, "winbase.h GetProfileIntW(LPCWSTR,LPCWSTR,INT)"),
+    "GetThreadUILanguage": ("stdcall", 0, 0, "winnls.h GetThreadUILanguage(void)"),
+    "SetThreadUILanguage": ("stdcall", 1, 0, "winnls.h SetThreadUILanguage(LANGID)"),
+    "DiscardVirtualMemory": ("stdcall", 3, 0x1, "memoryapi.h DiscardVirtualMemory(PVOID,SIZE_T,ULONG)"),
+    "IsTextUnicode": ("stdcall", 3, 0x5, "winbase.h IsTextUnicode(CONST VOID*,int,LPINT)"),
+    "SetMapperFlags": ("stdcall", 2, 0, "wingdi.h SetMapperFlags(HDC,DWORD)"),
+    "SetTextJustification": ("stdcall", 3, 0, "wingdi.h SetTextJustification(HDC,int,int)"),
+    "SetColorAdjustment": ("stdcall", 2, 0x2, "wingdi.h SetColorAdjustment(HDC,CONST COLORADJUSTMENT*)"),
+    "GetColorAdjustment": ("stdcall", 2, 0x2, "wingdi.h GetColorAdjustment(HDC,LPCOLORADJUSTMENT)"),
+    "DrawFrameControl": ("stdcall", 4, 0x2, "winuser.h DrawFrameControl(HDC,LPRECT,UINT,UINT)"),
+    "DrawStateA": ("stdcall", 10, 0x8, "winuser.h DrawStateA(HDC,HBRUSH,DRAWSTATEPROC,LPARAM,WPARAM,int,int,int,int,UINT)"),
+    "DrawStateW": ("stdcall", 10, 0x8, "winuser.h DrawStateW(HDC,HBRUSH,DRAWSTATEPROC,LPARAM,WPARAM,int,int,int,int,UINT)"),
+    "GrayStringA": ("stdcall", 9, 0x8, "winuser.h GrayStringA(HDC,HBRUSH,GRAYSTRINGPROC,LPARAM,int,int,int,int,int)"),
+    "GrayStringW": ("stdcall", 9, 0x8, "winuser.h GrayStringW(HDC,HBRUSH,GRAYSTRINGPROC,LPARAM,int,int,int,int,int)"),
+    "DuplicateIcon": ("stdcall", 2, 0, "winuser.h DuplicateIcon(HINSTANCE,HICON)"),
+    "CryptVerifyMessageSignature": ("stdcall", 7, 0x75, "wincrypt.h CryptVerifyMessageSignature(PCRYPT_VERIFY_MESSAGE_PARA,DWORD,const BYTE*,DWORD,BYTE*,DWORD*,PCCERT_CONTEXT*)"),
+    "CryptMsgGetParam": ("stdcall", 5, 0x18, "wincrypt.h CryptMsgGetParam(HCRYPTMSG,DWORD,DWORD,void*,DWORD*)"),
+    "CryptGetMessageCertificates": ("stdcall", 5, 0x8, "wincrypt.h CryptGetMessageCertificates(DWORD,HCRYPTPROV,DWORD,const BYTE*,DWORD)"),
+    "CM_Get_Device_ID_List_SizeA": ("stdcall", 3, 0x3, "cfgmgr32.h CM_Get_Device_ID_List_SizeA(PULONG,PCSTR,ULONG)"),
+    "CM_Get_Device_ID_List_SizeW": ("stdcall", 3, 0x3, "cfgmgr32.h CM_Get_Device_ID_List_SizeW(PULONG,PCWSTR,ULONG)"),
+    "CM_Get_Device_ID_ListA": ("stdcall", 4, 0x3, "cfgmgr32.h CM_Get_Device_ID_ListA(PCSTR,PZZSTR,ULONG,ULONG)"),
+    "CM_Get_Device_ID_ListW": ("stdcall", 4, 0x3, "cfgmgr32.h CM_Get_Device_ID_ListW(PCWSTR,PZZWSTR,ULONG,ULONG)"),
+    "SetupGetInfDriverStoreLocationA": ("stdcall", 6, 0x2F, "setupapi.h SetupGetInfDriverStoreLocationA(PCSTR,PSP_ALTPLATFORM_INFO,PCSTR,PSTR,DWORD,PDWORD)"),
+    "SetupGetInfDriverStoreLocationW": ("stdcall", 6, 0x2F, "setupapi.h SetupGetInfDriverStoreLocationW(PCWSTR,PSP_ALTPLATFORM_INFO,PCWSTR,PWSTR,DWORD,PDWORD)"),
     # run82: ICU ustring (unicode/ustring.h, U_EXPORT2 = __cdecl on Windows)
     # + IMM32 context verbs (Windows SDK imm.h, WINAPI = __stdcall).
     "u_strlen": ("cdecl", 1, 0, "ICU unicode/ustring.h u_strlen(const UChar*)"),
@@ -397,6 +427,35 @@ PINNED: dict[str, tuple[str, int, int, str]] = {
     "u_memset": ("cdecl", 3, 0, "ICU unicode/ustring.h u_memset(UChar*, UChar, int32_t)"),
     "u_memcmp": ("cdecl", 3, 0, "ICU unicode/ustring.h u_memcmp(const UChar*, const UChar*, int32_t)"),
     "u_memchr": ("cdecl", 3, 0, "ICU unicode/ustring.h u_memchr(const UChar*, UChar, int32_t)"),
+    # run412: ICU calendar/enumeration (unicode/ucal.h, unicode/uenum.h,
+    # U_EXPORT2 = __cdecl; slots = 32-bit stack dwords, double = 2 slots,
+    # mask = pointer-arg slot bits).
+    "ucal_open": ("cdecl", 5, 0x15, "ICU unicode/ucal.h ucal_open(const UChar*, int32_t, const char*, UCalendarType, UErrorCode*)"),
+    "ucal_close": ("cdecl", 1, 0x1, "ICU unicode/ucal.h ucal_close(UCalendar*)"),
+    "ucal_setMillis": ("cdecl", 4, 0x9, "ICU unicode/ucal.h ucal_setMillis(UCalendar*, UDate, UErrorCode*)"),
+    "ucal_getMillis": ("cdecl", 2, 0x3, "ICU unicode/ucal.h ucal_getMillis(const UCalendar*, UErrorCode*)"),
+    "ucal_get": ("cdecl", 3, 0x5, "ICU unicode/ucal.h ucal_get(const UCalendar*, UCalendarDateFields, UErrorCode*)"),
+    "ucal_inDaylightTime": ("cdecl", 2, 0x3, "ICU unicode/ucal.h ucal_inDaylightTime(const UCalendar*, UErrorCode*)"),
+    "ucal_getTimeZoneDisplayName": ("cdecl", 6, 0x2D, "ICU unicode/ucal.h ucal_getTimeZoneDisplayName(const UCalendar*, UCalendarDisplayNameType, const char*, UChar*, int32_t, UErrorCode*)"),
+    "ucal_getTZDataVersion": ("cdecl", 1, 0x1, "ICU unicode/ucal.h ucal_getTZDataVersion(UErrorCode*)"),
+    "ucal_getDefaultTimeZone": ("cdecl", 3, 0x5, "ICU unicode/ucal.h ucal_getDefaultTimeZone(UChar*, int32_t, UErrorCode*)"),
+    "ucal_getCanonicalTimeZoneID": ("cdecl", 6, 0x35, "ICU unicode/ucal.h ucal_getCanonicalTimeZoneID(const UChar*, int32_t, UChar*, int32_t, UBool*, UErrorCode*)"),
+    "ucal_getTimeZoneTransitionDate": ("cdecl", 4, 0xD, "ICU unicode/ucal.h ucal_getTimeZoneTransitionDate(const UCalendar*, UTimeZoneTransitionType, UBool*, UErrorCode*)"),
+    "ucal_openTimeZoneIDEnumeration": ("cdecl", 4, 0xE, "ICU unicode/ucal.h ucal_openTimeZoneIDEnumeration(USystemTimeZoneType, const char*, const int32_t*, UErrorCode*)"),
+    "uenum_close": ("cdecl", 1, 0x1, "ICU unicode/uenum.h uenum_close(UEnumeration*)"),
+    "uenum_count": ("cdecl", 2, 0x3, "ICU unicode/uenum.h uenum_count(UEnumeration*, UErrorCode*)"),
+    "uenum_unext": ("cdecl", 3, 0x7, "ICU unicode/uenum.h uenum_unext(UEnumeration*, int32_t*, UErrorCode*)"),
+    "uenum_next": ("cdecl", 3, 0x7, "ICU unicode/uenum.h uenum_next(UEnumeration*, int32_t*, UErrorCode*)"),
+    "uenum_reset": ("cdecl", 2, 0x3, "ICU unicode/uenum.h uenum_reset(UEnumeration*, UErrorCode*)"),
+    # run412: qwave QoS (Windows SDK qos2.h, WINAPI = __stdcall) +
+    # MFCreateMFByteStreamOnStream (mfapi.h, WINAPI = __stdcall).
+    "QOSCreateHandle": ("stdcall", 2, 0x3, "Windows SDK qos2.h QOSCreateHandle(PQOS_VERSION, PHANDLE)"),
+    "QOSAddSocketToFlow": ("stdcall", 6, 0x35, "Windows SDK qos2.h QOSAddSocketToFlow(HANDLE, SOCKET, PSOCKADDR, QOS_TRAFFIC_TYPE, DWORD, PQOS_FLOWID)"),
+    "QOSRemoveSocketFromFlow": ("stdcall", 4, 0x1, "Windows SDK qos2.h QOSRemoveSocketFromFlow(HANDLE, SOCKET, QOS_FLOWID, DWORD)"),
+    "QOSCloseHandle": ("stdcall", 1, 0x1, "Windows SDK qos2.h QOSCloseHandle(HANDLE)"),
+    "QOSSetFlow": ("stdcall", 7, 0x51, "Windows SDK qos2.h QOSSetFlow(HANDLE, QOS_FLOWID, QOS_SET_FLOW, ULONG, PVOID, DWORD, LPOVERLAPPED)"),
+    "QOSQueryFlow": ("stdcall", 7, 0x59, "Windows SDK qos2.h QOSQueryFlow(HANDLE, QOS_FLOWID, QOS_QUERY_FLOW, PULONG, PVOID, DWORD, LPOVERLAPPED)"),
+    "MFCreateMFByteStreamOnStream": ("stdcall", 2, 0x3, "Windows SDK mfapi.h MFCreateMFByteStreamOnStream(IStream*, IMFByteStream**)"),
     "ImmCreateContext": ("stdcall", 0, 0, "Windows SDK imm.h ImmCreateContext(void)"),
     "ConvertIpv4MaskToLength": ("stdcall", 2, 0, "Windows SDK netioapi.h NETIOAPI_API ConvertIpv4MaskToLength(ULONG Mask, PUCHAR MaskLength)"),
     "ImmDestroyContext": ("stdcall", 1, 0, "Windows SDK imm.h ImmDestroyContext(HIMC)"),
@@ -524,6 +583,9 @@ PINNED_MOD: dict[tuple[str, str], tuple[str, int, int, str]] = {
             ("D3DXVec4Normalize", 2),
         )
     },
+    ("ntdll", "VerSetConditionMask"): (
+        "stdcall", 4, 1,
+        "winnt.h VerSetConditionMask(ULONGLONG, DWORD, BYTE)"),
     ("kernel32", "ClearCommBreak"): (
         "stdcall", 1, 0, "winbase.h ClearCommBreak(HANDLE)"),
     ("kernel32", "SetCommBreak"): (
@@ -591,6 +653,8 @@ PINNED_MOD: dict[tuple[str, str], tuple[str, int, int, str]] = {
     ("odbc32", "#271"): ("stdcall", 8, 0, "wine odbc32.spec SQLDrivers"),
     ("odbc32", "#273"): ("stdcall", 5, 0, "wine odbc32.spec SQLSetDescField"),
     ("odbc32", "#276"): ("stdcall", 4, 0, "wine odbc32.spec SQLSetStmtAttr"),
+    ("user32", "CreateIcon"): (
+        "stdcall", 7, 0x60, "winuser.h CreateIcon(HINSTANCE,int,int,BYTE,BYTE,const BYTE*,const BYTE*)"),
     ("imagehlp", "ImageEnumerateCertificates"): (
         "stdcall", 5, 0, "imagehlp.h ImageEnumerateCertificates(HANDLE, WORD, PDWORD, PDWORD, DWORD)"),
     ("imagehlp", "ImageGetCertificateHeader"): (

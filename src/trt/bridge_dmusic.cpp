@@ -64,8 +64,10 @@
 #include <thread>
 #include <vector>
 
-#if !defined(_WIN32)
+#ifndef _WIN32
 #include <dirent.h>
+#else
+#include <windows.h>
 #endif
 #include <stdio.h>
 #include <string.h>
@@ -3282,24 +3284,11 @@ int TRT_GUEST_ABI loader_set_search_directory(DmObj* self, const void*,
 int TRT_GUEST_ABI loader_scan_directory(DmObj* self, const void* clsid,
                                         const u16* extension,
                                         const u16* scan_file) {
-#if defined(_WIN32)
-  // The UWP AppContainer toolchain does not provide POSIX dirent.h.
-  // Keep explicit filename loading and the in-memory loader cache available;
-  // directory enumeration is reported as unsupported rather than preventing
-  // the entire UWP host from compiling.
-  (void)self;
-  (void)clsid;
-  (void)extension;
-  (void)scan_file;
-  return score_unsupported(
-      "IDirectMusicLoader8::ScanDirectory (directory enumeration unavailable "
-      "in the UWP host; load a known filename with GetObject)");
-#else
   std::string ext = extension ? lower_str(wide_to_ascii(extension, 64)) : "";
   if (!ext.empty() && ext[0] == '*') ext = ext.substr(1);
   if (!ext.empty() && ext[0] != '.') ext = "." + ext;
   // Resolve the search directory to a host directory through the VFS.
-  std::string dir = self->search_dir.empty() ? "C:\\\\" : self->search_dir;
+  std::string dir = self->search_dir.empty() ? "C:\\" : self->search_dir;
   std::vector<u16> wide(dir.size() + 2);
   for (size_t i = 0; i < dir.size(); ++i) wide[i] = (u16)(u8)dir[i];
   wide[dir.size()] = 0;
@@ -3307,15 +3296,31 @@ int TRT_GUEST_ABI loader_scan_directory(DmObj* self, const void* clsid,
   std::string host_dir = dir;
   if (trt_vfs_resolve_utf16_rw(wide.data(), 0, host, sizeof(host)) == 0)
     host_dir = host;
+  int found = 0;
+#ifdef _WIN32
+  std::string pattern = host_dir;
+  if (!pattern.empty() && pattern.back() != '\\' && pattern.back() != '/')
+    pattern += '\\';
+  pattern += '*';
+  WIN32_FIND_DATAA fd{};
+  HANDLE h = FindFirstFileA(pattern.c_str(), &fd);
+  if (h == INVALID_HANDLE_VALUE) {
+    log_line("trt: DirectMusic ScanDirectory cannot open " + dir +
+             " -> E_FAIL");
+    return E_FAIL_;
+  }
+  do {
+    std::string name = fd.cFileName;
+#else
   DIR* d = opendir(host_dir.c_str());
   if (!d) {
     log_line("trt: DirectMusic ScanDirectory cannot open " + dir +
              " -> E_FAIL");
     return E_FAIL_;
   }
-  int found = 0;
   while (dirent* ent = readdir(d)) {
     std::string name = ent->d_name;
+#endif
     if (name == "." || name == "..") continue;
     if (!ext.empty()) {
       std::string low = lower_str(name);
@@ -3326,11 +3331,15 @@ int TRT_GUEST_ABI loader_scan_directory(DmObj* self, const void* clsid,
     loader_cache_store(self, name, join_guest_path(dir, name), clsid,
                        nullptr, nullptr);
     ++found;
+#ifdef _WIN32
+  } while (FindNextFileA(h, &fd));
+  FindClose(h);
+#else
   }
   closedir(d);
+#endif
   (void)scan_file;  // scan-file persistence not implemented; cache is live
   return found ? S_OK_ : S_FALSE_;
-#endif
 }
 int TRT_GUEST_ABI loader_cache_object(DmObj* self, void* object) {
   DmObj* obj = validate_any(object);

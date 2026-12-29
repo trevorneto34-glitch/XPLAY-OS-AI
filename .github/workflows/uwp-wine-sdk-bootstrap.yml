@@ -2,7 +2,9 @@ name: UWP Wine and SDK bootstrap
 
 on:
   push:
-    branches: [integration/xplay-os-shell]
+    branches: [integration/xplay-os-shell, recovery/xplay-unified-20261226, xplay-os-functional-base-port-20261227]
+  pull_request:
+    branches: [integration/xplay-os-shell, backup/pre-tiramisu-0712-20261225]
   workflow_dispatch:
 
 permissions:
@@ -180,10 +182,15 @@ jobs:
 
       - name: Build offline guest executable required by MSIX package
         shell: bash
+        env:
+          TRT_SKIP_LAVAPIPE_TFX: "0"
+          TRT_DEBUG_LAVAPIPE_TFX: "1"
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y clang-19 llvm-19 lld-19 libvulkan-dev libvulkan1 mesa-vulkan-drivers gdb
+          sudo apt-get install -y clang-19 llvm-19 lld-19 glslang-tools libvulkan-dev libvulkan1 mesa-vulkan-drivers gdb
+          command -v glslangValidator
+          glslangValidator --version
           mkdir -p "$HOME/.local/bin" out/xplay-uwp/obj
           ln -sf /usr/bin/lld-link-22 "$HOME/.local/bin/lld-link"
           export PATH="/usr/local/bin:$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
@@ -195,7 +202,8 @@ jobs:
           # diagnostics. Preserve the package input even if that diagnostic crashes.
           test -s tests/out/guest_hello.exe
           if [ "$test_status" -ne 0 ]; then
-            echo "::warning::Offline diagnostic suite returned $test_status; guest package executable was generated, continuing with UWP host build."
+            echo "::error::Offline diagnostic suite failed with exit code $test_status (including test_d3d/Vulkan). Refusing to package an unverified build."
+            exit "$test_status"
           fi
 
       - name: Build Microsoft makemsix packer
@@ -247,6 +255,8 @@ jobs:
           UWP_CROSSBUILD: /home/runner/uwp-crossbuild
           SKIP_GATE: "1"
           TRT_JOBS: "2"
+          TRT_SKIP_LAVAPIPE_TFX: "0"
+          TRT_DEBUG_LAVAPIPE_TFX: "1"
         run: |
           set -euo pipefail
           export PATH="/usr/local/bin:$HOME/.cargo/bin:$HOME/.local/bin:$PATH"

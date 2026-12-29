@@ -125,6 +125,8 @@ namespace {
 
 std::mutex g_mu;
 webxfer_state g;
+std::string g_json_catalog_pending;
+std::string g_json_catalog_pending_name;
 
 // .238 DIAG: throttle for the HTTP instrumentation lines -- at
 // most one line per interval per call site, so a polling
@@ -1603,7 +1605,7 @@ std::string games_json() {
 bool recv_exact_all(sock_t s, const char* pre, size_t pre_len, uint64_t len,
                     std::string* out) {
   out->clear();
-  if (len > 1024ull * 1024ull) return false;
+  if (len > 16ull * 1024ull * 1024ull) return false;
   out->reserve((size_t)len);
   size_t take_pre = std::min<size_t>(pre_len, (size_t)len);
   if (take_pre) out->append(pre, take_pre);
@@ -2767,6 +2769,89 @@ bool handle_one_request(sock_t s, bool* out_keep_alive) {
       return false;
     }
     handle_controls(s, url_path, auth, body);
+    return false;
+  }
+  if (strcmp(method, "POST") == 0 &&
+      (url_path == "/api/json-catalog" || url_path == "/api/json-catalog-url")) {
+    if (is_chunked || content_len == 0 || content_len > 16ULL * 1024ULL * 1024ULL) {
+      respond(s, "413 Payload Too Large", "text/plain", "JSON catalog must be 1 byte to 16 MB");
+      return false;
+    }
+    std::string body;
+    if (!recv_exact_all(s, pre, pre_len, content_len, &body)) {
+      respond(s, "400 Bad Request", "text/plain", "incomplete JSON catalog request");
+      return false;
+    }
+    std::string json_text;
+    std::string source_name = "Portal JSON catalog";
+    if (url_path == "/api/json-catalog-url") {
+      if (body.rfind("https://", 0) != 0 && body.rfind("http://", 0) != 0) {
+        respond(s, "400 Bad Request", "text/plain", "Only HTTP(S) JSON URLs are accepted");
+        return false;
+      }
+#ifdef TIRAMISU_UWP_HOST
+      try {
+        winrt::init_apartment(winrt::apartment_type::multi_threaded);
+        struct json_apartment_guard { ~json_apartment_guard() { winrt::uninit_apartment(); } } apartment;
+        using namespace winrt::Windows::Web::Http;
+        HttpClient http;
+        const auto response = http.GetAsync(
+            winrt::Windows::Foundation::Uri(winrt::to_hstring(body)),
+            HttpCompletionOption::ResponseHeadersRead).get();
+        if (!response.IsSuccessStatusCode()) {
+          respond(s, "502 Bad Gateway", "text/plain",
+                  "JSON source returned HTTP " + std::to_string((int)response.StatusCode()));
+          return false;
+        }
+        const auto length = response.Content().Headers().ContentLength();
+        if (length && length.Value() > 16ULL * 1024ULL * 1024ULL) {
+          respond(s, "413 Payload Too Large", "text/plain", "Remote JSON exceeds 16 MB");
+          return false;
+        }
+        json_text = winrt::to_string(response.Content().ReadAsStringAsync().get());
+        source_name = body;
+      } catch (...) {
+        respond(s, "502 Bad Gateway", "text/plain", "Could not fetch JSON URL from Xbox");
+        return false;
+      }
+#else
+      respond(s, "501 Not Implemented", "text/plain", "URL import is available in the Xbox UWP host");
+      return false;
+#endif
+    } else {
+      json_text = std::move(body);
+    }
+    if (json_text.empty() || json_text.size() > 16ULL * 1024ULL * 1024ULL ||
+        json_text.find_first_not_of(" \t\r\n") == std::string::npos) {
+      respond(s, "400 Bad Request", "text/plain", "Empty or oversized JSON catalog");
+      return false;
+    }
+    const std::string sep(1, XFER_SEP);
+    const std::string path = g_local_state_dir + sep + "json_catalog_portal_pending.json";
+    const std::string temp = path + ".tmp";
+    FILE* out = fopen(temp.c_str(), "wb");
+    if (!out || fwrite(json_text.data(), 1, json_text.size(), out) != json_text.size()) {
+      if (out) fclose(out);
+      remove(temp.c_str());
+      respond(s, "500 Internal Server Error", "text/plain", "Could not save JSON catalog");
+      return false;
+    }
+    fclose(out);
+#ifdef _WIN32
+    remove(path.c_str());
+#endif
+    if (rename(temp.c_str(), path.c_str()) != 0) {
+      remove(temp.c_str());
+      respond(s, "500 Internal Server Error", "text/plain", "Could not publish JSON catalog");
+      return false;
+    }
+    {
+      std::lock_guard<std::mutex> lk(g_mu);
+      g_json_catalog_pending = std::move(json_text);
+      g_json_catalog_pending_name = std::move(source_name);
+    }
+    respond(s, "202 Accepted", "application/json",
+            "{\"ok\":true,\"message\":\"JSON received; validating on Xbox\"}");
     return false;
   }
   if (strcmp(method, "GET") == 0 && url_path == "/") {
@@ -4998,6 +5083,16 @@ bool webxfer_find_game(const char* name, char* out_exe, size_t cap,
   if (need > cap) return false;
   memcpy(out_exe, exe.c_str(), need);
   if (out_game_dir) *out_game_dir = gdir;
+  return true;
+}
+
+bool webxfer_poll_json_catalog(std::string* out_name, std::string* out_json) {
+  std::lock_guard<std::mutex> lk(g_mu);
+  if (g_json_catalog_pending.empty()) return false;
+  if (out_name) *out_name = std::move(g_json_catalog_pending_name);
+  if (out_json) *out_json = std::move(g_json_catalog_pending);
+  g_json_catalog_pending.clear();
+  g_json_catalog_pending_name.clear();
   return true;
 }
 

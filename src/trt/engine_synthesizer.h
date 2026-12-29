@@ -312,6 +312,9 @@ bool trt_directplay_module_name(const char* module_name);
 // DirectShow family (quartz/devenum/...): preflight note, not a
 // blocker -- cutscenes are skipped, the game itself may run.
 bool trt_directshow_module_name(const char* module_name);
+// DirectMusic family (dmusic/dmloader/...): preflight note, not a
+// blocker -- the score may be silent, the game itself may run.
+bool trt_directmusic_module_name(const char* module_name);
 
 // Seed missing Unreal GameUserSettings.ini files with the synthesized screen.
 // Existing files in Saved/Config/<platform> are preserved. drive_c is the

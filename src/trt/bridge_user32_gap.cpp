@@ -23,6 +23,7 @@
 
 #include <array>
 #include <atomic>
+#include <unordered_set>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -896,36 +897,59 @@ u32 TRT_STDCALL trt_GetRawInputDeviceList(void* list, u32* numDevices, u32 cbSiz
     trt_SetLastError(87);  // ERROR_INVALID_PARAMETER
     return (u32)-1;
   }
-  // Report the synthetic devices backed by Tiramisu's keyboard and pointer path.
+  // Report the synthetic devices backed by Tiramisu's keyboard, pointer
+  // and gamepad paths. SDL2/FNA-class engines find controllers ONLY
+  // through this list (RawInput HID) -- omitting the pad here is why
+  // games with controller support saw no controller at all.
+  u32 total = 2;
+  for (u32 i = 0; i < 4; ++i) if (trt_pad_connected(i)) ++total;
   if (!list) {
-    *numDevices = 2;
+    *numDevices = total;
     return 0;
   }
-  if (*numDevices < 2) {
-    *numDevices = 2;
+  if (*numDevices < total) {
+    *numDevices = total;
     trt_SetLastError(122);  // ERROR_INSUFFICIENT_BUFFER
     return (u32)-1;
   }
   rid_list* out = (rid_list*)list;
   out[0] = {0x00060001ULL, 0 /*RIM_TYPEMOUSE*/, 0};
   out[1] = {0x00060002ULL, 1 /*RIM_TYPEKEYBOARD*/, 0};
-  return 2;
+  u32 n = 2;
+  for (u32 i = 0; i < 4; ++i)
+    if (trt_pad_connected(i))
+      out[n++] = {0x00060003ULL + i, 2 /*RIM_TYPEHID*/, 0};
+  *numDevices = n;
+  return n;
 }
 
 u32 trt_raw_device_info(void* device, u32 command, void* data,
                         u32* size, bool wide) {
   const auto handle = reinterpret_cast<uintptr_t>(device);
   const bool keyboard = handle == 0x00060002u;
+  const bool pad = handle >= 0x00060003u && handle <= 0x00060006u;
   if (!size || (command != 0x20000007u && command != 0x2000000bu)) {
     trt_SetLastError(87);
     return (u32)-1;
   }
-  if (!keyboard && handle != 0x00060001u) {
+  if (!keyboard && !pad && handle != 0x00060001u) {
     trt_SetLastError(6);
     return (u32)-1;
   }
+  if (pad && !trt_pad_connected((u32)(handle - 0x00060003u))) {
+    trt_SetLastError(1167);  // ERROR_DEVICE_NOT_CONNECTED
+    return (u32)-1;
+  }
   if (command == 0x20000007u /*RIDI_DEVICENAME*/) {
-    const char* name = keyboard ? "Tiramisu Keyboard" : "Tiramisu Mouse";
+    // IG_00 marks an XInput device to SDL2; VID/PID match the XInput
+    // bridge identity (Xbox One pad, mapping in every SDL2 database).
+    char pad_name[128];
+    snprintf(pad_name, sizeof(pad_name),
+             "\\\\?\\HID#VID_045E&PID_02FF&IG_00#6&%u&0&0000#"
+             "{4D1E55B2-F16F-11CF-88CB-001111000030}",
+             (unsigned)(handle - 0x00060003u));
+    const char* name = pad ? pad_name
+                           : keyboard ? "Tiramisu Keyboard" : "Tiramisu Mouse";
     const u32 chars = static_cast<u32>(strlen(name) + 1);
     const u32 capacity = data ? *size : 0;
     *size = chars;
@@ -943,8 +967,13 @@ u32 trt_raw_device_info(void* device, u32 command, void* data,
     return chars;
   }
   // RID_DEVICE_INFO has a two-DWORD header and a six-DWORD union.
-  u32 info[8] = {sizeof(info), keyboard ? 1u : 0u};
-  if (keyboard) {
+  u32 info[8] = {sizeof(info), pad ? 2u : keyboard ? 1u : 0u};
+  if (pad) {
+    info[2] = 0x045Eu;  // dwVendorId (Microsoft)
+    info[3] = 0x02FFu;  // dwProductId (Xbox One Controller)
+    info[4] = 0x0100u;  // dwVersionNumber
+    info[5] = 0x0001u | (0x0005u << 16);  // usUsagePage=1, usUsage=5 (gamepad)
+  } else if (keyboard) {
     info[2] = 4;     // enhanced keyboard
     info[5] = 12;    // function keys
     info[6] = 3;     // indicators
@@ -1907,25 +1936,115 @@ int TRT_STDCALL trt_GetKeyNameTextW(i32 lParam, u16* lpString, int cchSize) {
   lpString[copy] = 0;
   return copy;
 }
-int TRT_STDCALL trt_GetKeyboardLayoutNameW(u16* pwszKLID) {
-  if (!pwszKLID) return 0;
-  static const char k_kl[] = "00000409";
-  for (int i = 0; i < 9; ++i) pwszKLID[i] = (u16)k_kl[i];
+static void* g_current_hkl = (void*)(uintptr_t)0x04090409ULL;
+static u32 g_current_klid = 0x00000409u;
+static bool parse_klid_chars(const u32* chars, u32* langid_out) {
+  u32 val = 0;
+  for (int i = 0; i < 8; ++i) {
+    u32 c = chars[i];
+    u32 d = 0;
+    if (c >= '0' && c <= '9') d = c - '0';
+    else if (c >= 'a' && c <= 'f') d = c - 'a' + 10u;
+    else if (c >= 'A' && c <= 'F') d = c - 'A' + 10u;
+    else return false;
+    val = (val << 4) | d;
+  }
+  if (chars[8] != 0) return false;
+  u32 langid = val & 0xFFFFu;
+  if (langid == 0) return false;
+  *langid_out = val;
+  return true;
+}
+static bool parse_klid_a(const char* klid, u32* klid_out) {
+  if (!klid) return false;
+  u32 chars[9] = {};
+  for (int i = 0; i < 9 && klid[i]; ++i) chars[i] = (u32)(u8)klid[i];
+  return parse_klid_chars(chars, klid_out);
+}
+static bool parse_klid_w(const u16* klid, u32* klid_out) {
+  if (!klid) return false;
+  u32 chars[9] = {};
+  for (int i = 0; i < 9 && klid[i]; ++i) chars[i] = (u32)klid[i];
+  return parse_klid_chars(chars, klid_out);
+}
+// HKL for a KLID: default layout of a language is (langid<<16)|langid;
+// alternate layouts (KLID high word nonzero) get the 0xF000 device range,
+// matching Windows (e.g. KLID 00010409 -> HKL 0xF0010409).
+static void* hkl_for_klid(u32 klid) {
+  u32 langid = klid & 0xFFFFu;
+  u32 variant = (klid >> 16) & 0xFFFFu;
+  u32 hi = variant ? (0xF000u | variant) : langid;
+  return (void*)(uintptr_t)((hi << 16) | langid);
+}
+static std::unordered_set<void*> g_loaded_hkls;
+static std::mutex g_loaded_hkls_mu;
+
+void* TRT_STDCALL trt_LoadKeyboardLayoutA(const char* klid, u32 flags) {
+  u32 klid_val = 0;
+  if (!parse_klid_a(klid, &klid_val)) { trt_SetLastError(87); return nullptr; }
+  void* hkl = hkl_for_klid(klid_val);
+  {
+    std::lock_guard<std::mutex> lk(g_loaded_hkls_mu);
+    g_loaded_hkls.insert(hkl);
+  }
+  if (flags & 0x1u) { g_current_hkl = hkl; g_current_klid = klid_val; }
+  return hkl;
+}
+void* TRT_STDCALL trt_LoadKeyboardLayoutW(const u16* klid, u32 flags) {
+  u32 klid_val = 0;
+  if (!parse_klid_w(klid, &klid_val)) { trt_SetLastError(87); return nullptr; }
+  void* hkl = hkl_for_klid(klid_val);
+  {
+    std::lock_guard<std::mutex> lk(g_loaded_hkls_mu);
+    g_loaded_hkls.insert(hkl);
+  }
+  if (flags & 0x1u) { g_current_hkl = hkl; g_current_klid = klid_val; }
+  return hkl;
+}
+int TRT_STDCALL trt_UnloadKeyboardLayout(void* hkl) {
+  if (!hkl) { trt_SetLastError(87); return 0; }
+  std::lock_guard<std::mutex> lk(g_loaded_hkls_mu);
+  auto it = g_loaded_hkls.find(hkl);
+  if (it == g_loaded_hkls.end()) {
+    trt_SetLastError(87);
+    return 0;
+  }
+  g_loaded_hkls.erase(it);
+  if (g_current_hkl == hkl) {
+    g_current_hkl = (void*)(uintptr_t)0x04090409u;
+    g_current_klid = 0x0409u;
+  }
   return 1;
 }
 int TRT_STDCALL trt_GetKeyboardLayoutNameA(char* pwszKLID) {
   if (!pwszKLID) return 0;
-  snprintf(pwszKLID, 9, "00000409");
+  snprintf(pwszKLID, 9, "%08X", g_current_klid);
+  return 1;
+}
+int TRT_STDCALL trt_GetKeyboardLayoutNameW(u16* pwszKLID) {
+  if (!pwszKLID) return 0;
+  char narrow[9];
+  trt_GetKeyboardLayoutNameA(narrow);
+  for (int i = 0; i < 9; ++i) pwszKLID[i] = (u16)(u8)narrow[i];
   return 1;
 }
 int TRT_STDCALL trt_GetKeyboardLayoutList(int nBuff, void** lpList) {
   if (nBuff == 0 || !lpList) return 1;
-  lpList[0] = (void*)(uintptr_t)0x04090409ULL;
+  lpList[0] = g_current_hkl;
   return 1;
 }
 void* TRT_STDCALL trt_ActivateKeyboardLayout(void* hkl, u32 Flags) {
   (void)Flags;
-  return hkl ? hkl : (void*)(uintptr_t)0x04090409ULL;
+  void* prev = g_current_hkl;
+  if (hkl) {
+    g_current_hkl = hkl;
+    u32 v = (u32)(uintptr_t)hkl;
+    u32 langid = v & 0xFFFFu;
+    u32 hi = (v >> 16) & 0xFFFFu;
+    g_current_klid = ((hi & 0xF000u) == 0xF000u)
+        ? (((hi & 0x0FFFu) << 16) | langid) : langid;
+  }
+  return prev;
 }
 
 // ---- Cursors & Icons ----
@@ -1937,6 +2056,21 @@ void* TRT_STDCALL trt_SetCursor(void* hCursor) {
   return prev;
 }
 void* TRT_STDCALL trt_GetCursor(void) { return g_current_cursor; }
+// run390 (GTA Vice City Nextgen): SetSystemCursor replaces a system
+// cursor shape (OCR_* id). Keep the replacement per id for real; the
+// OCR_NORMAL replacement also becomes the current cursor shape.
+static struct { u32 id; void* hcur; } g_system_cursors[16];
+int TRT_STDCALL trt_SetSystemCursor(void* hCursor, u32 id) {
+  if (id < 32512u || id > 32650u) return 0;
+  for (auto& e : g_system_cursors) {
+    if (e.id == id || e.id == 0) { e.id = id; e.hcur = hCursor; break; }
+  }
+  if (id == 32512u) {  // OCR_NORMAL
+    g_current_cursor = hCursor;
+    trt_input_set_cursor_shape(hCursor != nullptr);
+  }
+  return 1;
+}
 int TRT_STDCALL trt_GetCursorInfo(void* pci) {
   if (!pci) return 0;
   struct cursor_info {
@@ -2032,6 +2166,46 @@ int TRT_STDCALL trt_ExitWindowsEx(u32 flags, u32 reason) {
 void* TRT_STDCALL trt_CreateIconIndirect(void* piconinfo) {
   (void)piconinfo;
   return (void*)(uintptr_t)0x00030002ULL;
+}
+// CreateIcon (telemetry run384, egui-test: sole missing import
+// user32.dll!CreateIcon, 5 bad launches): validate the geometry the way
+// Windows does and allocate from the shared icon pool, so the handle is a
+// real record GetIconInfo/DestroyIcon already understand. The AND/XOR bit
+// planes are the caller's; the pool records size only (same as
+// CreateIconFromResourceEx), it never dereferences guest bits here.
+void* TRT_STDCALL trt_CreateIcon(void* inst, int width, int height,
+                                 u8 planes, u8 bits_pixel,
+                                 const u8* and_bits, const u8* xor_bits) {
+  (void)inst; (void)and_bits; (void)xor_bits;
+  if (width < 0 || height < 0 || width > 1024 || height > 1024 ||
+      planes > 32 || bits_pixel > 32) {
+    trt_SetLastError(87);  // ERROR_INVALID_PARAMETER
+    return nullptr;
+  }
+  void* icon = trt_user32_icon_alloc(width ? width : 32,
+                                     height ? height : 32);
+  if (!icon) trt_SetLastError(8);  // ERROR_NOT_ENOUGH_MEMORY
+  return icon;
+}
+// CreateCursor (telemetry run395, rFactor): build a real cursor record in
+// the shared icon/cursor pool (so SetCursor/GetCursorInfo/GetIconInfo
+// understand the handle), storing the hotspot and the caller's AND/XOR
+// bit-plane pointers. Null bit planes or bad geometry fail NULL +
+// ERROR_INVALID_PARAMETER, like Windows.
+void* TRT_STDCALL trt_CreateCursor(void* inst, int xHotSpot, int yHotSpot,
+                                   int width, int height, const void* and_bits,
+                                   const void* xor_bits) {
+  (void)inst;
+  if (!and_bits || !xor_bits || width <= 0 || height <= 0 ||
+      width > 1024 || height > 1024 || xHotSpot < 0 || yHotSpot < 0 ||
+      xHotSpot >= width || yHotSpot >= height) {
+    trt_SetLastError(87);  // ERROR_INVALID_PARAMETER
+    return nullptr;
+  }
+  void* cur = trt_user32_cursor_alloc(width, height, xHotSpot, yHotSpot,
+                                      and_bits, xor_bits);
+  if (!cur) trt_SetLastError(8);  // ERROR_NOT_ENOUGH_MEMORY
+  return cur;
 }
 void* TRT_STDCALL trt_CopyIcon(void* hIcon) {
   return hIcon ? hIcon : (void*)(uintptr_t)0x00030001ULL;
@@ -4451,6 +4625,126 @@ int TRT_STDCALL trt_DrawTextA(void* hdc, const char* text, int count,
 int TRT_STDCALL trt_DrawFocusRect(void* dc, const i32* r) {
   return r && trt_user32_dc_is_valid(dc) && trt_raster::focus_frame(dc, r[0], r[1], r[2], r[3]);
 }
+
+// Run 385 (TLOU pattern named DrawFrameControl/DrawStateW os-fallback in
+// 56 records; GrayStringA named by rFactor/UploadedGame; DuplicateIcon by
+// Wallpaper Engine): frame controls draw the real bevel + interior on the
+// DC raster via DrawEdge; DrawState/GrayString draw text through DrawText
+// (disabled state in gray), icons through the icon pool size.
+int TRT_STDCALL trt_DrawEdge(void* dc, i32* rect, u32 edge, u32 flags);
+int TRT_STDCALL trt_DrawFrameControl(void* dc, i32* rect, u32 type, u32 state) {
+  if (!rect || !trt_user32_dc_is_valid(dc)) return 0;
+  if (type > 5) { trt_SetLastError(87); return 0; }  // DFC_CAPTION..DFC_POPUPMENU
+  i32 rc[4] = {rect[0], rect[1], rect[2], rect[3]};
+  if (rc[0] >= rc[2] || rc[1] >= rc[3]) return 0;
+  const bool pushed = (state & 0x0200u) != 0;   // DFCS_PUSHED
+  const bool flat = (state & 0x4000u) != 0;     // DFCS_FLAT
+  const bool mono = (state & 0x8000u) != 0;     // DFCS_MONO
+  // Interior: button face (checked radio/check fills darker).
+  u32 face = 0xC8D0D4u;
+  if (state & 0x0400u) face = 0xFFFFFFu;        // DFCS_CHECKED interior
+  if (mono) face = 0xFFFFFFu;
+  trt_raster::fill(dc, rc[0], rc[1], rc[2], rc[3], face);
+  if (flat) {
+    trt_raster::frame(dc, rc[0], rc[1], rc[2], rc[3], 0x808080u, 1);
+    return 1;
+  }
+  // BDR_RAISED (5) normally, BDR_SUNKEN (10) when pushed; BF_RECT|BF_SOFT.
+  return trt_DrawEdge(dc, rc, pushed ? 10u : 5u, 0x000Fu);  // BF_RECT
+}
+extern "C" u32 TRT_GUEST_ABI trt_SetTextColor(void* hdc, u32 color);
+extern "C" u32 TRT_GUEST_ABI trt_GetTextColor(void* hdc);
+static int draw_state_text(void* dc, const void* text, int count, int x,
+                           int y, int cx, int cy, u32 flags, bool wide) {
+  i32 rc[4] = {x, y, x + (cx > 0 ? cx : 4096), y + (cy > 0 ? cy : 64)};
+  const bool disabled = (flags & 0x0020u) != 0;  // DSS_DISABLED
+  u32 prev = 0;
+  if (disabled) prev = trt_SetTextColor(dc, 0x00808080u);
+  const u32 fmt = ((flags & 0x000Fu) == 1u) ? 0x00000800u /*DT_NOPREFIX*/ : 0;
+  int r;
+  if (wide) {
+    r = trt_DrawTextW(dc, (u16*)text, count, rc, fmt);
+  } else {
+    r = trt_DrawTextA(dc, (const char*)text, count, rc, fmt);
+  }
+  if (disabled) trt_SetTextColor(dc, prev);
+  return r ? 1 : 0;
+}
+int TRT_STDCALL trt_DrawStateW(void* dc, void* brush, void* proc, u64 data,
+                               u64 wdata, int x, int y, int cx, int cy,
+                               u32 flags) {
+  (void)brush; (void)proc;
+  if (!dc || !trt_user32_dc_is_valid(dc)) return 0;
+  const u32 kind = flags & 0x000Fu;
+  if (kind == 1 || kind == 2) {  // DST_TEXT / DST_PREFIXTEXT
+    if (!data) return 0;
+    return draw_state_text(dc, (const void*)(uintptr_t)data,
+                           wdata ? (int)wdata : -1, x, y, cx, cy, flags, true);
+  }
+  if (kind == 3) {  // DST_ICON
+    int w = 32, h = 32;
+    if (data && (uintptr_t)data != 0x00030001ull)
+      trt_user32_icon_size((void*)(uintptr_t)data, &w, &h);
+    trt_raster::frame(dc, x, y, x + (cx > 0 ? cx : w), y + (cy > 0 ? cy : h),
+                      (flags & 0x20u) ? 0x808080u : 0x404040u, 1);
+    return 1;
+  }
+  trt_SetLastError(50);  // DST_BITMAP/DST_COMPLEX not drawn here, named
+  LOG("user32: DrawState kind not text/icon -> FALSE (named, not faked)");
+  return 0;
+}
+int TRT_STDCALL trt_DrawStateA(void* dc, void* brush, void* proc, u64 data,
+                               u64 wdata, int x, int y, int cx, int cy,
+                               u32 flags) {
+  (void)brush; (void)proc;
+  if (!dc || !trt_user32_dc_is_valid(dc)) return 0;
+  const u32 kind = flags & 0x000Fu;
+  if (kind == 1 || kind == 2) {
+    if (!data) return 0;
+    return draw_state_text(dc, (const void*)(uintptr_t)data,
+                           wdata ? (int)wdata : -1, x, y, cx, cy, flags, false);
+  }
+  return trt_DrawStateW(dc, brush, proc, data, wdata, x, y, cx, cy, flags);
+}
+int TRT_STDCALL trt_GrayStringW(void* dc, void* brush, void* proc, u64 data,
+                                int count, int x, int y, int cx, int cy) {
+  (void)brush;
+  if (!dc || !trt_user32_dc_is_valid(dc)) return 0;
+  if (proc) {  // callback form: guest draws itself; not invoked from host
+    trt_SetLastError(50);
+    LOG("user32: GrayString callback form -> FALSE (named, not faked)");
+    return 0;
+  }
+  if (!data) return 0;
+  return draw_state_text(dc, (const void*)(uintptr_t)data, count, x, y, cx,
+                         cy, 0x0020u | 1u, true);
+}
+int TRT_STDCALL trt_GrayStringA(void* dc, void* brush, void* proc, u64 data,
+                                int count, int x, int y, int cx, int cy) {
+  (void)brush;
+  if (!dc || !trt_user32_dc_is_valid(dc)) return 0;
+  if (proc) {
+    trt_SetLastError(50);
+    LOG("user32: GrayString callback form -> FALSE (named, not faked)");
+    return 0;
+  }
+  if (!data) return 0;
+  return draw_state_text(dc, (const void*)(uintptr_t)data, count, x, y, cx,
+                         cy, 0x0020u | 1u, false);
+}
+void* TRT_STDCALL trt_DuplicateIcon(void* inst, void* icon) {
+  (void)inst;
+  if (!icon) { trt_SetLastError(87); return nullptr; }
+  int w = 32, h = 32;
+  if ((uintptr_t)icon != 0x00030001ull &&
+      !trt_user32_icon_size(icon, &w, &h)) {
+    trt_SetLastError(1402);  // ERROR_INVALID_CURSOR_HANDLE
+    return nullptr;
+  }
+  void* copy = trt_user32_icon_alloc(w, h);
+  if (!copy) trt_SetLastError(8);
+  return copy;
+}
 int TRT_STDCALL trt_DrawEdge(void* dc, i32* rect, u32 edge, u32 flags) {
   if (!rect || !trt_user32_dc_is_valid(dc)) return 0;
   // Rectangular BDR_OUTER / BDR_INNER bevels. Diagonal and soft styles
@@ -6499,8 +6793,49 @@ int TRT_STDCALL trt_ChangeMenuW(void* hMenu, u32 cmd, const u16* txt, u32 ins, u
   if (fl & 0x0080u) return trt_ModifyMenuW(hMenu, cmd, fl & ~0x0080u, ins, txt);
   return trt_InsertMenuW(hMenu, cmd, fl, ins, txt);
 }
-void* TRT_STDCALL trt_LoadAcceleratorsA(void* hInst, const char* name) { (void)hInst; (void)name; trt_SetLastError(1814); return nullptr; }
-void* TRT_STDCALL trt_LoadAcceleratorsW(void* hInst, const u16* name) { (void)hInst; (void)name; trt_SetLastError(1814); return nullptr; }
+// LoadAccelerators (telemetry run384, severedchains 12 bad + OrgView in the
+// Doukutsu pattern: sole missing_api USER32 LoadAcceleratorsA os-fallback).
+// RT_ACCELERATOR entries are 8 bytes: BYTE fVirt, BYTE pad, WORD key,
+// WORD cmd, WORD pad; the last entry has fVirt's high bit (0x80) set.
+// Build the same accel_table CreateAcceleratorTable returns so
+// TranslateAccelerator/CopyAcceleratorTable/DestroyAcceleratorTable work
+// on the loaded table. A missing resource stays nullptr/1814.
+void* TRT_STDCALL trt_LoadAcceleratorsW(void* hInst, const u16* name) {
+  if (!name) { trt_SetLastError(87); return nullptr; }
+  void* hsrc = trt_FindResourceW(hInst, name, (const u16*)(uintptr_t)9);
+  if (!hsrc) { trt_SetLastError(1814); return nullptr; }
+  const u32 bytes = trt_SizeofResource(hInst, hsrc);
+  void* hglob = trt_LoadResource(hInst, hsrc);
+  const u8* data = (const u8*)trt_LockResource(hglob);
+  if (!data || bytes < 8) { trt_SetLastError(1813); return nullptr; }
+  auto* table = new accel_table();
+  table->magic = 0x31434341u;  // 'ACC1'
+  const u32 avail = bytes / 8;
+  for (u32 i = 0; i < avail && table->entries.size() < 4096; ++i) {
+    const u8* e = data + i * 8;
+    accel_entry entry;
+    entry.fvirt = (u8)(e[0] & 0x7F);
+    memcpy(&entry.key, e + 2, 2);
+    memcpy(&entry.cmd, e + 4, 2);
+    table->entries.push_back(entry);
+    if (e[0] & 0x80) break;  // last-entry marker
+  }
+  if (table->entries.empty()) {
+    delete table;
+    trt_SetLastError(1813);
+    return nullptr;
+  }
+  return table;
+}
+void* TRT_STDCALL trt_LoadAcceleratorsA(void* hInst, const char* name) {
+  if (((uintptr_t)name >> 16) == 0)
+    return trt_LoadAcceleratorsW(hInst, (const u16*)name);
+  u16 w[256];
+  u32 i = 0;
+  while (name[i] && i < 255) { w[i] = (u8)name[i]; ++i; }
+  w[i] = 0;
+  return trt_LoadAcceleratorsW(hInst, w);
+}
 int TRT_STDCALL trt_TranslateAccelerator(void* hwnd, void* hAcc, void* lpMsg) { return trt_TranslateAcceleratorA(hwnd, hAcc, lpMsg); }
 u64 TRT_STDCALL trt_SetCoalescableTimer(void* hwnd, u64 id, u32 ms, void* cb, u32 tol) { (void)tol; return trt_SetTimer(hwnd, id, ms, cb); }
 u64 TRT_STDCALL trt_SetSystemTimer(void* hwnd, u64 id, u32 ms, void* cb) { return trt_SetTimer(hwnd, id, ms, cb); }
@@ -7396,11 +7731,15 @@ static const trt_named_fn k_u32_gap_fns[] = {
   {"VkKeyScanA", (void*)&trt_VkKeyScanA},
   {"GetKeyNameTextW", (void*)&trt_GetKeyNameTextW},
   {"GetKeyNameTextA", (void*)&trt_GetKeyNameTextA},
+  {"LoadKeyboardLayoutW", (void*)&trt_LoadKeyboardLayoutW},
+  {"LoadKeyboardLayoutA", (void*)&trt_LoadKeyboardLayoutA},
+  {"UnloadKeyboardLayout", (void*)&trt_UnloadKeyboardLayout},
   {"GetKeyboardLayoutNameW", (void*)&trt_GetKeyboardLayoutNameW},
   {"GetKeyboardLayoutNameA", (void*)&trt_GetKeyboardLayoutNameA},
   {"GetKeyboardLayoutList", (void*)&trt_GetKeyboardLayoutList},
   {"ActivateKeyboardLayout", (void*)&trt_ActivateKeyboardLayout},
   {"SetCursor", (void*)&trt_SetCursor},
+  {"SetSystemCursor", (void*)&trt_SetSystemCursor},
   {"GetCursor", (void*)&trt_GetCursor},
   {"GetCursorInfo", (void*)&trt_GetCursorInfo},
   {"DestroyCursor", (void*)&trt_DestroyCursor},
@@ -7411,6 +7750,8 @@ static const trt_named_fn k_u32_gap_fns[] = {
   {"LoadBitmapW", (void*)&trt_LoadBitmapW},
   {"LoadBitmapA", (void*)&trt_LoadBitmapA},
   {"ExitWindowsEx", (void*)&trt_ExitWindowsEx},
+  {"CreateIcon", (void*)&trt_CreateIcon},
+  {"CreateCursor", (void*)&trt_CreateCursor},
   {"CreateIconIndirect", (void*)&trt_CreateIconIndirect},
   {"CopyIcon", (void*)&trt_CopyIcon},
   {"DrawIconEx", (void*)&trt_DrawIconEx},
@@ -7583,6 +7924,12 @@ static const trt_named_fn k_u32_gap_fns[] = {
   {"DrawTextExW", (void*)&trt_DrawTextExW},
   {"DrawTextExA", (void*)&trt_DrawTextExA},
   {"DrawFocusRect", (void*)&trt_DrawFocusRect},
+  {"DrawFrameControl", (void*)&trt_DrawFrameControl},
+  {"DrawStateW", (void*)&trt_DrawStateW},
+  {"DrawStateA", (void*)&trt_DrawStateA},
+  {"GrayStringW", (void*)&trt_GrayStringW},
+  {"GrayStringA", (void*)&trt_GrayStringA},
+  {"DuplicateIcon", (void*)&trt_DuplicateIcon},
   {"GetWindowInfo", (void*)&trt_GetWindowInfo},
   {"GetScrollInfo", (void*)&trt_GetScrollInfo},
   {"SetScrollInfo", (void*)&trt_SetScrollInfo},

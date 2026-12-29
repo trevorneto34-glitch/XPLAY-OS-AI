@@ -98,6 +98,15 @@ bink_free_fn g_bink_free = nullptr;
 unsigned int g_bink_default_rate = 30;
 unsigned int g_bink_default_rate_div = 1;
 unsigned int g_bink_io_size = 64u * 1024u;
+// BinkGetError returns char*: the last failure, "" when there is none. Set by
+// BinkOpen when the named movie cannot be opened or is not a Bink container;
+// cleared by a successful parse. (The bridge still hands back a handle for an
+// unreadable movie so a cutscene cannot soft-lock -- the error string is how
+// the title learns the movie is not really there.)
+char g_bink_error[256] = "";
+void bink_set_error(const char* msg) {
+  snprintf(g_bink_error, sizeof(g_bink_error), "%s", msg ? msg : "");
+}
 
 struct BinkInstance {
   BinkHeader hdr;  // MUST stay at offset 0 (guests read fields directly via BINK*)
@@ -128,6 +137,7 @@ struct BinkInstance {
   // frame pacing: the wall-clock instant the current frame stops being the
   // one on screen (steady_clock nanoseconds). Zero means "no pacing yet".
   unsigned long long next_frame_ns;
+  unsigned int last_realtime_frame;  // FrameNum at last BinkGetRealtime
 };
 
 constexpr unsigned int k_bink_magic = 0x42494E4Bu;  // 'BINK'
@@ -181,16 +191,16 @@ static FILE* bink_open_guest_file(const char* name) {
 // Bink 2 (.bk2) starts with 'KB2' and its frame count lives elsewhere, so the
 // bridge reports the container as Bink 2 and leaves the geometry unset rather
 // than inventing numbers.
-static void bink_parse_header(FILE* fp, BinkHeader* hdr,
-                              unsigned long long* file_size_out) {
+static int bink_parse_header(FILE* fp, BinkHeader* hdr,
+                             unsigned long long* file_size_out) {
   unsigned char header[44] = {};
-  if (fseek(fp, 0, SEEK_END) != 0) return;
+  if (fseek(fp, 0, SEEK_END) != 0) return 0;
   const long end = ftell(fp);
-  if (end < 4) return;
+  if (end < 4) return 0;
   *file_size_out = static_cast<unsigned long long>(end > 0 ? end : 0);
-  if (fseek(fp, 0, SEEK_SET) != 0) return;
+  if (fseek(fp, 0, SEEK_SET) != 0) return 0;
   const size_t got = fread(header, 1, sizeof(header), fp);
-  if (got < 8) return;
+  if (got < 8) return 0;
   auto u32_at = [&](size_t off) -> unsigned int {
     unsigned int v = 0;
     if (off + 4 <= got) memcpy(&v, header + off, 4);
@@ -204,9 +214,9 @@ static void bink_parse_header(FILE* fp, BinkHeader* hdr,
     hdr->Frames = 1;  // unknown until a decoder walks the frame table
     hdr->FrameNum = 1;
     hdr->LastFrameNum = 1;
-    return;
+    return 1;
   }
-  if (memcmp(header, "BIK", 3) != 0 || got < 44) return;
+  if (memcmp(header, "BIK", 3) != 0 || got < 44) return 0;
   hdr->BinkType = 1;
   hdr->Size = u32_at(4);
   hdr->Frames = u32_at(8) ? u32_at(8) : 1;
@@ -226,6 +236,7 @@ static void bink_parse_header(FILE* fp, BinkHeader* hdr,
   hdr->InternalFrames = 0;
   hdr->FrameNum = 1;
   hdr->LastFrameNum = 1;
+  return 1;
 }
 
 // Length of one frame in nanoseconds, from the header's raw rate pair.
@@ -269,11 +280,25 @@ static void bink_release_instance(BinkInstance* inst) {
 static BinkInstance* bink_open_named(const char* name, unsigned flags) {
   BinkInstance* inst = alloc_bink_instance(flags);
   if (!inst) return nullptr;
-  if (!name || !name[0]) return inst;
+  if (!name || !name[0]) {
+    bink_set_error("BinkOpen: no filename given");
+    return inst;
+  }
   FILE* fp = bink_open_guest_file(name);
-  if (!fp) return inst;
+  if (!fp) {
+    char line[192];
+    snprintf(line, sizeof(line), "BinkOpen: could not open %s", name);
+    bink_set_error(line);
+    return inst;
+  }
   inst->fp = fp;
-  bink_parse_header(fp, &inst->hdr, &inst->file_size);
+  if (!bink_parse_header(fp, &inst->hdr, &inst->file_size)) {
+    char line[192];
+    snprintf(line, sizeof(line), "BinkOpen: %s is not a Bink movie", name);
+    bink_set_error(line);
+    return inst;
+  }
+  bink_set_error("");
   bink_restart_frame_clock(inst);
   char line[192];
   snprintf(line, sizeof(line),
@@ -359,8 +384,15 @@ int TRT_GUEST_ABI bink_BinkWait(void* bnk) {
   return bink_now_ns() < inst->next_frame_ns ? 1 : 0;
 }
 
-void TRT_GUEST_ABI bink_BinkGetRects(void* bnk, void* rects) {
-  (void)bnk; (void)rects;
+// S32 BinkGetRects(HBINK bink, U32 flags): fills BINK::FrameRects/NumRects
+// with the dirty rects of the current frame and returns their count. This
+// bridge decodes no frames, so there are never dirty rects to report --
+// returning 0 with NumRects cleared is the truth, not a placeholder. (The
+// old void(bnk, rects) shape wrote nothing and returned garbage in eax.)
+int TRT_GUEST_ABI bink_BinkGetRects(void* bnk, unsigned flags) {
+  (void)flags;
+  if (auto* inst = as_bink(bnk)) inst->hdr.NumRects = 0;
+  return 0;
 }
 
 int TRT_GUEST_ABI bink_BinkCopyToBuffer(void* bnk, void* buf, int pitch,
@@ -382,7 +414,9 @@ int TRT_GUEST_ABI bink_BinkCopyToBufferRect(void* bnk, void* buf, int pitch,
   return bink_BinkCopyToBuffer(bnk, buf, pitch, desth, destx, desty, flags);
 }
 
-unsigned TRT_GUEST_ABI bink_BinkGetError(void) { return 0; }
+// char* BinkGetError(void): the last Bink failure, "" when there is none.
+// (Returning unsigned 0 handed the title a null char* to dereference.)
+const char* TRT_GUEST_ABI bink_BinkGetError(void) { return g_bink_error; }
 // Per-track audio state. The mixer has no Bink voice (there is no decoder), so
 // the volume/pan a title sets is kept per track and survives on the handle —
 // Bink returns it through BinkGetVideoInfo/BinkGetAudioInfo only on real Bink,
@@ -433,7 +467,20 @@ unsigned TRT_GUEST_ABI bink_BinkGetFrameNum(void* bnk) {
   return 1;
 }
 
-unsigned TRT_GUEST_ABI bink_BinkGetKeyFrame(void* bnk) { (void)bnk; return 1; }
+// U32 BinkGetKeyFrame(HBINK bink, U32 frame, S32 flags): the keyframe at or
+// before `frame` (flags selects previous/next in the SDK). The bridge does
+// not parse the .bik frame index, so the only keyframe it can honestly name
+// is frame 1, which is a keyframe in every Bink movie. That is a correct
+// previous-keyframe answer, just not the nearest one; a next-keyframe query
+// gets the same answer rather than an invented index entry (parked: parse
+// the frame index table). Frame 0 stays 0.
+unsigned TRT_GUEST_ABI bink_BinkGetKeyFrame(void* bnk, unsigned frame, int flags) {
+  (void)flags;
+  auto* inst = as_bink(bnk);
+  if (!inst || frame == 0) return 0;
+  if (frame > inst->hdr.Frames) frame = inst->hdr.Frames;
+  return frame ? 1u : 0u;
+}
 
 // A paused movie must not be advanced by the cutscene driver: the bridge
 // answers from the handle's own pause state instead of always saying "skip".
@@ -475,23 +522,27 @@ struct BinkRealtime {
 };
 static_assert(sizeof(BinkRealtime) == 56, "BINKREALTIME is 14 U32s");
 
-// void BinkGetRealtime(HBINK bink, BINKREALTIME* run, U32 frames): fills the
-// playback telemetry for a sample period of 'frames' frames (0 = the whole
-// movie, as Bink does). Everything the bridge can know is answered from the
-// handle: the current frame, the header's raw fps pair, the nominal duration
-// of the sample at that rate, the IO buffer size the title configured and the
+// void BinkGetRealtime(HBINK bink, BINKREALTIME* run): fills the playback
+// telemetry for the frames played since the last BinkGetRealtime call (the
+// SDK's sample period; the old 3-arg shape invented a frames parameter the
+// real export does not take, so a PE32 title's stack was popped 4 bytes too
+// far). Everything the bridge can know is answered from the handle: the
+// current frame, the header's raw fps pair, the nominal duration of the
+// sample at that rate, the IO buffer size the title configured and the
 // movie's average byte rate (file size over its duration). The decode, read
 // and blit timers stay 0: this bridge decodes nothing, so it spent no time
 // there, and inventing timings would be a lie a profiler would act on.
-void TRT_GUEST_ABI bink_BinkGetRealtime(void* bnk, void* rt, unsigned frames) {
+void TRT_GUEST_ABI bink_BinkGetRealtime(void* bnk, void* rt) {
   if (!rt) return;
   BinkRealtime out = {};
   if (auto* inst = as_bink(bnk)) {
     const unsigned int rate = inst->hdr.FrameRate ? inst->hdr.FrameRate : 30u;
     const unsigned int div = inst->hdr.FrameRateDiv ? inst->hdr.FrameRateDiv : 1u;
     const unsigned int movie_frames = inst->hdr.Frames ? inst->hdr.Frames : 1u;
-    unsigned int sample = frames ? frames : movie_frames;
-    if (sample > movie_frames) sample = movie_frames;
+    unsigned int sample = inst->hdr.FrameNum > inst->last_realtime_frame
+                              ? inst->hdr.FrameNum - inst->last_realtime_frame
+                              : 0u;
+    inst->last_realtime_frame = inst->hdr.FrameNum;
     out.FrameNum = inst->hdr.FrameNum;
     out.FrameRate = inst->hdr.FrameRate;
     out.FrameRateDiv = inst->hdr.FrameRateDiv;
@@ -932,9 +983,69 @@ extern "C" int trt_bridge_register_bink(void) {
                       (int)(sizeof(k_fns) / sizeof(k_fns[0])));
   trt_module_register("binkw64.dll", TRT_ROUTE_BUILTIN, k_fns,
                       (int)(sizeof(k_fns) / sizeof(k_fns[0])));
+  // 32-bit Bink exports are stdcall-decorated (_BinkOpen@8, ...). Symbol
+  // lookup is exact + case-insensitive only (module_table.cpp
+  // find_symbol_ci) -- there is no decorated-name normalization -- so the
+  // decorated spellings are registered explicitly on the 32-bit DLLs, each
+  // @n matching the x86 ABI table's arg count for the undecorated name.
+  // The undecorated names stay registered too (some titles import them).
+  static const trt_named_fn k_fns32[] = {
+      {"_BinkOpen@8", (void*)&bink_BinkOpen},
+      {"_BinkOpenWithOptions@12", (void*)&bink_BinkOpenWithOptions},
+      {"_BinkClose@4", (void*)&bink_BinkClose},
+      {"_BinkDoFrame@4", (void*)&bink_BinkDoFrame},
+      {"_BinkNextFrame@4", (void*)&bink_BinkNextFrame},
+      {"_BinkWait@4", (void*)&bink_BinkWait},
+      {"_BinkGetRects@8", (void*)&bink_BinkGetRects},
+      {"_BinkCopyToBuffer@28", (void*)&bink_BinkCopyToBuffer},
+      {"_BinkCopyToBufferRect@44", (void*)&bink_BinkCopyToBufferRect},
+      {"_BinkGetError@0", (void*)&bink_BinkGetError},
+      {"_BinkSetVolume@12", (void*)&bink_BinkSetVolume},
+      {"_BinkSetPan@12", (void*)&bink_BinkSetPan},
+      {"_BinkSetMixBins@16", (void*)&bink_BinkSetMixBins},
+      {"_BinkSetMixBinVolumes@20", (void*)&bink_BinkSetMixBinVolumes},
+      {"_BinkPause@8", (void*)&bink_BinkPause},
+      {"_BinkGetFrameNum@4", (void*)&bink_BinkGetFrameNum},
+      {"_BinkGetKeyFrame@12", (void*)&bink_BinkGetKeyFrame},
+      {"_BinkShouldSkip@4", (void*)&bink_BinkShouldSkip},
+      {"_BinkGetVideoInfo@8", (void*)&bink_BinkGetVideoInfo},
+      {"_BinkGetAudioInfo@8", (void*)&bink_BinkGetAudioInfo},
+      {"_BinkGetRealtime@8", (void*)&bink_BinkGetRealtime},
+      {"_BinkGoto@12", (void*)&bink_BinkGoto},
+      {"_BinkGetSummary@8", (void*)&bink_BinkGetSummary},
+      {"_BinkRegisterFrameBuffers@8", (void*)&bink_BinkRegisterFrameBuffers},
+      {"_BinkSetSoundTrack@8", (void*)&bink_BinkSetSoundTrack},
+      {"_BinkSetVideoOnOff@8", (void*)&bink_BinkSetVideoOnOff},
+      {"_BinkSetSoundOnOff@8", (void*)&bink_BinkSetSoundOnOff},
+      {"_BinkAllocateFrameBuffers@8", (void*)&bink_BinkAllocateFrameBuffers},
+      {"_BinkFreeFrameBuffers@4", (void*)&bink_BinkFreeFrameBuffers},
+      {"_BinkOpenDirect@8", (void*)&bink_BinkOpenDirect},
+      {"_BinkSetSoundSystem@8", (void*)&bink_BinkSetSoundSystem},
+      {"_BinkOpenDirectSound@8", (void*)&bink_BinkOpenDirectSound},
+      {"_BinkOpenXAudio2@8", (void*)&bink_BinkOpenXAudio2},
+      {"_BinkControlBackgroundIO@8", (void*)&bink_BinkControlBackgroundIO},
+      {"_BinkSetFrameRate@8", (void*)&bink_BinkSetFrameRate},
+      {"_BinkDoFrameAsyncMulti@12", (void*)&bink_BinkDoFrameAsyncMulti},
+      {"_BinkDoFrameAsyncWait@8", (void*)&bink_BinkDoFrameAsyncWait},
+      {"_BinkGetFrameBuffersInfo@8", (void*)&bink_BinkGetFrameBuffersInfo},
+      {"_BinkStartAsyncThread@8", (void*)&bink_BinkStartAsyncThread},
+      {"_BinkRequestStopAsyncThread@4", (void*)&bink_BinkRequestStopAsyncThread},
+      {"_BinkWaitStopAsyncThread@4", (void*)&bink_BinkWaitStopAsyncThread},
+      {"_BinkSetIOSize@4", (void*)&bink_BinkSetIOSize},
+      {"_BinkSetMemory@8", (void*)&bink_BinkSetMemory},
+      {"_BinkSetSpeakerVolumes@20", (void*)&bink_BinkSetSpeakerVolumes},
+      {"_BinkBufferOpen@16", (void*)&bink_BinkBufferOpen},
+      {"_BinkBufferClose@4", (void*)&bink_BinkBufferClose},
+      {"_BinkBufferLock@4", (void*)&bink_BinkBufferLock},
+      {"_BinkBufferUnlock@4", (void*)&bink_BinkBufferUnlock},
+  };
   trt_module_register("bink2w32.dll", TRT_ROUTE_BUILTIN, k_fns,
                       (int)(sizeof(k_fns) / sizeof(k_fns[0])));
+  trt_module_register("bink2w32.dll", TRT_ROUTE_BUILTIN, k_fns32,
+                      (int)(sizeof(k_fns32) / sizeof(k_fns32[0])));
   trt_module_register("binkw32.dll", TRT_ROUTE_BUILTIN, k_fns,
                       (int)(sizeof(k_fns) / sizeof(k_fns[0])));
+  trt_module_register("binkw32.dll", TRT_ROUTE_BUILTIN, k_fns32,
+                      (int)(sizeof(k_fns32) / sizeof(k_fns32[0])));
   return 0;
 }

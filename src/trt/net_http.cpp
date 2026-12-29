@@ -298,69 +298,181 @@ int trt_url_create(const struct trt_url_parts* parts, char* out, u32 cap) {
 
 namespace {
 
-// Fill c->buf from the socket (respecting timeout). Returns 1 on data,
-// 0 on timeout/EOF/error (c->err set on error).
+// Case-insensitive substring test (header values: "Chunked", "GZip", ...).
+int contains_ci(const char* hay, const char* needle) {
+  if (!hay || !needle || !*needle) return 0;
+  size_t n = strlen(needle);
+  for (const char* p = hay; *p; ++p) {
+    size_t i = 0;
+    while (i < n && p[i]) {
+      char a = p[i], b = needle[i];
+      if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+      if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+      if (a != b) break;
+      ++i;
+    }
+    if (i == n) return 1;
+  }
+  return 0;
+}
+
+// Fill c->buf from the socket or the pull (TLS) source, respecting the
+// timeout. Tri-state: 1 = data buffered, 0 = clean end of stream,
+// -1 = failure (c->err set, named: timeout / truncated / TLS / connect).
+// A clean EOF is never reported for a TLS failure, and vice versa.
 int net_fill(struct trt_http_conn* c, u32 timeout_ms);
 
 // Read one CRLF-terminated line from the buffered stream into line[].
-// Returns 1 on success, 0 on EOF/error/timeout.
-int read_line(struct trt_http_conn* c, char* line, u32 cap, u32 timeout_ms) {
+// 1 = line read, 0 = clean EOF before a full line, -1 = failure.
+int read_line(struct trt_http_conn* c, char* line, u32 cap,
+              u32 timeout_ms) {
   u32 n = 0;
   while (n + 1 < cap) {
     if (c->buf_pos >= c->buf_len) {
-      if (!net_fill(c, timeout_ms)) return 0;
+      int f = net_fill(c, timeout_ms);
+      if (f <= 0) {
+        line[n] = 0;
+        return f;  // 0 EOF, -1 error (err already named)
+      }
     }
     char ch = c->buf[c->buf_pos++];
     if (ch == '\n') {
-      // strip trailing \r
       if (n > 0 && line[n - 1] == '\r') --n;
       line[n] = 0;
       return 1;
     }
     line[n++] = ch;
   }
+  // Over-long line: fail named instead of truncating (a truncated
+  // Location/Content-Length would silently corrupt the download).
+  c->err = TRT_HTTP_E_INVALID_RESPONSE;
+  set_err(c->err);
   line[n] = 0;
-  return 1;
+  return -1;
 }
 
 }  // namespace
 
 namespace {
 int net_fill(struct trt_http_conn* c, u32 timeout_ms) {
-  if (c->tls_body) {
-    c->buf_pos = 0;
-    c->buf_len = 0;
-    if (c->tls_body_pos >= c->tls_body_len) {
-      c->err = TRT_HTTP_E_CANNOT_CONNECT;  // EOF for close-delimited reads
-      set_err(c->err);
-      return 0;
-    }
-    u64 avail = c->tls_body_len - c->tls_body_pos;
-    u32 take = avail > sizeof(c->buf) ? (u32)sizeof(c->buf) : (u32)avail;
-    memcpy(c->buf, c->tls_body + c->tls_body_pos, take);
-    c->tls_body_pos += take;
-    c->buf_len = take;
-    return 1;
-  }
-  if (c->sock == NET_INVALID) return 0;
   c->buf_pos = 0;
   c->buf_len = 0;
+  if (c->pull_fill) {
+    u32 got = 0;
+    int perr = TRT_HTTP_E_OK;
+    int r = c->pull_fill(c->pull_ctx, c->buf, (u32)sizeof(c->buf), &got,
+                         &perr);
+    if (r > 0 && got > 0) {
+      if (got > sizeof(c->buf)) got = (u32)sizeof(c->buf);
+      c->buf_len = got;
+      return 1;
+    }
+    if (r == 0) return 0;  // clean end of the OS stream
+    c->err = perr ? perr : (c->is_tls ? TRT_HTTP_E_TLS
+                                      : TRT_HTTP_E_CANNOT_CONNECT);
+    set_err(c->err);
+    return -1;
+  }
+  if (c->sock == NET_INVALID) {
+    c->err = TRT_HTTP_E_CANNOT_CONNECT;
+    set_err(c->err);
+    return -1;
+  }
   int w = net_wait(c->sock, 1, timeout_ms);
   if (w <= 0) {
     c->err = (w == 0) ? TRT_HTTP_E_TIMEOUT : TRT_HTTP_E_CANNOT_CONNECT;
     set_err(c->err);
-    return 0;
+    return -1;
   }
   int n = (int)recv(c->sock, c->buf, (int)sizeof(c->buf), 0);
-  if (n <= 0) {
+  if (n == 0) return 0;  // peer closed: clean EOF at the socket level
+  if (n < 0) {
     c->err = TRT_HTTP_E_CANNOT_CONNECT;
     set_err(c->err);
-    return 0;
+    return -1;
   }
   c->buf_len = (u32)n;
   return 1;
 }
+
+// Chunked mode: make sure a chunk is open. 1 = chunk data follows,
+// 0 = final chunk + trailers consumed (body complete), -1 = failure.
+int chunk_prime(struct trt_http_conn* c, u32 timeout_ms) {
+  if (c->chunk_done) return 0;
+  if (c->chunk_remaining > 0) return 1;
+  char line[128];
+  int lr = read_line(c, line, sizeof(line), timeout_ms);
+  if (lr != 1) {
+    if (lr == 0) {  // EOF where a chunk size was owed: truncated body
+      c->err = TRT_HTTP_E_TRUNCATED;
+      set_err(c->err);
+    }
+    return -1;
+  }
+  // Chunk-size is hex, optionally followed by ";extensions". An empty or
+  // non-hex size line is a protocol error, never a fake final chunk.
+  const char* p = line;
+  while (*p == ' ' || *p == '\t') ++p;
+  int hex = (*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f') ||
+            (*p >= 'A' && *p <= 'F');
+  if (!hex) {
+    c->err = TRT_HTTP_E_INVALID_RESPONSE;
+    set_err(c->err);
+    return -1;
+  }
+  unsigned long sz = strtoul(p, nullptr, 16);
+  if (sz == 0) {
+    for (;;) {  // trailers until the blank line
+      lr = read_line(c, line, sizeof(line), timeout_ms);
+      if (lr != 1) {
+        if (lr == 0) {
+          c->err = TRT_HTTP_E_TRUNCATED;
+          set_err(c->err);
+        }
+        return -1;
+      }
+      if (line[0] == 0) break;
+    }
+    c->chunk_done = 1;
+    c->eof = 1;
+    return 0;
+  }
+  c->chunk_remaining = (u64)sz;
+  return 1;
+}
+
+// Consume the CRLF after a chunk's data (bare LF tolerated, anything
+// else is a protocol error). 1 = consumed, -1 = failure.
+int chunk_consume_eol(struct trt_http_conn* c, u32 timeout_ms) {
+  int saw_cr = 0;
+  for (;;) {
+    if (c->buf_pos >= c->buf_len) {
+      int f = net_fill(c, timeout_ms);
+      if (f <= 0) {
+        if (f == 0) {
+          c->err = TRT_HTTP_E_TRUNCATED;
+          set_err(c->err);
+        }
+        return -1;
+      }
+    }
+    char ch = c->buf[c->buf_pos];
+    if (ch == '\r' && !saw_cr) {
+      saw_cr = 1;
+      ++c->buf_pos;
+      continue;
+    }
+    if (ch == '\n') {
+      ++c->buf_pos;
+      return 1;
+    }
+    c->err = TRT_HTTP_E_INVALID_RESPONSE;
+    set_err(c->err);
+    return -1;
+  }
+}
 }  // namespace
+
 
 struct trt_http_conn* trt_http_open(const char* host, u16 port,
                                     const char* request, u32 req_len,
@@ -461,76 +573,115 @@ struct trt_http_conn* trt_http_open(const char* host, u16 port,
   }
   c->sock = (intptr_t)s;
   c->err = TRT_HTTP_E_OK;
-  // Read the status line + headers (cap 16 KB).
-  char line[1024];
-  if (!read_line(c, line, sizeof(line), timeout_ms)) {
-    trt_http_close(c);
-    set_err(TRT_HTTP_E_CANNOT_CONNECT);
-    if (err_out) *err_out = TRT_HTTP_E_CANNOT_CONNECT;
-    return nullptr;
-  }
-  int status = 0;
-  // "HTTP/1.1 200 OK" — status is the first integer after "HTTP/x.y ".
-  const char* sp = strchr(line, ' ');
-  if (sp) status = atoi(sp + 1);
-  if (status <= 0) {
-    trt_http_close(c);
-    set_err(TRT_HTTP_E_CANNOT_CONNECT);
-    if (err_out) *err_out = TRT_HTTP_E_CANNOT_CONNECT;
-    return nullptr;
-  }
-  c->status = status;
-  // Headers into a growable buffer.
-  u32 hcap = 4096;
-  c->headers = (char*)malloc(hcap);
-  if (!c->headers) {
-    trt_http_close(c);
-    set_err(TRT_HTTP_E_NO_MEMORY);
-    if (err_out) *err_out = TRT_HTTP_E_NO_MEMORY;
-    return nullptr;
-  }
-  c->headers[0] = 0;
-  c->headers_len = 0;
-  while (1) {
-    if (!read_line(c, line, sizeof(line), timeout_ms)) {
+  c->timeout_ms = timeout_ms ? timeout_ms : 30000;
+  const int is_head =
+      request && req_len >= 5 && memcmp(request, "HEAD ", 5) == 0;
+  // Status line + headers. 1xx interim responses (100 Continue, 103
+  // Early Hints from CDNs) carry their own header block and are skipped;
+  // 101 is final (WebSocket upgrade). Header lines up to 8 KB so signed
+  // CDN Location URLs survive; the whole block is capped at 1 MB.
+  char line[8192];
+  for (int interim = 0;; ++interim) {
+    int lr = read_line(c, line, sizeof(line), timeout_ms);
+    if (lr != 1) {
+      int e = (lr < 0 && c->err) ? c->err : TRT_HTTP_E_CANNOT_CONNECT;
       trt_http_close(c);
-      set_err(TRT_HTTP_E_CANNOT_CONNECT);
-      if (err_out) *err_out = TRT_HTTP_E_CANNOT_CONNECT;
+      set_err(e);
+      if (err_out) *err_out = e;
       return nullptr;
     }
-    if (line[0] == 0) break;  // blank line = end of headers
-    u32 llen = (u32)strlen(line);
-    if (c->headers_len + llen + 3 > hcap) {
-      hcap *= 2;
-      char* nb = (char*)realloc(c->headers, hcap);
-      if (!nb) {
+    int status = 0;
+    const char* sp = strchr(line, ' ');
+    if (strncmp(line, "HTTP/", 5) == 0 && sp) status = atoi(sp + 1);
+    if (status <= 0) {
+      trt_http_close(c);
+      set_err(TRT_HTTP_E_INVALID_RESPONSE);
+      if (err_out) *err_out = TRT_HTTP_E_INVALID_RESPONSE;
+      return nullptr;
+    }
+    c->status = status;
+    u32 hcap = 4096;
+    c->headers = (char*)malloc(hcap);
+    if (!c->headers) {
+      trt_http_close(c);
+      set_err(TRT_HTTP_E_NO_MEMORY);
+      if (err_out) *err_out = TRT_HTTP_E_NO_MEMORY;
+      return nullptr;
+    }
+    c->headers[0] = 0;
+    c->headers_len = 0;
+    int bad = 0;
+    for (;;) {
+      lr = read_line(c, line, sizeof(line), timeout_ms);
+      if (lr != 1) {
+        bad = (lr < 0 && c->err) ? c->err : TRT_HTTP_E_CANNOT_CONNECT;
+        break;
+      }
+      if (line[0] == 0) break;  // blank line = end of headers
+      u32 llen = (u32)strlen(line);
+      if (c->headers_len + llen + 3 > 1024u * 1024u) {
+        bad = TRT_HTTP_E_NO_MEMORY;
+        break;
+      }
+      if (c->headers_len + llen + 3 > hcap) {
+        while (c->headers_len + llen + 3 > hcap) hcap *= 2;
+        char* nb = (char*)realloc(c->headers, hcap);
+        if (!nb) {
+          bad = TRT_HTTP_E_NO_MEMORY;
+          break;
+        }
+        c->headers = nb;
+      }
+      memcpy(c->headers + c->headers_len, line, llen);
+      c->headers_len += llen;
+      c->headers[c->headers_len++] = '\r';
+      c->headers[c->headers_len++] = '\n';
+      c->headers[c->headers_len] = 0;
+    }
+    if (bad) {
+      trt_http_close(c);
+      set_err(bad);
+      if (err_out) *err_out = bad;
+      return nullptr;
+    }
+    if (status >= 100 && status < 200 && status != 101) {
+      if (interim >= 8) {
         trt_http_close(c);
-        set_err(TRT_HTTP_E_NO_MEMORY);
-        if (err_out) *err_out = TRT_HTTP_E_NO_MEMORY;
+        set_err(TRT_HTTP_E_INVALID_RESPONSE);
+        if (err_out) *err_out = TRT_HTTP_E_INVALID_RESPONSE;
         return nullptr;
       }
-      c->headers = nb;
+      free(c->headers);
+      c->headers = nullptr;
+      c->headers_len = 0;
+      continue;
     }
-    memcpy(c->headers + c->headers_len, line, llen);
-    c->headers_len += llen;
-    c->headers[c->headers_len++] = '\r';
-    c->headers[c->headers_len++] = '\n';
-    c->headers[c->headers_len] = 0;
+    break;
   }
-  // Body mode.
+  // Body mode. HEAD / 204 / 304 have no body whatever Content-Length
+  // claims; chunked wins over Content-Length (RFC 9112) and the
+  // Transfer-Encoding value match is case-insensitive.
   char te_buf[128] = {0}, cl_buf[64] = {0};
   int has_te = trt_http_header(c, "Transfer-Encoding", te_buf, sizeof(te_buf));
   int has_cl = trt_http_header(c, "Content-Length", cl_buf, sizeof(cl_buf));
-  if (has_te && strstr(te_buf, "chunked")) {
+  if (is_head || c->status == 204 || c->status == 304) {
+    c->body_mode = 0;
+    c->body_remaining = 0;
+    c->body_total = 0;
+    c->eof = 1;
+  } else if (has_te && contains_ci(te_buf, "chunked")) {
     c->body_mode = 1;
     c->chunk_remaining = 0;
     c->chunk_done = 0;
+    c->body_total = 0;  // unknown until the final chunk: honest progress
   } else if (has_cl) {
     c->body_mode = 0;
     c->body_remaining = (u64)strtoull(cl_buf, nullptr, 10);
+    c->body_total = c->body_remaining;
     if (c->body_remaining == 0) c->eof = 1;
   } else {
     c->body_mode = 2;  // close-delimited
+    c->body_total = 0;
   }
   if (err_out) *err_out = TRT_HTTP_E_OK;
   return c;
@@ -568,27 +719,154 @@ int trt_http_header(struct trt_http_conn* c, const char* name, char* out,
 }
 
 u32 trt_http_available(struct trt_http_conn* c) {
-  if (!c) return 0;
-  u32 buffered = c->buf_len - c->buf_pos;
-  if (c->body_mode == 0 && (u64)buffered > c->body_remaining)
-    buffered = (u32)c->body_remaining;
-  return buffered;
+  if (!c || c->eof) return 0;
+  u64 buffered = (u64)(c->buf_len - c->buf_pos);
+  if (c->body_mode == 0 && buffered > c->body_remaining)
+    buffered = c->body_remaining;
+  if (c->body_mode == 1 && buffered > c->chunk_remaining)
+    buffered = c->chunk_remaining;  // framing bytes are not body bytes
+  return buffered > 0xFFFFFFFFull ? 0xFFFFFFFFu : (u32)buffered;
+}
+
+int trt_http_wait_available(struct trt_http_conn* c, u32* avail) {
+  if (!c || !avail) return 0;
+  *avail = 0;
+  if (c->pending_err) {
+    c->err = c->pending_err;
+    c->pending_err = 0;
+    set_err(c->err);
+    return 0;
+  }
+  if (c->eof) return 1;
+  u32 a = trt_http_available(c);
+  if (a > 0) {
+    *avail = a;
+    return 1;
+  }
+  const u32 timeout_ms = c->timeout_ms ? c->timeout_ms : 30000;
+  if (c->body_mode == 1) {
+    int pr = chunk_prime(c, timeout_ms);
+    if (pr == 0) return 1;  // final chunk: clean EOF, avail stays 0
+    if (pr < 0) return 0;
+    if (c->buf_pos >= c->buf_len) {
+      int f = net_fill(c, timeout_ms);
+      if (f == 0) {
+        c->err = TRT_HTTP_E_TRUNCATED;
+        set_err(c->err);
+        return 0;
+      }
+      if (f < 0) return 0;
+    }
+  } else {
+    int f = net_fill(c, timeout_ms);
+    if (f == 0) {
+      if (c->body_mode == 0 && c->body_remaining > 0) {
+        c->err = TRT_HTTP_E_TRUNCATED;
+        set_err(c->err);
+        return 0;
+      }
+      c->eof = 1;
+      return 1;
+    }
+    if (f < 0) return 0;
+  }
+  *avail = trt_http_available(c);
+  return 1;
+}
+
+void trt_http_progress(struct trt_http_conn* c, u64* done, u64* total) {
+  if (done) *done = c ? c->body_read : 0;
+  if (total) *total = c ? c->body_total : 0;
+}
+
+struct trt_http_conn* trt_http_conn_from_pull(
+    int status, const char* headers, int no_body, int is_tls, void* ctx,
+    trt_http_fill_fn fill, trt_http_close_fn close_fn, u32 timeout_ms,
+    int* err_out) {
+  if (!fill) {
+    if (close_fn) close_fn(ctx);
+    if (err_out) *err_out = TRT_HTTP_E_INVALID_RESPONSE;
+    set_err(TRT_HTTP_E_INVALID_RESPONSE);
+    return nullptr;
+  }
+  struct trt_http_conn* c =
+      (struct trt_http_conn*)calloc(1, sizeof(struct trt_http_conn));
+  if (!c) {
+    if (close_fn) close_fn(ctx);
+    if (err_out) *err_out = TRT_HTTP_E_NO_MEMORY;
+    set_err(TRT_HTTP_E_NO_MEMORY);
+    return nullptr;
+  }
+  c->sock = (intptr_t)NET_INVALID;
+  c->status = status;
+  c->is_tls = is_tls;
+  c->pull_ctx = ctx;
+  c->pull_fill = fill;
+  c->pull_close = close_fn;
+  c->timeout_ms = timeout_ms ? timeout_ms : 30000;
+  const char* h = headers ? headers : "";
+  size_t hlen = strlen(h);
+  c->headers = (char*)malloc(hlen + 1);
+  if (!c->headers) {
+    trt_http_close(c);  // releases the pull source too
+    if (err_out) *err_out = TRT_HTTP_E_NO_MEMORY;
+    set_err(TRT_HTTP_E_NO_MEMORY);
+    return nullptr;
+  }
+  memcpy(c->headers, h, hlen + 1);
+  c->headers_len = (u32)hlen;
+  // The OS stack already de-chunked. Content-Length bounds the body
+  // unless the entity is content-encoded (the OS stack may have
+  // decompressed it, so the wire length no longer matches the stream;
+  // total is then honestly unknown and EOF ends the body).
+  char cl_buf[64] = {0}, ce_buf[64] = {0};
+  int has_cl = trt_http_header(c, "Content-Length", cl_buf, sizeof(cl_buf));
+  int encoded = trt_http_header(c, "Content-Encoding", ce_buf,
+                                sizeof(ce_buf)) &&
+                !contains_ci(ce_buf, "identity");
+  if (no_body || status == 204 || status == 304) {
+    c->body_mode = 0;
+    c->eof = 1;
+  } else if (has_cl && !encoded) {
+    c->body_mode = 0;
+    c->body_remaining = (u64)strtoull(cl_buf, nullptr, 10);
+    c->body_total = c->body_remaining;
+    if (c->body_remaining == 0) c->eof = 1;
+  } else {
+    c->body_mode = 2;  // stream EOF ends the body
+    c->body_total = 0;
+  }
+  if (err_out) *err_out = TRT_HTTP_E_OK;
+  return c;
 }
 
 static int http_read_impl(struct trt_http_conn* c, char* buf, u32 len,
                           u32* got, int short_read) {
   if (!c || !buf || !got) return 0;
   *got = 0;
+  if (len == 0) return 1;
+  if (c->pending_err) {
+    c->err = c->pending_err;
+    c->pending_err = 0;
+    set_err(c->err);
+    return 0;
+  }
   if (c->eof) return 1;
-  u32 timeout_ms = 5000;
+  const u32 timeout_ms = c->timeout_ms ? c->timeout_ms : 30000;
+  u32 out = 0;
+  // Deliver real bytes already copied before surfacing a failure: the
+  // error is parked in pending_err and returned by the next read, so
+  // progress never loses bytes and failure is never faked as EOF.
+  int fail = 0;
   if (c->body_mode == 0) {
-    // content-length
     u32 want = len;
     if ((u64)want > c->body_remaining) want = (u32)c->body_remaining;
-    u32 out = 0;
     while (out < want) {
       if (c->buf_pos >= c->buf_len) {
-        if (!net_fill(c, timeout_ms)) return 0;
+        int f = net_fill(c, timeout_ms);
+        if (f == 0) fail = TRT_HTTP_E_TRUNCATED;
+        else if (f < 0) fail = c->err;
+        if (fail) break;
       }
       u32 avail = c->buf_len - c->buf_pos;
       u32 take = want - out;
@@ -599,36 +877,20 @@ static int http_read_impl(struct trt_http_conn* c, char* buf, u32 len,
       if (short_read) break;
     }
     c->body_remaining -= out;
-    *got = out;
-    if (c->body_remaining == 0) c->eof = 1;
-    return 1;
-  }
-  if (c->body_mode == 1) {
-    // chunked
-    u32 out = 0;
+    if (c->body_remaining == 0 && !fail) c->eof = 1;
+  } else if (c->body_mode == 1) {
     while (out < len) {
-      if (c->chunk_done) break;
-      if (c->chunk_remaining == 0) {
-        char line[64];
-        if (!read_line(c, line, sizeof(line), timeout_ms)) return 0;
-        // chunk-size may have extensions after ';'
-        char* semi = strchr(line, ';');
-        if (semi) *semi = 0;
-        unsigned long sz = strtoul(line, nullptr, 16);
-        if (sz == 0) {
-          // trailers until blank line
-          while (1) {
-            if (!read_line(c, line, sizeof(line), timeout_ms)) return 0;
-            if (line[0] == 0) break;
-          }
-          c->chunk_done = 1;
-          c->eof = 1;
-          break;
-        }
-        c->chunk_remaining = (u64)sz;
+      int pr = chunk_prime(c, timeout_ms);
+      if (pr == 0) break;  // final chunk: eof set by chunk_prime
+      if (pr < 0) {
+        fail = c->err;
+        break;
       }
       if (c->buf_pos >= c->buf_len) {
-        if (!net_fill(c, timeout_ms)) return 0;
+        int f = net_fill(c, timeout_ms);
+        if (f == 0) fail = TRT_HTTP_E_TRUNCATED;
+        else if (f < 0) fail = c->err;
+        if (fail) break;
       }
       u32 avail = c->buf_len - c->buf_pos;
       u64 want64 = (u64)(len - out);
@@ -639,39 +901,48 @@ static int http_read_impl(struct trt_http_conn* c, char* buf, u32 len,
       c->buf_pos += take;
       out += take;
       c->chunk_remaining -= take;
-      if (c->chunk_remaining == 0) {
-        // consume trailing CRLF after the chunk
-        for (int i = 0; i < 2; ++i) {
-          if (c->buf_pos >= c->buf_len) {
-            if (!net_fill(c, timeout_ms)) return 0;
-          }
-          ++c->buf_pos;
-        }
+      if (c->chunk_remaining == 0 &&
+          chunk_consume_eol(c, timeout_ms) < 0) {
+        fail = c->err;
+        break;
       }
       if (short_read && out > 0) break;
     }
-    *got = out;
-    return 1;
-  }
-  // close-delimited: read until the socket closes
-  u32 out = 0;
-  while (out < len) {
-    if (c->buf_pos >= c->buf_len) {
-      if (!net_fill(c, timeout_ms)) {
-        // EOF on a close-delimited body is success, not error.
-        c->eof = 1;
-        break;
+  } else {
+    // Close-delimited / pull stream: clean EOF ends the body; a named
+    // failure (timeout, TLS) is an error, never EOF.
+    while (out < len) {
+      if (c->buf_pos >= c->buf_len) {
+        int f = net_fill(c, timeout_ms);
+        if (f == 0) {
+          c->eof = 1;
+          break;
+        }
+        if (f < 0) {
+          fail = c->err;
+          break;
+        }
       }
+      u32 avail = c->buf_len - c->buf_pos;
+      u32 take = len - out;
+      if (take > avail) take = avail;
+      memcpy(buf + out, c->buf + c->buf_pos, take);
+      c->buf_pos += take;
+      out += take;
+      if (short_read) break;
     }
-    u32 avail = c->buf_len - c->buf_pos;
-    u32 take = len - out;
-    if (take > avail) take = avail;
-    memcpy(buf + out, c->buf + c->buf_pos, take);
-    c->buf_pos += take;
-    out += take;
-    if (short_read) break;
   }
+  c->body_read += out;
   *got = out;
+  if (fail) {
+    if (out > 0) {
+      c->pending_err = fail;
+      return 1;
+    }
+    c->err = fail;
+    set_err(fail);
+    return 0;
+  }
   return 1;
 }
 
@@ -689,9 +960,13 @@ int trt_http_read_some(struct trt_http_conn* c, char* buf, u32 len,
 int trt_http_read_raw(struct trt_http_conn* c, char* buf, u32 len, u32* got) {
   if (!c || !buf || !got) return 0;
   *got = 0;
-  if (c->tls_body) return 0;  // wss upgrade not supported over buffered TLS
+  if (c->pull_fill) {  // wss upgrade: no raw stream behind OS TLS
+    c->err = c->is_tls ? TRT_HTTP_E_TLS : TRT_HTTP_E_CANNOT_CONNECT;
+    set_err(c->err);
+    return 0;
+  }
   if (c->sock == NET_INVALID) return 0;
-  u32 timeout_ms = 5000;
+  u32 timeout_ms = c->timeout_ms ? c->timeout_ms : 30000;
   u32 out = 0;
   // Buffered bytes first (read-ahead left over from the header read).
   if (c->buf_pos < c->buf_len) {
@@ -732,9 +1007,14 @@ int trt_http_read_raw(struct trt_http_conn* c, char* buf, u32 len, u32* got) {
 
 int trt_http_send_raw(struct trt_http_conn* c, const char* buf, u32 len) {
   if (!c || !buf) return 0;
-  if (c->tls_body) return 0;
+  if (c->pull_fill) {
+    c->err = c->is_tls ? TRT_HTTP_E_TLS : TRT_HTTP_E_CANNOT_CONNECT;
+    set_err(c->err);
+    return 0;
+  }
   if (c->sock == NET_INVALID) return 0;
-  if (!net_send_all(c->sock, buf, len, 5000)) {
+  if (!net_send_all(c->sock, buf, len,
+                    c->timeout_ms ? c->timeout_ms : 30000)) {
     c->err = TRT_HTTP_E_CANNOT_CONNECT;
     set_err(c->err);
     return 0;
@@ -805,15 +1085,18 @@ int trt_net_probe(const char* host, u16 port, u32 timeout_ms) {
 
 }  // extern C (TLS impl is C++)
 
-// ---- HTTPS via the OS TLS stack -------------------------------------------
+// ---- HTTPS via the OS TLS stack (streaming) ------------------------------
 // Parse the caller's HTTP request text (request line, headers, blank
 // line, body) and re-issue it through the OS stack so certificate
-// validation, SNI and TLS are the platform's, never hand-rolled.
+// validation, SNI and TLS are the platform's, never hand-rolled. The
+// response body is NOT drained here: status/headers return as soon as
+// they arrive and the OS stream stays open behind a pull source
+// (trt_http_conn_from_pull), so patcher/CDN downloads stream with real
+// progress and no size cap. Accept-Encoding is not forwarded: the OS
+// stack may decompress, which would desync Content-Length accounting;
+// identity encoding keeps progress truthful. A certificate/TLS failure
+// is TRT_HTTP_E_TLS at open or mid-body, never a retry over HTTP.
 namespace {
-#ifdef _WIN32
-// Both Windows transports buffer the decoded entity before exposing it.
-constexpr size_t k_tls_body_limit = 64u * 1024u * 1024u;
-#endif
 struct parsed_request {
   std::string verb;
   std::string target;
@@ -867,58 +1150,83 @@ bool header_is(const std::string& name, const char* want) {
   }
   return true;
 }
-struct trt_http_conn* tls_conn_from_response(
-    int status, const std::string& headers, const std::string& body,
-    int* err_out) {
-  struct trt_http_conn* c =
-      (struct trt_http_conn*)calloc(1, sizeof(struct trt_http_conn));
-  if (!c) {
-    if (err_out) *err_out = TRT_HTTP_E_NO_MEMORY;
-    return nullptr;
-  }
-  c->sock = NET_INVALID;
-  c->status = status;
-  c->headers = (char*)malloc(headers.size() + 1);
-  c->tls_body = (char*)malloc(body.size() ? body.size() : 1);
-  if (!c->headers || !c->tls_body) {
-    trt_http_close(c);
-    if (err_out) *err_out = TRT_HTTP_E_NO_MEMORY;
-    return nullptr;
-  }
-  memcpy(c->headers, headers.data(), headers.size() + 1);
-  c->headers_len = (u32)headers.size();
-  memcpy(c->tls_body, body.data(), body.size());
-  c->tls_body_len = body.size();
-  // The OS stack already de-chunked; present as content-length.
-  c->body_mode = 0;
-  c->body_remaining = body.size();
-  if (body.empty()) c->eof = 1;
-  if (err_out) *err_out = TRT_HTTP_E_OK;
-  return c;
+// Headers the OS stack owns or that would desync streaming accounting.
+bool header_skip(const std::string& name, bool skip_accept_encoding) {
+  return header_is(name, "host") || header_is(name, "connection") ||
+         header_is(name, "content-length") ||
+         (skip_accept_encoding && header_is(name, "accept-encoding"));
 }
 #endif  // _WIN32
 }  // namespace
 
 #if defined(_WIN32) && defined(TIRAMISU_UWP_HOST)
+// WinRT pull source: HttpClient + response + DataReader stay alive in
+// the connection; each fill is one Partial LoadAsync, awaited with the
+// guest's per-read timeout (not a whole-download deadline, so a large
+// patch taking minutes streams instead of timing out).
+struct winrt_pull {
+  winrt::Windows::Foundation::IInspectable filter{nullptr};
+  winrt::Windows::Web::Http::HttpClient client{nullptr};
+  winrt::Windows::Web::Http::HttpResponseMessage response{nullptr};
+  winrt::Windows::Storage::Streams::DataReader reader{nullptr};
+  bool has_reader = false;
+  u32 timeout_ms = 30000;
+  template <typename Op>
+  auto await_op(Op op) -> decltype(op.GetResults()) {
+    if (op.wait_for(std::chrono::milliseconds(timeout_ms)) !=
+        winrt::Windows::Foundation::AsyncStatus::Started)
+      return op.GetResults();  // includes certificate errors
+    op.Cancel();
+    throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+  }
+};
+static int winrt_pull_fill(void* ctx_, char* buf, u32 cap, u32* got,
+                           int* err) {
+  winrt_pull* ctx = (winrt_pull*)ctx_;
+  *got = 0;
+  if (!ctx->has_reader) return 0;
+  try {
+    const u32 count = ctx->await_op(ctx->reader.LoadAsync(cap));
+    if (count == 0) return 0;  // clean end of the TLS stream
+    const u32 take = count > cap ? cap : count;
+    ctx->reader.ReadBytes(winrt::array_view<uint8_t>(
+        (uint8_t*)buf, (uint8_t*)buf + take));
+    *got = take;
+    return 1;
+  } catch (const winrt::hresult_error& ex) {
+    *err = ex.code() == HRESULT_FROM_WIN32(ERROR_TIMEOUT)
+               ? TRT_HTTP_E_TIMEOUT
+               : TRT_HTTP_E_TLS;  // named, never clean EOF
+    return -1;
+  } catch (...) {
+    *err = TRT_HTTP_E_TLS;
+    return -1;
+  }
+}
+static void winrt_pull_close(void* ctx_) { delete (winrt_pull*)ctx_; }
+
 static struct trt_http_conn* tls_open_os(const char* host, u16 port,
                                          const parsed_request& pr,
                                          u32 timeout_ms, int* err_out) {
+  winrt_pull* pull = nullptr;
   try {
     try {
       winrt::init_apartment(winrt::apartment_type::multi_threaded);
     } catch (...) {
     }
     using namespace winrt::Windows::Web::Http;
+    pull = new winrt_pull();
+    pull->timeout_ms = timeout_ms ? timeout_ms : 30000;
     const auto factory =
         winrt::get_activation_factory<winrt::Windows::Foundation::IActivationFactory>(
             RuntimeClass_Windows_Web_Http_Filters_HttpBaseProtocolFilter);
-    const auto filter =
+    pull->filter =
         factory.ActivateInstance<winrt::Windows::Foundation::IInspectable>();
     const auto options =
-        filter.as<::ABI::Windows::Web::Http::Filters::IHttpBaseProtocolFilter>();
+        pull->filter.as<::ABI::Windows::Web::Http::Filters::IHttpBaseProtocolFilter>();
     winrt::check_hresult(options->put_AllowAutoRedirect(false));
     winrt::check_hresult(options->put_AllowUI(false));
-    HttpClient client(filter.as<Filters::IHttpFilter>());
+    pull->client = HttpClient(pull->filter.as<Filters::IHttpFilter>());
     const std::string url = "https://" + std::string(host) + ":" + std::to_string(port) + pr.target;
     HttpRequestMessage request(HttpMethod(winrt::to_hstring(pr.verb)),
                                winrt::Windows::Foundation::Uri(
@@ -933,9 +1241,7 @@ static struct trt_http_conn* tls_open_os(const char* host, u16 port,
       request.Content(HttpBufferContent(writer.DetachBuffer()));
     }
     for (const auto& h : pr.headers) {
-      if (header_is(h.first, "host") || header_is(h.first, "connection") ||
-          header_is(h.first, "content-length"))
-        continue;
+      if (header_skip(h.first, true)) continue;  // WinRT may decompress
       if (header_is(h.first, "content-type") && request.Content()) {
         request.Content().Headers().TryAppendWithoutValidation(
             winrt::to_hstring(h.first), winrt::to_hstring(h.second));
@@ -944,147 +1250,175 @@ static struct trt_http_conn* tls_open_os(const char* host, u16 port,
             winrt::to_hstring(h.first), winrt::to_hstring(h.second));
       }
     }
-    using Clock = std::chrono::steady_clock;
-    const auto deadline = Clock::now() + std::chrono::milliseconds(timeout_ms);
-    const auto await_tls = [&](auto op) {
-      const auto left = deadline - Clock::now();
-      if (left > Clock::duration::zero() &&
-          op.wait_for(std::chrono::ceil<std::chrono::milliseconds>(left)) !=
-              winrt::Windows::Foundation::AsyncStatus::Started)
-        return op.GetResults();  // Includes certificate errors. Never retry over HTTP.
-      op.Cancel();
-      throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
-    };
-    const auto response = await_tls(client.SendRequestAsync(
+    // Headers-read completion: return to the guest now, stream the body.
+    pull->response = pull->await_op(pull->client.SendRequestAsync(
         request, HttpCompletionOption::ResponseHeadersRead));
     std::string headers;
-    for (const auto& kv : response.Headers()) {
+    for (const auto& kv : pull->response.Headers()) {
       headers += winrt::to_string(kv.Key());
       headers += ": ";
       headers += winrt::to_string(kv.Value());
       headers += "\r\n";
     }
-    std::string body;
-    if (response.Content()) {
-      for (const auto& kv : response.Content().Headers()) {
+    if (pull->response.Content()) {
+      for (const auto& kv : pull->response.Content().Headers()) {
         headers += winrt::to_string(kv.Key());
         headers += ": ";
         headers += winrt::to_string(kv.Value());
         headers += "\r\n";
       }
       using namespace winrt::Windows::Storage::Streams;
-      DataReader reader(await_tls(response.Content().ReadAsInputStreamAsync()));
-      reader.InputStreamOptions(InputStreamOptions::Partial);
-      while (const u32 count = await_tls(reader.LoadAsync(64 * 1024))) {
-        if (count > k_tls_body_limit - body.size()) {
-          *err_out = TRT_HTTP_E_NO_MEMORY;
-          return nullptr;
-        }
-        const size_t at = body.size();
-        body.resize(at + count);
-        reader.ReadBytes(winrt::array_view<uint8_t>(
-            (uint8_t*)body.data() + at, (uint8_t*)body.data() + body.size()));
-      }
+      pull->reader = DataReader(
+          pull->await_op(pull->response.Content().ReadAsInputStreamAsync()));
+      pull->reader.InputStreamOptions(InputStreamOptions::Partial);
+      pull->has_reader = true;
     }
-    return tls_conn_from_response((int)response.StatusCode(), headers, body,
-                                  err_out);
+    struct trt_http_conn* c = trt_http_conn_from_pull(
+        (int)pull->response.StatusCode(), headers.c_str(),
+        pr.verb == "HEAD", 1, pull, winrt_pull_fill, winrt_pull_close,
+        pull->timeout_ms, err_out);
+    pull = nullptr;  // owned by the connection (or released on failure)
+    return c;
   } catch (const winrt::hresult_error& ex) {
-    *err_out = ex.code() == HRESULT_FROM_WIN32(ERROR_TIMEOUT) ? TRT_HTTP_E_TIMEOUT : TRT_HTTP_E_TLS;
+    delete pull;
+    if (err_out)
+      *err_out = ex.code() == HRESULT_FROM_WIN32(ERROR_TIMEOUT)
+                     ? TRT_HTTP_E_TIMEOUT
+                     : TRT_HTTP_E_TLS;
     return nullptr;
   } catch (...) {
+    delete pull;
     if (err_out) *err_out = TRT_HTTP_E_TLS;
     set_err(TRT_HTTP_E_TLS);
     return nullptr;
   }
 }
 #elif defined(_WIN32)
+// Desktop WinHTTP pull source: the HINTERNET request stays open and
+// each fill is QueryDataAvailable + ReadData, exactly the streaming
+// shape WinHttpReadData guests expect. No whole-body buffer, no cap.
+struct winhttp_pull {
+  HINTERNET ses = nullptr;
+  HINTERNET con = nullptr;
+  HINTERNET req = nullptr;
+};
+static int winhttp_map_err(DWORD e) {
+  if (e == 12002) return TRT_HTTP_E_TIMEOUT;    // ERROR_WINHTTP_TIMEOUT
+  if (e == 12030) return TRT_HTTP_E_TRUNCATED;  // CONNECTION_ERROR
+  return TRT_HTTP_E_TLS;  // incl. 12157 SECURE_CHANNEL_ERROR
+}
+static int winhttp_pull_fill(void* ctx_, char* buf, u32 cap, u32* got,
+                             int* err) {
+  winhttp_pull* ctx = (winhttp_pull*)ctx_;
+  *got = 0;
+  DWORD avail = 0;
+  if (!WinHttpQueryDataAvailable(ctx->req, &avail)) {
+    *err = winhttp_map_err(GetLastError());
+    return -1;
+  }
+  if (avail == 0) return 0;  // clean end of the TLS stream
+  DWORD want = avail > cap ? cap : avail;
+  DWORD read = 0;
+  if (!WinHttpReadData(ctx->req, buf, want, &read)) {
+    *err = winhttp_map_err(GetLastError());
+    return -1;
+  }
+  if (read == 0) {
+    *err = TRT_HTTP_E_TRUNCATED;  // promised bytes, then nothing
+    return -1;
+  }
+  *got = (u32)read;
+  return 1;
+}
+static void winhttp_pull_close(void* ctx_) {
+  winhttp_pull* ctx = (winhttp_pull*)ctx_;
+  if (ctx->req) WinHttpCloseHandle(ctx->req);
+  if (ctx->con) WinHttpCloseHandle(ctx->con);
+  if (ctx->ses) WinHttpCloseHandle(ctx->ses);
+  delete ctx;
+}
 static struct trt_http_conn* tls_open_os(const char* host, u16 port,
                                          const parsed_request& pr,
                                          u32 timeout_ms, int* err_out) {
   std::wstring whost(host, host + strlen(host));
   std::wstring wverb(pr.verb.begin(), pr.verb.end());
   std::wstring wtarget(pr.target.begin(), pr.target.end());
-  HINTERNET ses = WinHttpOpen(L"Tiramisu/1.0", WINHTTP_ACCESS_TYPE_NO_PROXY,
-                              WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-  if (!ses) {
+  winhttp_pull* pull = new winhttp_pull();
+  pull->ses = WinHttpOpen(L"Tiramisu/1.0", WINHTTP_ACCESS_TYPE_NO_PROXY,
+                          WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!pull->ses) {
+    delete pull;
     if (err_out) *err_out = TRT_HTTP_E_TLS;
     return nullptr;
   }
-  WinHttpSetTimeouts(ses, (int)timeout_ms, (int)timeout_ms, (int)timeout_ms,
-                     (int)timeout_ms);
-  struct trt_http_conn* out = nullptr;
-  HINTERNET con = WinHttpConnect(ses, whost.c_str(), port, 0);
-  HINTERNET req =
-      con ? WinHttpOpenRequest(con, wverb.c_str(), wtarget.c_str(), nullptr,
-                               WINHTTP_NO_REFERER,
-                               WINHTTP_DEFAULT_ACCEPT_TYPES,
-                               WINHTTP_FLAG_SECURE)
-          : nullptr;
+  WinHttpSetTimeouts(pull->ses, (int)timeout_ms, (int)timeout_ms,
+                     (int)timeout_ms, (int)timeout_ms);
+  pull->con = WinHttpConnect(pull->ses, whost.c_str(), port, 0);
+  pull->req =
+      pull->con ? WinHttpOpenRequest(pull->con, wverb.c_str(),
+                                     wtarget.c_str(), nullptr,
+                                     WINHTTP_NO_REFERER,
+                                     WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                     WINHTTP_FLAG_SECURE)
+                : nullptr;
   DWORD redirects = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
-  if (req && WinHttpSetOption(req, WINHTTP_OPTION_REDIRECT_POLICY, &redirects, sizeof(redirects))) {
+  bool ok = pull->req &&
+            WinHttpSetOption(pull->req, WINHTTP_OPTION_REDIRECT_POLICY,
+                             &redirects, sizeof(redirects));
+  std::string headers;
+  int status = 0;
+  if (ok) {
     std::wstring hdrs;
     for (const auto& h : pr.headers) {
-      if (header_is(h.first, "host") || header_is(h.first, "connection") ||
-          header_is(h.first, "content-length"))
-        continue;
+      if (header_skip(h.first, false)) continue;  // no auto-decompress
       hdrs.append(h.first.begin(), h.first.end());
       hdrs += L": ";
       hdrs.append(h.second.begin(), h.second.end());
       hdrs += L"\r\n";
     }
-    if (WinHttpSendRequest(req, hdrs.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS
-                                             : hdrs.c_str(),
-                           (DWORD)-1L, (LPVOID)pr.body.data(),
-                           (DWORD)pr.body.size(), (DWORD)pr.body.size(), 0) &&
-        WinHttpReceiveResponse(req, nullptr)) {
-      DWORD status = 0, slen = sizeof(status);
-      const bool has_status = WinHttpQueryHeaders(req,
-                          WINHTTP_QUERY_STATUS_CODE |
-                              WINHTTP_QUERY_FLAG_NUMBER,
-                          WINHTTP_HEADER_NAME_BY_INDEX, &status, &slen,
-                          WINHTTP_NO_HEADER_INDEX);
-      DWORD hlen = 0;
-      WinHttpQueryHeaders(req, WINHTTP_QUERY_RAW_HEADERS_CRLF,
-                          WINHTTP_HEADER_NAME_BY_INDEX, nullptr, &hlen,
-                          WINHTTP_NO_HEADER_INDEX);
-      std::wstring wheader(hlen / sizeof(wchar_t) + 1, L'\0');
-      const bool has_headers = WinHttpQueryHeaders(req, WINHTTP_QUERY_RAW_HEADERS_CRLF,
-                          WINHTTP_HEADER_NAME_BY_INDEX, wheader.data(), &hlen,
-                          WINHTTP_NO_HEADER_INDEX);
-      std::string headers;
-      for (wchar_t ch : wheader)
-        if (ch) headers.push_back(ch < 128 ? (char)ch : '?');
-      // Drop the status line; trt_http_header expects header lines only.
-      const size_t eol = headers.find("\r\n");
-      if (eol != std::string::npos) headers = headers.substr(eol + 2);
-      std::string body;
-      bool complete = has_status && has_headers;
-      while (complete) {
-        DWORD avail = 0;
-        if (!WinHttpQueryDataAvailable(req, &avail)) { complete = false; break; }
-        if (!avail) break;
-        const size_t at = body.size();
-        if (avail > k_tls_body_limit - at) {
-          *err_out = TRT_HTTP_E_NO_MEMORY;
-          complete = false;
-          break;
-        }
-        body.resize(at + avail);
-        DWORD read = 0;
-        if (!WinHttpReadData(req, body.data() + at, avail, &read) || !read) {
-          complete = false;
-          break;
-        }
-        body.resize(at + read);
-      }
-      if (complete) out = tls_conn_from_response((int)status, headers, body, err_out);
-    }
+    ok = WinHttpSendRequest(pull->req,
+                            hdrs.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS
+                                         : hdrs.c_str(),
+                            (DWORD)-1L, (LPVOID)pr.body.data(),
+                            (DWORD)pr.body.size(), (DWORD)pr.body.size(),
+                            0) &&
+         WinHttpReceiveResponse(pull->req, nullptr);
   }
-  if (!out && err_out && *err_out == TRT_HTTP_E_OK) *err_out = TRT_HTTP_E_TLS;
-  if (req) WinHttpCloseHandle(req);
-  if (con) WinHttpCloseHandle(con);
-  WinHttpCloseHandle(ses);
-  return out;
+  if (ok) {
+    DWORD st = 0, slen = sizeof(st);
+    ok = WinHttpQueryHeaders(pull->req,
+                             WINHTTP_QUERY_STATUS_CODE |
+                                 WINHTTP_QUERY_FLAG_NUMBER,
+                             WINHTTP_HEADER_NAME_BY_INDEX, &st, &slen,
+                             WINHTTP_NO_HEADER_INDEX);
+    status = (int)st;
+  }
+  if (ok) {
+    DWORD hlen = 0;
+    WinHttpQueryHeaders(pull->req, WINHTTP_QUERY_RAW_HEADERS_CRLF,
+                        WINHTTP_HEADER_NAME_BY_INDEX, nullptr, &hlen,
+                        WINHTTP_NO_HEADER_INDEX);
+    std::wstring wheader(hlen / sizeof(wchar_t) + 1, L'\0');
+    ok = WinHttpQueryHeaders(pull->req, WINHTTP_QUERY_RAW_HEADERS_CRLF,
+                             WINHTTP_HEADER_NAME_BY_INDEX, wheader.data(),
+                             &hlen, WINHTTP_NO_HEADER_INDEX);
+    for (wchar_t ch : wheader)
+      if (ch) headers.push_back(ch < 128 ? (char)ch : '?');
+    const size_t eol = headers.find("\r\n");
+    if (eol != std::string::npos) headers = headers.substr(eol + 2);
+  }
+  if (!ok) {
+    int e = winhttp_map_err(GetLastError());
+    winhttp_pull_close(pull);
+    if (err_out) *err_out = e;
+    set_err(e);
+    return nullptr;
+  }
+  // Headers are in; the body streams through the pull source.
+  return trt_http_conn_from_pull(status, headers.c_str(),
+                                 pr.verb == "HEAD", 1, pull,
+                                 winhttp_pull_fill, winhttp_pull_close,
+                                 timeout_ms, err_out);
 }
 #else
 static struct trt_http_conn* tls_open_os(const char*, u16,
@@ -1121,12 +1455,17 @@ struct trt_http_conn* trt_http_open_tls(const char* host, u16 port, int use_tls,
 
 void trt_http_close(struct trt_http_conn* c) {
   if (!c) return;
+  if (c->pull_close) {
+    c->pull_close(c->pull_ctx);  // closes the OS TLS stream/handles
+    c->pull_ctx = nullptr;
+    c->pull_fill = nullptr;
+    c->pull_close = nullptr;
+  }
   if (c->sock != NET_INVALID) {
     NET_CLOSE((sock_t)c->sock);
     c->sock = NET_INVALID;
   }
   free(c->headers);
-  free(c->tls_body);
   free(c);
 }
 

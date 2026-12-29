@@ -535,6 +535,24 @@ static const char* pe_sym_display(const char* sym_name, u16 ordinal,
   return buf;
 }
 
+// e127log: a static-import bind miss (resolver returned NULL; the slot is
+// about to get a synthesized honest-fail thunk, a PE32 guarded marker, or
+// the load hard-fails) was visible only in missing_imports/log, never in
+// the exit ring -- so a guest that bound stubs at load and exited 127
+// internally showed an empty ring. Record "import:<leaf>!<sym>" (leaf
+// only: import names can carry paths; entry under the 96-char ingest cap).
+static void record_import_miss(const char* mod_name, const char* sym_name,
+                               u16 ordinal) {
+  const char* leaf = mod_name ? mod_name : "?";
+  for (const char* q = leaf; *q; ++q)
+    if (*q == '/' || *q == '\\') leaf = q + 1;
+  char symbuf[16];
+  char entry[128];
+  snprintf(entry, sizeof(entry), "import:%.48s!%.40s", leaf,
+           pe_sym_display(sym_name, ordinal, symbuf, sizeof(symbuf)));
+  trt_failed_gpa_record(entry);
+}
+
 static bool pe_cstr_in_image(const u8* base, u64 rva, u64 image_size,
                              size_t max_len) {
   if (rva >= image_size) return false;
@@ -1768,9 +1786,15 @@ static int map_pe_for_dll(const trt_backend* be, const trt_resolver* rs,
     base = be->alloc((size_t)size_of_image, 0);
     if (base) logf_be(be, "trt: preferred base unavailable, relocated");
   }
-  if (!base)
-    return fail(&img, be, can_relocate ? TRT_ERR_ALLOC : TRT_ERR_NO_BASE,
-                "VirtualAlloc/map failed");
+  if (!base) {
+    // Class of 09 / DELTARUNE (6 mapfail:NO_BASE records): the bare detail
+    // named no addresses, so telemetry could not say whether the preferred
+    // base was occupied or unusable. Carry pref/size in the detail.
+    char d[128];
+    snprintf(d, sizeof(d), "VirtualAlloc/map failed pref=0x%llx size=0x%llx",
+             (unsigned long long)preferred, (unsigned long long)size_of_image);
+    return fail(&img, be, can_relocate ? TRT_ERR_ALLOC : TRT_ERR_NO_BASE, d);
+  }
   // the image is real committed memory: charge SizeOfImage (commit + VA)
   // to the guest budget; a refusal releases the reservation and fails the
   // load with a named budget error instead of an uncharged image
@@ -1842,8 +1866,15 @@ static int map_pe_for_dll(const trt_backend* be, const trt_resolver* rs,
 
   // ---- 5. relocations (only when loaded off preferred base) ----
   if (delta != 0) {
-    if (!can_relocate)
-      return fail(&img, be, TRT_ERR_NO_BASE, "delta != 0 and no reloc directory");
+    if (!can_relocate) {
+      char d[160];
+      snprintf(d, sizeof(d),
+               "delta != 0 and no reloc directory pref=0x%llx got=0x%llx size=0x%llx",
+               (unsigned long long)preferred,
+               (unsigned long long)(uintptr_t)img.base,
+               (unsigned long long)size_of_image);
+      return fail(&img, be, TRT_ERR_NO_BASE, d);
+    }
     if (!has_relocs) {
       logf_be(be, "trt: dynamic-base image has empty .reloc (0 fixups); relocated");
     } else {
@@ -1959,6 +1990,7 @@ static int map_pe_for_dll(const trt_backend* be, const trt_resolver* rs,
           return ieq_ci(base, "unityplayer.dll") || ieq_ci(base, "unityplayer");
         };
         void* fn = rs->resolve(rs->user, mod_name, sym_name, ordinal);
+        if (!fn) record_import_miss(mod_name, sym_name, ordinal);
         if (!fn && !strict && !trt_runtime_depot_has_source(mod_name) &&
             !is_non_synthesizable_engine_mod(mod_name)) {
           // R1: bind an honest-fail thunk (named failure at call time)
@@ -2438,8 +2470,13 @@ extern "C" int trt_map_pe32(const trt_backend* be, const trt_resolver* rs,
 
   // ---- 5. relocations (only when the guest base differs from preferred) ----
   if (delta32 != 0) {
-    if (!can_relocate)
-      return fail(&img, be, TRT_ERR_NO_BASE, "guest delta != 0 and no reloc directory");
+    if (!can_relocate) {
+      char d[160];
+      snprintf(d, sizeof(d),
+               "guest delta != 0 and no reloc directory pref=0x%x got=0x%x size=0x%llx",
+               preferred32, guest_base, (unsigned long long)size_of_image);
+      return fail(&img, be, TRT_ERR_NO_BASE, d);
+    }
     if (!has_relocs) {
       logf_be(be, "trt: PE32 dynamic-base image has empty .reloc (0 fixups); relocated");
     } else {
@@ -2545,6 +2582,7 @@ extern "C" int trt_map_pe32(const trt_backend* be, const trt_resolver* rs,
         }
         void* fn = rs->resolve(rs->user, mod_name, sym_name, ordinal);
         if (!fn && !ordinal) fn = trt_pe32_crt_intrinsic(mod_name, sym_name);
+        if (!fn) record_import_miss(mod_name, sym_name, ordinal);
         if (!fn) {
           // Keep unused gaps mappable. Stop in the interpreter if reached.
           char line[256];

@@ -48,6 +48,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -792,11 +793,50 @@ static bool gap_u16_istartswith(const u16* a, const char* b) {
   return true;
 }
 
+// Answers are stored UTF-8 (native language/currency names); decode to
+// UTF-16 properly. The old byte-wise copy turned "日本語" into nine
+// Latin-1 mojibake code units and reported the byte length as cch.
+static int gap_utf8_units(const char* s) {
+  int units = 0;
+  for (size_t i = 0; s[i];) {
+    const u8 c = (u8)s[i];
+    int len = (c < 0x80) ? 1 : (c & 0xE0) == 0xC0 ? 2
+              : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 1;
+    units += (len == 4) ? 2 : 1;
+    i += (size_t)len;
+  }
+  return units;
+}
 static int gap_write_u16_answer(const char* s, u16* out, int cap) {
-  const int need = (int)strlen(s) + 1;
+  const int need = gap_utf8_units(s) + 1;
   if (!out || cap == 0) return need;
   if (cap < need) { trt_SetLastError(122); return 0; }
-  gap_ascii_to_u16(s, out, cap);
+  int o = 0;
+  for (size_t i = 0; s[i];) {
+    const u8 c = (u8)s[i];
+    u32 cp = c;
+    int len = 1;
+    if ((c & 0xE0) == 0xC0 && s[i + 1]) {
+      cp = ((c & 0x1F) << 6) | ((u8)s[i + 1] & 0x3F); len = 2;
+    } else if ((c & 0xF0) == 0xE0 && s[i + 1] && s[i + 2]) {
+      cp = ((c & 0x0F) << 12) | (((u8)s[i + 1] & 0x3F) << 6) |
+           ((u8)s[i + 2] & 0x3F);
+      len = 3;
+    } else if ((c & 0xF8) == 0xF0 && s[i + 1] && s[i + 2] && s[i + 3]) {
+      cp = ((c & 0x07) << 18) | (((u8)s[i + 1] & 0x3F) << 12) |
+           (((u8)s[i + 2] & 0x3F) << 6) | ((u8)s[i + 3] & 0x3F);
+      len = 4;
+    }
+    if (cp > 0xFFFF) {
+      const u32 v = cp - 0x10000;
+      out[o++] = (u16)(0xD800 + (v >> 10));
+      out[o++] = (u16)(0xDC00 + (v & 0x3F));
+    } else {
+      out[o++] = (u16)cp;
+    }
+    i += (size_t)len;
+  }
+  out[o] = 0;
   return need;
 }
 
@@ -862,33 +902,50 @@ struct trt_locale_entry {
   const char* curr_symbol;   // "$", "¥", "€", etc.
   const char* intl_curr;     // "USD", "JPY", "EUR", etc.
   u32 curr_digits;           // 2 for USD, 0 for JPY
+  // Format data (fonts-ime-locale locale): real per-locale values, not
+  // en-US answers for every locale as before.
+  const char* decimal;       // LOCALE_SDECIMAL
+  const char* thousand;      // LOCALE_STHOUSAND
+  const char* short_date;    // LOCALE_SSHORTDATE
+  const char* long_date;     // LOCALE_SLONGDATE
+  const char* time_fmt;      // LOCALE_STIMEFORMAT
+  const char* short_time;    // LOCALE_SSHORTTIME
+  const char* am;            // LOCALE_S1159
+  const char* pm;            // LOCALE_S2359
+  const char* first_day;     // LOCALE_IFIRSTDAYOFWEEK (0=Mon..6=Sun)
+  const char* eng_curr;      // LOCALE_SENGCURRNAME
+  const char* native_curr;   // LOCALE_SNATIVECURRNAME
+  const char* date_sep;      // LOCALE_SDATE
+  const char* iso639_2;      // LOCALE_SISO639LANGNAME2
+  int idate;                 // 0=MDY 1=DMY 2=YMD
+  int itime;                 // 0=12h 1=24h
 };
 
 static const trt_locale_entry k_locales[] = {
     {"en-US", "en", "US", "ENU", "USA", "English", "United States",
-     "English (United States)", "English", 0x0409, 1252, 437, 1, "$", "USD", 2},
+     "English (United States)", "English", 0x0409, 1252, 437, 1, "$", "USD", 2, ".", ",", "M/d/yyyy", "dddd, MMMM d, yyyy", "h:mm:ss tt", "h:mm tt", "AM", "PM", "6", "US Dollar", "US Dollar", "/", "eng", 0, 0},
     {"ja-JP", "ja", "JP", "JPN", "JPN", "Japanese", "Japan",
-     "Japanese (Japan)", "\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e", 0x0411, 932, 932, 81, "\xc2\xa5", "JPY", 0},
+     "Japanese (Japan)", "\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e", 0x0411, 932, 932, 81, "\xc2\xa5", "JPY", 0, ".", ",", "yyyy/MM/dd", "yyyy'\xe5\xb9\xb4'M'\xe6\x9c\x88'd'\xe6\x97\xa5'", "H:mm:ss", "H:mm", "\xe5\x8d\x88\xe5\x89\x8d", "\xe5\x8d\x88\xe5\xbe\x8c", "6", "Japanese Yen", "\xe5\x86\x86", "/", "jpn", 2, 1},
     {"de-DE", "de", "DE", "DEU", "DEU", "German", "Germany",
-     "German (Germany)", "Deutsch", 0x0407, 1252, 850, 49, "\xe2\x82\xac", "EUR", 2},
+     "German (Germany)", "Deutsch", 0x0407, 1252, 850, 49, "\xe2\x82\xac", "EUR", 2, ",", ".", "dd.MM.yyyy", "dddd, d. MMMM yyyy", "HH:mm:ss", "HH:mm", "AM", "PM", "0", "Euro", "Euro", ".", "deu", 1, 1},
     {"fr-FR", "fr", "FR", "FRA", "FRA", "French", "France",
-     "French (France)", "Fran\xc3\xa7\x61is", 0x040c, 1252, 850, 33, "\xe2\x82\xac", "EUR", 2},
+     "French (France)", "Fran\xc3\xa7\x61is", 0x040c, 1252, 850, 33, "\xe2\x82\xac", "EUR", 2, ",", " ", "dd/MM/yyyy", "dddd d MMMM yyyy", "HH:mm:ss", "HH:mm", "AM", "PM", "0", "Euro", "euro", "/", "fra", 1, 1},
     {"es-ES", "es", "ES", "ESN", "ESP", "Spanish", "Spain",
-     "Spanish (Spain)", "Espa\xc3\xb1ol", 0x0c0a, 1252, 850, 34, "\xe2\x82\xac", "EUR", 2},
+     "Spanish (Spain)", "Espa\xc3\xb1ol", 0x0c0a, 1252, 850, 34, "\xe2\x82\xac", "EUR", 2, ",", ".", "dd/MM/yyyy", "dddd, d 'de' MMMM 'de' yyyy", "H:mm:ss", "H:mm", "a. m.", "p. m.", "0", "Euro", "euro", "/", "spa", 1, 1},
     {"it-IT", "it", "IT", "ITA", "ITA", "Italian", "Italy",
-     "Italian (Italy)", "Italiano", 0x0410, 1252, 850, 39, "\xe2\x82\xac", "EUR", 2},
+     "Italian (Italy)", "Italiano", 0x0410, 1252, 850, 39, "\xe2\x82\xac", "EUR", 2, ",", ".", "dd/MM/yyyy", "dddd d MMMM yyyy", "HH:mm:ss", "HH:mm", "AM", "PM", "0", "Euro", "euro", "/", "ita", 1, 1},
     {"ko-KR", "ko", "KR", "KOR", "KOR", "Korean", "Korea",
-     "Korean (Korea)", "\xed\x95\x9c\xea\xb5\xad\xec\x96\xb4", 0x0412, 949, 949, 82, "\xe2\x82\xa9", "KRW", 0},
+     "Korean (Korea)", "\xed\x95\x9c\xea\xb5\xad\xec\x96\xb4", 0x0412, 949, 949, 82, "\xe2\x82\xa9", "KRW", 0, ".", ",", "yyyy-MM-dd", "yyyy'\xeb\x85\x84' M'\xec\x9b\x94' d'\xec\x9d\xbc'", "tt h:mm:ss", "tt h:mm", "\xec\x98\xa4\xec\xa0\x84", "\xec\x98\xa4\xed\x9b\x84", "6", "Korean Won", "\xec\x9b\x90", "-", "kor", 2, 0},
     {"zh-CN", "zh", "CN", "CHS", "CHN", "Chinese", "China",
-     "Chinese (Simplified, China)", "\xe7\xae\x80\xe4\xbd\x93\xe4\xb8\xad\xe6\x96\x87", 0x0804, 936, 936, 86, "\xc2\xa5", "CNY", 2},
+     "Chinese (Simplified, China)", "\xe7\xae\x80\xe4\xbd\x93\xe4\xb8\xad\xe6\x96\x87", 0x0804, 936, 936, 86, "\xc2\xa5", "CNY", 2, ".", ",", "yyyy/M/d", "yyyy'\xe5\xb9\xb4'M'\xe6\x9c\x88'd'\xe6\x97\xa5'", "H:mm:ss", "H:mm", "\xe4\xb8\x8a\xe5\x8d\x88", "\xe4\xb8\x8b\xe5\x8d\x88", "0", "Chinese Yuan", "\xe4\xba\xba\xe6\xb0\x91\xe5\xb8\x81", "/", "zho", 2, 1},
     {"zh-TW", "zh", "TW", "CHT", "TWN", "Chinese", "Taiwan",
-     "Chinese (Traditional, Taiwan)", "\xe7\xb9\x81\xe9\xab\x94\xe4\xb8\xad\xe6\x96\x87", 0x0404, 950, 950, 886, "NT$", "TWD", 2},
+     "Chinese (Traditional, Taiwan)", "\xe7\xb9\x81\xe9\xab\x94\xe4\xb8\xad\xe6\x96\x87", 0x0404, 950, 950, 886, "NT$", "TWD", 2, ".", ",", "yyyy/M/d", "yyyy'\xe5\xb9\xb4'M'\xe6\x9c\x88'd'\xe6\x97\xa5'", "tt hh:mm:ss", "tt hh:mm", "\xe4\xb8\x8a\xe5\x8d\x88", "\xe4\xb8\x8b\xe5\x8d\x88", "6", "New Taiwan Dollar", "\xe6\x96\xb0\xe8\x87\xba\xe5\xb8\x81", "/", "zho", 2, 0},
     {"ru-RU", "ru", "RU", "RUS", "RUS", "Russian", "Russia",
-     "Russian (Russia)", "\xd0\xa0\xd1\x83\xd1\x81\xd1\x81\xd0\xba\xd0\xb8\xd0\xb9", 0x0419, 1251, 866, 7, "\xe2\x82\xbd", "RUB", 2},
+     "Russian (Russia)", "\xd0\xa0\xd1\x83\xd1\x81\xd1\x81\xd0\xba\xd0\xb8\xd0\xb9", 0x0419, 1251, 866, 7, "\xe2\x82\xbd", "RUB", 2, ",", " ", "dd.MM.yyyy", "d MMMM yyyy '\xd0\xb3\x2e'", "H:mm:ss", "H:mm", "AM", "PM", "0", "Russian Ruble", "\xd1\x80\xd1\x83\xd0\xb1\xd0\xbb\xd1\x8c", ".", "rus", 1, 1},
     {"pt-BR", "pt", "BR", "PTB", "BRA", "Portuguese", "Brazil",
-     "Portuguese (Brazil)", "Portugu\xc3\xaas", 0x0416, 1252, 850, 55, "R$", "BRL", 2},
+     "Portuguese (Brazil)", "Portugu\xc3\xaas", 0x0416, 1252, 850, 55, "R$", "BRL", 2, ",", ".", "dd/MM/yyyy", "dddd, d 'de' MMMM 'de' yyyy", "HH:mm:ss", "HH:mm", "AM", "PM", "6", "Brazilian Real", "real", "/", "por", 1, 1},
     {"pl-PL", "pl", "PL", "PLK", "POL", "Polish", "Poland",
-     "Polish (Poland)", "Polski", 0x0415, 1250, 852, 48, "z\xc5\x82", "PLN", 2},
+     "Polish (Poland)", "Polski", 0x0415, 1250, 852, 48, "z\xc5\x82", "PLN", 2, ",", " ", "dd.MM.yyyy", "dddd, d MMMM yyyy", "HH:mm:ss", "HH:mm", "AM", "PM", "0", "Polish Zloty", "\xc5\x82\x6f\x74\x79", ".", "pol", 1, 1},
 };
 
 static const trt_locale_entry* find_locale_entry(const u16* name) {
@@ -903,6 +960,18 @@ static const trt_locale_entry* find_locale_entry(const u16* name) {
     if (gap_u16_istartswith(name, e.name) || gap_u16_istartswith(name, e.lang_name)) {
       return &e;
     }
+  }
+  // Same language, other region (fr-CA, de-AT, en-GB): that language's
+  // data is far closer than en-US for separators/dates/currency.
+  for (const auto& e : k_locales) {
+    const size_t ll = strlen(e.lang_iso);
+    bool prefix = true;
+    for (size_t k = 0; k < ll; ++k) {
+      u16 c = name[k];
+      if (c >= 'A' && c <= 'Z') c = (u16)(c + 32);
+      if (c != (u16)e.lang_iso[k]) { prefix = false; break; }
+    }
+    if (prefix && (name[ll] == '-' || name[ll] == '_')) return &e;
   }
   return nullptr;
 }
@@ -950,9 +1019,15 @@ int TRT_STDCALL trt_IsValidLocale(u32 lcid, u32 flags) {
 
 u16 TRT_STDCALL trt_GetUserDefaultUILanguage(void) { return 0x0409u; }
 u16 TRT_STDCALL trt_GetSystemDefaultUILanguage(void) { return 0x0409u; }
-u32 TRT_STDCALL trt_GetThreadLocale(void) { return 0x0409u; }
+static thread_local u32 g_thread_locale = 0x0409u;
+u32 TRT_STDCALL trt_GetThreadLocale(void) { return g_thread_locale; }
 int TRT_STDCALL trt_SetThreadLocale(u32 lcid) {
-  return trt_IsValidLocale(lcid, 0) ? 1 : (trt_SetLastError(87), 0);
+  // LOCALE_USER_DEFAULT/SYSTEM_DEFAULT resolve to en-US here.
+  if (lcid == 0x0400u || lcid == 0x0800u || lcid == 0x0C00u)
+    lcid = 0x0409u;
+  if (!trt_IsValidLocale(lcid, 0)) { trt_SetLastError(87); return 0; }
+  g_thread_locale = lcid & 0xFFFFu;
+  return 1;
 }
 
 // Run 96 Outlast: IsBad*Ptr / IsDBCSLeadByte / __chkstk were OS-fallback.
@@ -1071,6 +1146,15 @@ u32 TRT_STDCALL trt_LocaleNameToLCID(const u16* name, u32 flags) {
   return 0;
 }
 
+// ConvertDefaultLocale(LCID): the runtime locale is en-US (0x0409, the
+// value GetUserDefaultLCID answers). LOCALE_USER_DEFAULT (0x0400),
+// LOCALE_SYSTEM_DEFAULT (0x0800) and LOCALE_NEUTRAL (0) map to it; every
+// other LCID passes through unchanged.
+u32 TRT_STDCALL trt_ConvertDefaultLocale(u32 lcid) {
+  if (lcid == 0x0400u || lcid == 0x0800u || lcid == 0u) return 0x0409u;
+  return lcid;
+}
+
 int TRT_STDCALL trt_ResolveLocaleName(const u16* name, u16* out, int cch) {
   if (!name || name[0] == 0) {
     return gap_write_u16_answer("", out, cch);
@@ -1090,6 +1174,110 @@ int TRT_STDCALL trt_ResolveLocaleName(const u16* name, u16* out, int cch) {
   return 0;
 }
 
+// Day/month names per locale (Monday-first days, January-first months),
+// UTF-8. Locales without a table fall back to English names.
+struct locale_names {
+  u32 lcid;
+  const char* days[7];
+  const char* days_abbr[7];
+  const char* months[12];
+  const char* months_abbr[12];
+};
+static const locale_names k_locale_names[] = {
+    {0x0409,
+     {"Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"},
+     {"Mon","Tue","Wed","Thu","Fri","Sat","Sun"},
+     {"January","February","March","April","May","June","July","August",
+      "September","October","November","December"},
+     {"Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"}},
+    {0x0407,
+     {"Montag","Dienstag","Mittwoch","Donnerstag","Freitag","Samstag","Sonntag"},
+     {"Mo","Di","Mi","Do","Fr","Sa","So"},
+     {"Januar","Februar","M\xc3\xa4rz","April","Mai","Juni","Juli","August",
+      "September","Oktober","November","Dezember"},
+     {"Jan","Feb","Mrz","Apr","Mai","Jun","Jul","Aug","Sep","Okt","Nov","Dez"}},
+    {0x040c,
+     {"lundi","mardi","mercredi","jeudi","vendredi","samedi","dimanche"},
+     {"lun.","mar.","mer.","jeu.","ven.","sam.","dim."},
+     {"janvier","f\xc3\xa9vrier","mars","avril","mai","juin","juillet",
+      "ao\xc3\xbbt","septembre","octobre","novembre","d\xc3\xa9""cembre"},
+     {"janv.","f\xc3\xa9vr.","mars","avr.","mai","juin","juil.","ao\xc3\xbbt",
+      "sept.","oct.","nov.","d\xc3\xa9""c."}},
+    {0x0c0a,
+     {"lunes","martes","mi\xc3\xa9rcoles","jueves","viernes","s\xc3\xa1""bado","domingo"},
+     {"lun","mar","mi\xc3\xa9","jue","vie","s\xc3\xa1""b","dom"},
+     {"enero","febrero","marzo","abril","mayo","junio","julio","agosto",
+      "septiembre","octubre","noviembre","diciembre"},
+     {"ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"}},
+    {0x0410,
+     {"luned\xc3\xac","marted\xc3\xac","mercoled\xc3\xac","gioved\xc3\xac",
+      "venerd\xc3\xac","sabato","domenica"},
+     {"lun","mar","mer","gio","ven","sab","dom"},
+     {"gennaio","febbraio","marzo","aprile","maggio","giugno","luglio",
+      "agosto","settembre","ottobre","novembre","dicembre"},
+     {"gen","feb","mar","apr","mag","giu","lug","ago","set","ott","nov","dic"}},
+    {0x0416,
+     {"segunda-feira","ter\xc3\xa7""a-feira","quarta-feira","quinta-feira",
+      "sexta-feira","s\xc3\xa1""bado","domingo"},
+     {"seg","ter","qua","qui","sex","s\xc3\xa1""b","dom"},
+     {"janeiro","fevereiro","mar\xc3\xa7o","abril","maio","junho","julho",
+      "agosto","setembro","outubro","novembro","dezembro"},
+     {"jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"}},
+    {0x0419,
+     {"\xd0\xbf\xd0\xbe\xd0\xbd\xd0\xb5\xd0\xb4\xd0\xb5\xd0\xbb\xd1\x8c\xd0\xbd\xd0\xb8\xd0\xba",
+      "\xd0\xb2\xd1\x82\xd0\xbe\xd1\x80\xd0\xbd\xd0\xb8\xd0\xba",
+      "\xd1\x81\xd1\x80\xd0\xb5\xd0\xb4\xd0\xb0",
+      "\xd1\x87\xd0\xb5\xd1\x82\xd0\xb2\xd0\xb5\xd1\x80\xd0\xb3",
+      "\xd0\xbf\xd1\x8f\xd1\x82\xd0\xbd\xd0\xb8\xd1\x86\xd0\xb0",
+      "\xd1\x81\xd1\x83\xd0\xb1\xd0\xb1\xd0\xbe\xd1\x82\xd0\xb0",
+      "\xd0\xb2\xd0\xbe\xd1\x81\xd0\xba\xd1\x80\xd0\xb5\xd1\x81\xd0\xb5\xd0\xbd\xd1\x8c\xd0\xb5"},
+     {"\xd0\xbf\xd0\xbd","\xd0\xb2\xd1\x82","\xd1\x81\xd1\x80","\xd1\x87\xd1\x82",
+      "\xd0\xbf\xd1\x82","\xd1\x81\xd0\xb1","\xd0\xb2\xd1\x81"},
+     {"\xd1\x8f\xd0\xbd\xd0\xb2\xd0\xb0\xd1\x80\xd1\x8f",
+      "\xd1\x84\xd0\xb5\xd0\xb2\xd1\x80\xd0\xb0\xd0\xbb\xd1\x8f",
+      "\xd0\xbc\xd0\xb0\xd1\x80\xd1\x82\xd0\xb0",
+      "\xd0\xb0\xd0\xbf\xd1\x80\xd0\xb5\xd0\xbb\xd1\x8f",
+      "\xd0\xbc\xd0\xb0\xd1\x8f",
+      "\xd0\xb8\xd1\x8e\xd0\xbd\xd1\x8f",
+      "\xd0\xb8\xd1\x8e\xd0\xbb\xd1\x8f",
+      "\xd0\xb0\xd0\xb2\xd0\xb3\xd1\x83\xd1\x81\xd1\x82\xd0\xb0",
+      "\xd1\x81\xd0\xb5\xd0\xbd\xd1\x82\xd1\x8f\xd0\xb1\xd1\x80\xd1\x8f",
+      "\xd0\xbe\xd0\xba\xd1\x82\xd1\x8f\xd0\xb1\xd1\x80\xd1\x8f",
+      "\xd0\xbd\xd0\xbe\xd1\x8f\xd0\xb1\xd1\x80\xd1\x8f",
+      "\xd0\xb4\xd0\xb5\xd0\xba\xd0\xb0\xd0\xb1\xd1\x80\xd1\x8f"},
+     {"\xd1\x8f\xd0\xbd\xd0\xb2","\xd1\x84\xd0\xb5\xd0\xb2","\xd0\xbc\xd0\xb0\xd1\x80",
+      "\xd0\xb0\xd0\xbf\xd1\x80","\xd0\xbc\xd0\xb0\xd0\xb9","\xd0\xb8\xd1\x8e\xd0\xbd",
+      "\xd0\xb8\xd1\x8e\xd0\xbb","\xd0\xb0\xd0\xb2\xd0\xb3","\xd1\x81\xd0\xb5\xd0\xbd",
+      "\xd0\xbe\xd0\xba\xd1\x82","\xd0\xbd\xd0\xbe\xd1\x8f","\xd0\xb4\xd0\xb5\xd0\xba"}},
+    {0x0415,
+     {"poniedzia\xc5\x82""ek","wtorek","\xc5\x9broda","czwartek",
+      "pi\xc4\x85tek","sobota","niedziela"},
+     {"pon","wt","\xc5\x9br","czw","pt","sob","niedz"},
+     {"stycznia","lutego","marca","kwietnia","maja","czerwca","lipca",
+      "sierpnia","wrze\xc5\x9bnia","pa\xc5\xba""dziernika","listopada",
+      "grudnia"},
+     {"sty","lut","mar","kwi","maj","cze","lip","sie","wrz","pa\xc5\xba",
+      "lis","gru"}},
+    {0x0411,
+     {"\xe6\x9c\x88\xe6\x9b\x9c\xe6\x97\xa5","\xe7\x81\xab\xe6\x9b\x9c\xe6\x97\xa5",
+      "\xe6\xb0\xb4\xe6\x9b\x9c\xe6\x97\xa5","\xe6\x9c\xa8\xe6\x9b\x9c\xe6\x97\xa5",
+      "\xe9\x87\x91\xe6\x9b\x9c\xe6\x97\xa5","\xe5\x9c\x9f\xe6\x9b\x9c\xe6\x97\xa5",
+      "\xe6\x97\xa5\xe6\x9b\x9c\xe6\x97\xa5"},
+     {"\xe6\x9c\x88","\xe7\x81\xab","\xe6\xb0\xb4","\xe6\x9c\xa8",
+      "\xe9\x87\x91","\xe5\x9c\x9f","\xe6\x97\xa5"},
+     {"1\xe6\x9c\x88","2\xe6\x9c\x88","3\xe6\x9c\x88","4\xe6\x9c\x88",
+      "5\xe6\x9c\x88","6\xe6\x9c\x88","7\xe6\x9c\x88","8\xe6\x9c\x88",
+      "9\xe6\x9c\x88","10\xe6\x9c\x88","11\xe6\x9c\x88","12\xe6\x9c\x88"},
+     {"1\xe6\x9c\x88","2\xe6\x9c\x88","3\xe6\x9c\x88","4\xe6\x9c\x88",
+      "5\xe6\x9c\x88","6\xe6\x9c\x88","7\xe6\x9c\x88","8\xe6\x9c\x88",
+      "9\xe6\x9c\x88","10\xe6\x9c\x88","11\xe6\x9c\x88","12\xe6\x9c\x88"}},
+};
+static const locale_names* locale_names_for(u32 lcid) {
+  for (const auto& n : k_locale_names)
+    if (n.lcid == lcid) return &n;
+  return &k_locale_names[0];
+}
+
 int TRT_STDCALL trt_GetLocaleInfoEx(const u16* locale, u32 lctype, u16* out,
                                     int cch) {
   if (locale && locale[0] && !trt_IsValidLocaleName(locale) &&
@@ -1099,7 +1287,13 @@ int TRT_STDCALL trt_GetLocaleInfoEx(const u16* locale, u32 lctype, u16* out,
     return 0;
   }
   const trt_locale_entry* e = find_locale_entry(locale);
-  if (!e) e = &k_locales[0];
+  if (!e) {
+    // Well-formed but unknown locale: en-US data, NAMED (Sekiro's UCRT
+    // locale creation must not throw; fidelity is not claimed).
+    gap_locale_log("GetLocaleInfoEx-unknown-locale-enUS-fallback", locale,
+                   (int)lctype);
+    e = &k_locales[0];
+  }
 
   const bool want_num = (lctype & 0x20000000u /*LOCALE_RETURN_NUMBER*/) != 0;
   const u32 base_type = lctype & 0x0FFFFFFFu;
@@ -1110,13 +1304,17 @@ int TRT_STDCALL trt_GetLocaleInfoEx(const u16* locale, u32 lctype, u16* out,
       case 0x1004: num = e->ansi_cp; break;  // LOCALE_IDEFAULTANSICODEPAGE
       case 0x000B: num = e->oem_cp; break;   // LOCALE_IDEFAULTCODEPAGE
       case 0x0001: num = e->lcid; break;     // LOCALE_ILANGUAGE
-      case 0x000D: num = (e->lcid == 0x0409) ? 1 : 0; break;     // LOCALE_IMEASURE
+      case 0x000D: num = (e->lcid == 0x0409) ? 1 : 0; break;     // LOCALE_IMEASURE (1=US, 0=metric)
       case 0x0011: num = 2; break;           // LOCALE_IDIGITS
-      case 0x0018: num = e->curr_digits; break; // LOCALE_ICURRDIGITS (0 for JPY, 2 for USD/EUR)
+      case 0x0019: num = e->curr_digits; break; // LOCALE_ICURRDIGITS (0x19, was wrongly 0x18=SMONGROUPING)
+      case 0x001A: num = e->curr_digits; break; // LOCALE_IINTLCURRDIGITS
+      case 0x0021: num = (u32)e->idate; break;   // LOCALE_IDATE
+      case 0x0023: num = (u32)e->itime; break;   // LOCALE_ITIME
+      case 0x1009: num = 1; break;               // LOCALE_ICALENDARTYPE (Gregorian)
       case 0x001B: num = 0; break;           // LOCALE_ICURRENCY
       case 0x001C: num = 0; break;           // LOCALE_INEGCURR
       case 0x100B: num = e->country_code; break; // LOCALE_ICOUNTRY
-      case 0x100C: num = (e->lcid == 0x0409) ? 6 : 0; break;     // LOCALE_IFIRSTDAYOFWEEK (Sunday for US, Monday for EU/JP)
+      case 0x100C: num = (u32)(e->first_day[0] - '0'); break;  // LOCALE_IFIRSTDAYOFWEEK
       case 0x100D: num = 0; break;           // LOCALE_IFIRSTWEEKOFYEAR
       case 0x1010: num = 1; break;           // LOCALE_INEGNUMBER
       default: known = false; break;
@@ -1130,14 +1328,20 @@ int TRT_STDCALL trt_GetLocaleInfoEx(const u16* locale, u32 lctype, u16* out,
 
   char num_str[32] = {};
   const char* ans = nullptr;
+  const locale_names* nm = locale_names_for(e->lcid);
+  // fonts-ime-locale locale2: real per-locale data. Constant audit:
+  // 0x16/0x17/0x18 are monetary separators/grouping (not currency
+  // digits, which are 0x19/0x1A), 0x79 is SSHORTTIME (not SPARENT,
+  // which is 0x6D), 0x67 is SISO639LANGNAME2.
   switch (base_type) {
     case 0x0001:
       snprintf(num_str, sizeof(num_str), "%04X", e->lcid);
       ans = num_str;
       break;
-    case 0x0002: ans = e->display_name; break;
+    case 0x0002: ans = e->display_name; break;  // LOCALE_SLANGUAGE
     case 0x0003: ans = e->abbrev_lang; break;   // LOCALE_SABBREVLANGNAME
     case 0x0004: ans = e->native_lang; break;   // LOCALE_SNATIVELANGNAME
+    case 0x0006: ans = e->ctry_name; break;     // LOCALE_SCOUNTRY
     case 0x0007: ans = e->abbrev_ctry; break;   // LOCALE_SABBREVCTRYNAME
     case 0x0008: ans = e->ctry_name; break;     // LOCALE_SNATIVECTRYNAME
     case 0x000B:
@@ -1151,60 +1355,63 @@ int TRT_STDCALL trt_GetLocaleInfoEx(const u16* locale, u32 lctype, u16* out,
     case 0x1001: ans = e->lang_name; break;     // LOCALE_SENGLISHLANGUAGENAME
     case 0x1002: ans = e->ctry_name; break;     // LOCALE_SENGLISHCOUNTRYNAME
     case 0x0072: ans = e->display_name; break;  // LOCALE_SENGLISHDISPLAYNAME
-    case 0x005C: ans = e->name; break;          // LOCALE_SNAME ("ja-JP", "en-US")
+    case 0x0073: ans = e->display_name; break;  // LOCALE_SNATIVEDISPLAYNAME
+    case 0x005C: ans = e->name; break;          // LOCALE_SNAME
     case 0x0059: ans = e->lang_iso; break;      // LOCALE_SISO639LANGNAME
     case 0x005A: ans = e->ctry_iso; break;      // LOCALE_SISO3166CTRYNAME
-    case 0x006E: ans = e->lang_iso; break;      // LOCALE_SISO639LANGNAME2
-    case 0x0079: ans = ""; break;               // LOCALE_SPARENT
-    case 0x000C: ans = ","; break;
-    case 0x000D: ans = "1"; break;
-    case 0x000E: ans = "."; break;
-    case 0x000F: ans = ","; break;
-    case 0x0010: ans = "3;0"; break;
-    case 0x0011: ans = "2"; break;
+    case 0x0067: ans = e->iso639_2; break;      // LOCALE_SISO639LANGNAME2
+    case 0x006D: ans = e->lang_iso; break;      // LOCALE_SPARENT
+    case 0x000C: ans = ";"; break;              // LOCALE_SLIST
+    case 0x000D: ans = (e->lcid == 0x0409) ? "1" : "0"; break;
+    case 0x000E: ans = e->decimal; break;       // LOCALE_SDECIMAL
+    case 0x000F: ans = e->thousand; break;      // LOCALE_STHOUSAND
+    case 0x0010: ans = "3;0"; break;            // LOCALE_SGROUPING
+    case 0x0011: ans = "2"; break;              // LOCALE_IDIGITS
+    case 0x0013: ans = "0123456789"; break;     // LOCALE_SNATIVEDIGITS
     case 0x0014: ans = e->curr_symbol; break;   // LOCALE_SCURRENCY
     case 0x0015: ans = e->intl_curr; break;     // LOCALE_SINTLSYMBOL
-    case 0x0018: ans = (e->curr_digits == 0) ? "0" : "2"; break;
-    case 0x001B: ans = "0"; break;
-    case 0x001D: ans = "/"; break;
-    case 0x001E: ans = ":"; break;
-    case 0x001F: ans = (e->lcid == 0x0411) ? "yyyy/MM/dd" : "M/d/yyyy"; break;
-    case 0x0020: ans = (e->lcid == 0x0411) ? "yyyy'年'M'月'd'日'" : "dddd, MMMM d, yyyy"; break;
-    case 0x0028: ans = (e->lcid == 0x0411) ? "\xe5\x8d\x88\xe5\x89\x8d" : "AM"; break;
-    case 0x0029: ans = (e->lcid == 0x0411) ? "\xe5\x8d\x88\xe5\xbe\x8c" : "PM"; break;
-    case 0x0050: ans = ""; break;
-    case 0x0051: ans = "-"; break;
-    case 0x1003: ans = "h:mm:ss tt"; break;
+    case 0x0016: ans = e->decimal; break;       // LOCALE_SMONDECIMALSEP
+    case 0x0017: ans = e->thousand; break;      // LOCALE_SMONTHOUSANDSEP
+    case 0x0018: ans = "3;0"; break;            // LOCALE_SMONGROUPING
+    case 0x0019: ans = (e->curr_digits == 0) ? "0" : "2"; break;
+    case 0x001A: ans = (e->curr_digits == 0) ? "0" : "2"; break;
+    case 0x001B: ans = "0"; break;              // LOCALE_ICURRENCY
+    case 0x001C: ans = "0"; break;              // LOCALE_INEGCURR
+    case 0x001D: ans = e->date_sep; break;      // LOCALE_SDATE
+    case 0x001E: ans = ":"; break;              // LOCALE_STIME
+    case 0x001F: ans = e->short_date; break;    // LOCALE_SSHORTDATE
+    case 0x0020: ans = e->long_date; break;     // LOCALE_SLONGDATE
+    case 0x0021: snprintf(num_str, sizeof(num_str), "%d", e->idate);
+                 ans = num_str; break;          // LOCALE_IDATE
+    case 0x0023: snprintf(num_str, sizeof(num_str), "%d", e->itime);
+                 ans = num_str; break;          // LOCALE_ITIME
+    case 0x0028: ans = e->am; break;            // LOCALE_S1159
+    case 0x0029: ans = e->pm; break;            // LOCALE_S2359
+    case 0x0050: ans = ""; break;               // LOCALE_SPOSITIVESIGN
+    case 0x0051: ans = "-"; break;              // LOCALE_SNEGATIVESIGN
+    case 0x1003: ans = e->time_fmt; break;      // LOCALE_STIMEFORMAT
+    case 0x0079: ans = e->short_time; break;    // LOCALE_SSHORTTIME
     case 0x100B:
       snprintf(num_str, sizeof(num_str), "%u", e->country_code);
       ans = num_str;
       break;
-    case 0x100C: ans = (e->lcid == 0x0409) ? "6" : "0"; break;
-    case 0x1010: ans = "1"; break;
-    case 0x1014: ans = "US Dollar"; break;  // LOCALE_SENGCURRNAME
-    case 0x1015: ans = "US Dollar"; break;  // LOCALE_SNATIVECURRNAME
-    case 0x1017: ans = "MMMM yyyy"; break;  // LOCALE_SYEARMONTH
-    case 0x002A: ans = "Monday"; break;    case 0x002B: ans = "Tuesday"; break;
-    case 0x002C: ans = "Wednesday"; break; case 0x002D: ans = "Thursday"; break;
-    case 0x002E: ans = "Friday"; break;    case 0x002F: ans = "Saturday"; break;
-    case 0x0030: ans = "Sunday"; break;
-    case 0x0031: ans = "Mon"; break;       case 0x0032: ans = "Tue"; break;
-    case 0x0033: ans = "Wed"; break;       case 0x0034: ans = "Thu"; break;
-    case 0x0035: ans = "Fri"; break;       case 0x0036: ans = "Sat"; break;
-    case 0x0037: ans = "Sun"; break;
-    case 0x0038: ans = "January"; break;   case 0x0039: ans = "February"; break;
-    case 0x003A: ans = "March"; break;     case 0x003B: ans = "April"; break;
-    case 0x003C: ans = "May"; break;       case 0x003D: ans = "June"; break;
-    case 0x003E: ans = "July"; break;      case 0x003F: ans = "August"; break;
-    case 0x0040: ans = "September"; break; case 0x0041: ans = "October"; break;
-    case 0x0042: ans = "November"; break;  case 0x0043: ans = "December"; break;
-    case 0x0044: ans = "Jan"; break;       case 0x0045: ans = "Feb"; break;
-    case 0x0046: ans = "Mar"; break;       case 0x0047: ans = "Apr"; break;
-    case 0x0048: ans = "May"; break;       case 0x0049: ans = "Jun"; break;
-    case 0x004A: ans = "Jul"; break;       case 0x004B: ans = "Aug"; break;
-    case 0x004C: ans = "Sep"; break;       case 0x004D: ans = "Oct"; break;
-    case 0x004E: ans = "Nov"; break;       case 0x004F: ans = "Dec"; break;
-    default: break;  // .160: unknown string type -> "" below, never fail
+    case 0x100C: ans = e->first_day; break;     // LOCALE_IFIRSTDAYOFWEEK
+    case 0x1010: ans = "1"; break;              // LOCALE_INEGNUMBER
+    case 0x1014: ans = e->eng_curr; break;      // LOCALE_SENGCURRNAME
+    case 0x1015: ans = e->native_curr; break;   // LOCALE_SNATIVECURRNAME
+    case 0x1017: ans = "MMMM yyyy"; break;      // LOCALE_SYEARMONTH
+    default:
+      if (base_type >= 0x002A && base_type <= 0x0030)
+        ans = nm->days[base_type - 0x002A];
+      else if (base_type >= 0x0031 && base_type <= 0x0037)
+        ans = nm->days_abbr[base_type - 0x0031];
+      else if (base_type >= 0x0038 && base_type <= 0x0043)
+        ans = nm->months[base_type - 0x0038];
+      else if (base_type >= 0x0044 && base_type <= 0x004F)
+        ans = nm->months_abbr[base_type - 0x0044];
+      else if (base_type >= 0x0060 && base_type <= 0x0066)
+        ans = nm->days_abbr[base_type - 0x0060];  // SSHORTESTDAYNAME*
+      break;
   }
   if (!ans) {
     char fb[96];
@@ -3480,6 +3687,14 @@ int TRT_STDCALL trt_IsWow64Process2(void* proc, u16* process_machine,
   return 1;
 }
 
+// run388: guests run native PE64 here; there is no WOW64 thread context
+// to read. FALSE + ERROR_NOT_SUPPORTED, never a fabricated x86 context.
+int TRT_STDCALL trt_Wow64GetThreadContext(void* thread, void* context) {
+  (void)thread; (void)context;
+  trt_SetLastError(50);  // ERROR_NOT_SUPPORTED
+  return 0;
+}
+
 u32 TRT_STDCALL trt_GetActiveProcessorCount(u16 group) {
   return (group == 0 || group == 0xFFFFu) ? 8u : 0u;
 }
@@ -4008,16 +4223,25 @@ int TRT_STDCALL trt_NeedCurrentDirectoryForExePathW(const u16* exe_name) {
 }
 
 int TRT_STDCALL trt_GetLocaleInfoA(u32 lcid, u32 lctype, char* out, int cch) {
-  u16 tmp[128] = {};
-  const int n = trt_GetLocaleInfoW(lcid, lctype, out ? tmp : nullptr,
-                                   out ? (cch < 128 ? cch : 128) : 0);
-  if (n <= 0) return 0;
-  if (!out || cch <= 0) return n;
-  const int lim = n < cch ? n : cch;
-  for (int i = 0; i < lim; ++i) out[i] = tmp[i] < 0x80 ? (char)tmp[i] : '?';
-  if (lim < cch) out[lim] = 0;
-  else out[cch - 1] = 0;
-  return lim;
+  // LOCALE_RETURN_NUMBER writes a DWORD regardless of A/W.
+  if (lctype & 0x20000000u)
+    return trt_GetLocaleInfoW(lcid, lctype, (u16*)out, cch);
+  u16 tmp[256] = {};
+  const int wn = trt_GetLocaleInfoW(lcid, lctype, tmp, 256);
+  if (wn <= 0) return 0;
+  // Convert through the locale's ANSI codepage (ja-JP -> 932 bytes).
+  u16 loc_name[32] = {};
+  u32 cp = 1252;
+  if (trt_LCIDToLocaleName(lcid, loc_name, 32, 0) > 0) {
+    const trt_locale_entry* e = find_locale_entry(loc_name);
+    if (e) cp = e->ansi_cp;
+  }
+  const int need = trt_cp_wide_to_mb(cp, 0, tmp, wn, nullptr, 0, nullptr,
+                                     nullptr);
+  if (need <= 0) return 0;
+  if (!out || cch == 0) return need;
+  if (cch < need) { trt_SetLastError(122); return 0; }
+  return trt_cp_wide_to_mb(cp, 0, tmp, wn, out, cch, nullptr, nullptr);
 }
 
 int TRT_STDCALL trt_TzSpecificLocalTimeToSystemTime(const void* tz,
@@ -5206,6 +5430,14 @@ extern "C" int TRT_GUEST_ABI trt_GetGeoInfoW(unsigned geo, unsigned type,
     (void)geo; (void)type; (void)data; (void)data_size; (void)lang;
     return 0;
 }
+extern "C" int TRT_GUEST_ABI trt_GetGeoInfoA(unsigned geo, unsigned type,
+                                              char* data, int data_size,
+                                              unsigned lang) {
+    // run390 (Thief os-fallback): ANSI twin of the honest GetGeoInfoW
+    // stub above; no geography database exists here, return 0.
+    (void)geo; (void)type; (void)data; (void)data_size; (void)lang;
+    return 0;
+}
 extern "C" unsigned TRT_GUEST_ABI trt_GetUserGeoID(int level) {
     (void)level;
     return 0;  // GEOID_NOT_AVAILABLE
@@ -6332,6 +6564,36 @@ int TRT_STDCALL trt_GetCalendarInfoEx(const u16* /*locale*/, u32 /*calendar*/,
   for (int i = 0; i < need; ++i) data[i] = (u16)(u8)s[i];
   return need;
 }
+int TRT_STDCALL trt_EnumCalendarInfoW(void* cb, u32 /*locale*/, u32 calendar, u32 caltype) {
+  if (!cb) { trt_SetLastError(87u); return 0; }
+  // Gregorian (1), Gregorian US (2) and ENUM_ALL_CALENDARS only;
+  // other CALIDs have no data surface here and fail honestly.
+  if (calendar != 1u && calendar != 2u && calendar != 0xFFFFFFFFu) { trt_SetLastError(87u); return 0; }
+  u16 buf[128];
+  if (trt_GetCalendarInfoEx(nullptr, 1u, nullptr, caltype & ~0x20000000u, buf, 128, nullptr) <= 0) {
+    return 0;
+  }
+  using fn_cb = int (TRT_STDCALL *)(u16*);
+  auto fn = reinterpret_cast<fn_cb>(cb);
+  (void)fn(buf);
+  return 1;
+}
+int TRT_STDCALL trt_EnumCalendarInfoA(void* cb, u32 /*locale*/, u32 calendar, u32 caltype) {
+  if (!cb) { trt_SetLastError(87u); return 0; }
+  // Gregorian (1), Gregorian US (2) and ENUM_ALL_CALENDARS only;
+  // other CALIDs have no data surface here and fail honestly.
+  if (calendar != 1u && calendar != 2u && calendar != 0xFFFFFFFFu) { trt_SetLastError(87u); return 0; }
+  u16 wbuf[128];
+  int n = trt_GetCalendarInfoEx(nullptr, 1u, nullptr, caltype & ~0x20000000u, wbuf, 128, nullptr);
+  if (n <= 0) return 0;
+  char buf[128];
+  for (int i = 0; i < n && i < 128; ++i) buf[i] = (char)(u8)wbuf[i];
+  buf[127] = '\0';
+  using fn_cb = int (TRT_STDCALL *)(char*);
+  auto fn = reinterpret_cast<fn_cb>(cb);
+  (void)fn(buf);
+  return 1;
+}
 int TRT_STDCALL trt_GetCalendarInfoW(u32 /*locale*/, u32 calendar, u32 caltype,
                                      u16* data, int cch_data, u32* value_out) {
   return trt_GetCalendarInfoEx(nullptr, calendar, nullptr, caltype, data, cch_data, value_out);
@@ -6659,9 +6921,349 @@ void* TRT_STDCALL trt_FindFirstFileTransactedA(const char* pat, u32 lvl, void* d
   return trt_FindFirstFileExA(pat, lvl, data, op, filt, flags);
 }
 
+
+// ---- Local atom table (run 377) -------------------------------------------
+// Syberia (6 bad launches) names AddAtomA/FindAtomA/DeleteAtom/
+// GetAtomNameA; the GLOBAL table already exists above (Portal set),
+// the local one did not. Mirrors the global table: case-insensitive
+// names (first casing kept), refcounted, ids stable for the process
+// life (tombstones, never reused for a different name), "#nnn"
+// integer atoms 1..0xBFFF, max 255 chars. One process = one table.
+extern "C++" {
+namespace {
+struct local_atom_rec { std::string name; u32 refs; };
+std::mutex g_local_atom_mu;
+std::vector<std::pair<std::string, local_atom_rec>> g_local_atoms;
+u32 local_atom_add_locked(const char* name) {
+  const std::string key = atom_key(name);
+  for (size_t i = 0; i < g_local_atoms.size(); ++i) {
+    if (g_local_atoms[i].first == key) {
+      ++g_local_atoms[i].second.refs;
+      return 0x0001u + (u32)i;
+    }
+  }
+  if (g_local_atoms.size() >= 0xBFFF) return 0;
+  g_local_atoms.push_back({key, {name, 1}});
+  return 0x0001u + (u32)(g_local_atoms.size() - 1);
+}
+}  // namespace
+}  // extern "C++"
+static bool trt_local_atom_int(const char* name, u32* out) {
+  if (!name || name[0] != '#' || !name[1]) return false;
+  char* end = nullptr;
+  const long n = strtol(name + 1, &end, 10);
+  if (!end || *end != 0 || n < 1 || n > 0xBFFF) return false;
+  *out = (u32)n;
+  return true;
+}
+u32 TRT_STDCALL trt_AddAtomA(const char* name) {
+  if (!name) { trt_SetLastError(87); return 0; }
+  const uintptr_t v = (uintptr_t)name;
+  if ((v >> 16) == 0)  // integer atom
+    return (v >= 1 && v <= 0xBFFF) ? (u32)v : 0;
+  u32 iv = 0;
+  if (trt_local_atom_int(name, &iv)) return iv;
+  if (!name[0] || strlen(name) > 255) { trt_SetLastError(123); return 0; }
+  std::lock_guard<std::mutex> lk(g_local_atom_mu);
+  const u32 atom = local_atom_add_locked(name);
+  if (!atom) trt_SetLastError(8);
+  return atom;
+}
+u32 TRT_STDCALL trt_AddAtomW(const u16* name) {
+  if (!name) { trt_SetLastError(87); return 0; }
+  const uintptr_t v = (uintptr_t)name;
+  if ((v >> 16) == 0)
+    return (v >= 1 && v <= 0xBFFF) ? (u32)v : 0;
+  char narrow[256];
+  u32 i = 0;
+  for (; i + 1 < sizeof(narrow) && name[i]; ++i)
+    narrow[i] = (char)(name[i] & 0x7F);
+  narrow[i] = 0;
+  if (name[i]) { trt_SetLastError(123); return 0; }  // >255 chars
+  return trt_AddAtomA(narrow);
+}
+u32 TRT_STDCALL trt_FindAtomA(const char* name) {
+  if (!name) { trt_SetLastError(87); return 0; }
+  const uintptr_t v = (uintptr_t)name;
+  if ((v >> 16) == 0)
+    return (v >= 1 && v <= 0xBFFF) ? (u32)v : 0;
+  u32 iv = 0;
+  if (trt_local_atom_int(name, &iv)) return iv;
+  std::lock_guard<std::mutex> lk(g_local_atom_mu);
+  const std::string key = atom_key(name);
+  for (size_t i = 0; i < g_local_atoms.size(); ++i)
+    if (g_local_atoms[i].first == key && g_local_atoms[i].second.refs > 0)
+      return 0x0001u + (u32)i;
+  trt_SetLastError(2);
+  return 0;
+}
+u32 TRT_STDCALL trt_FindAtomW(const u16* name) {
+  if (!name) { trt_SetLastError(87); return 0; }
+  const uintptr_t v = (uintptr_t)name;
+  if ((v >> 16) == 0)
+    return (v >= 1 && v <= 0xBFFF) ? (u32)v : 0;
+  char narrow[256];
+  u32 i = 0;
+  for (; i + 1 < sizeof(narrow) && name[i]; ++i)
+    narrow[i] = (char)(name[i] & 0x7F);
+  narrow[i] = 0;
+  return trt_FindAtomA(narrow);
+}
+u32 TRT_STDCALL trt_DeleteAtom(u32 atom) {
+  if (atom < 1 || atom > 0xBFFF) { trt_SetLastError(87); return atom; }
+  std::lock_guard<std::mutex> lk(g_local_atom_mu);
+  const size_t idx = atom - 1;
+  if (idx >= g_local_atoms.size() || g_local_atoms[idx].second.refs == 0) {
+    // Integer atoms have no entry; deleting one succeeds. An
+    // in-range id past the table is also an integer atom.
+    return 0;
+  }
+  --g_local_atoms[idx].second.refs;
+  return 0;
+}
+u32 TRT_STDCALL trt_GetAtomNameA(u32 atom, char* buf, int size) {
+  if (!buf || size <= 0) { trt_SetLastError(87); return 0; }
+  if (atom < 1 || atom > 0xBFFF) { trt_SetLastError(87); return 0; }
+  std::string name;
+  {
+    std::lock_guard<std::mutex> lk(g_local_atom_mu);
+    const size_t idx = atom - 1;
+    if (idx < g_local_atoms.size() &&
+        g_local_atoms[idx].second.refs > 0) {
+      name = g_local_atoms[idx].second.name;
+    }
+  }
+  if (name.empty()) {
+    // Unallocated id: only an integer atom answers, as "#nnn".
+    char tmp[16];
+    snprintf(tmp, sizeof(tmp), "#%u", atom);
+    name = tmp;
+  }
+  if ((u32)name.size() >= (u32)size) {
+    trt_SetLastError(122);  // ERROR_INSUFFICIENT_BUFFER, writes nothing
+    return 0;
+  }
+  memcpy(buf, name.data(), name.size());
+  buf[name.size()] = 0;
+  return (u32)name.size();
+}
+u32 TRT_STDCALL trt_GetAtomNameW(u32 atom, u16* buf, int size) {
+  if (!buf || size <= 0) { trt_SetLastError(87); return 0; }
+  char narrow[256];
+  const u32 n = trt_GetAtomNameA(atom, narrow, sizeof(narrow));
+  if (!n) return 0;
+  if (n >= (u32)size) { trt_SetLastError(122); return 0; }
+  for (u32 i = 0; i < n; ++i) buf[i] = (u16)(u8)narrow[i];
+  buf[n] = 0;
+  return n;
+}
+int TRT_STDCALL trt_InitAtomTable(u32 /*size*/) { return 1; }
+
+// LocalSize (run 377, TLOU breakpoint pattern named it os-fallback):
+// size of a LocalAlloc block, via the heap registry behind HeapSize.
+extern "C" u64 TRT_STDCALL trt_HeapSize(void* heap, u32 flags, void* p);
+u64 TRT_STDCALL trt_LocalSize(void* p) {
+  if (!p) { trt_SetLastError(87u); return 0; }
+  return trt_HeapSize(nullptr, 0, p);
+}
+
+// Run 385 (TLOU code1 pattern, 62 bad launches, named LocalLock/LocalUnlock
+// os-fallback in 56 records; Wallpaper Engine named GetThreadUILanguage +
+// DiscardVirtualMemory): LocalAlloc here is LMEM_FIXED-shaped (handle ==
+// pointer, see trt_LocalAlloc), so LocalLock returns the handle itself and
+// LocalUnlock is the fixed-memory FALSE + ERROR_NOT_LOCKED real Windows
+// gives. LocalFlags reports LMEM_FIXED with lock count 0; LocalHandle is
+// the identity on a fixed handle.
+void* TRT_STDCALL trt_LocalLock(void* h) {
+  if (!h) { trt_SetLastError(87u); return nullptr; }
+  return h;
+}
+int TRT_STDCALL trt_LocalUnlock(void* h) {
+  if (!h) { trt_SetLastError(87u); return 0; }
+  trt_SetLastError(158u);  // ERROR_NOT_LOCKED (fixed memory)
+  return 0;
+}
+u32 TRT_STDCALL trt_LocalFlags(void* h) {
+  if (!h) return 0x8000u;  // LMEM_INVALID_HANDLE
+  return 0;                // LMEM_FIXED, lock count 0
+}
+void* TRT_STDCALL trt_LocalHandle(void* p) { return p; }
+
+// GetProfileIntW: the wide twin of GetProfileIntA over win.ini.
+u32 TRT_STDCALL trt_GetProfileIntW(const u16* app, const u16* key, int def) {
+  static const u16 k_win_ini[] = {'w','i','n','.','i','n','i',0};
+  return trt_GetPrivateProfileIntW(app, key, def, k_win_ini);
+}
+
+// Thread UI language: the guest runs en-US (GetUserDefaultUILanguage
+// already answers 0x0409); SetThreadUILanguage records the caller's choice
+// and returns it, GetThreadUILanguage answers the recorded value.
+static u16 g_thread_ui_lang = 0x0409u;
+u16 TRT_STDCALL trt_GetThreadUILanguage(void) { return g_thread_ui_lang; }
+u16 TRT_STDCALL trt_SetThreadUILanguage(u16 lang) {
+  if (lang) g_thread_ui_lang = lang;
+  return g_thread_ui_lang;
+}
+
+// DiscardVirtualMemory: contents of the range become undefined, pages stay
+// committed. Preserving the bytes is inside "undefined"; touching a guest
+// range of arbitrary size from the host is not. Validate like Windows
+// (flags must be 0, range non-empty) and log the discard.
+int TRT_STDCALL trt_DiscardVirtualMemory(void* base, u64 size, u32 flags) {
+  if (!base || !size || flags) { trt_SetLastError(87u); return 0; }
+  char line[112];
+  snprintf(line, sizeof(line),
+           "kernel32: DiscardVirtualMemory base=%p size=%llu (contents "
+           "undefined, pages stay committed)",
+           base, (unsigned long long)size);
+  LOG(line);
+  return 1;
+}
+
+// ---- WinExec + legacy HFILE CRT file API (telemetry run395) --------------
+// WinExec(command, show): route through the guest CreateProcessW policy (no
+// host process ever launches outside the guest-process machinery). The
+// first token is the program (quotes honored), the rest is the argument
+// string. WinExec returns a value > 31 on success and an error code <= 31 on
+// failure: 2 when the program is not in the VFS, 5 when the console denies
+// the child process.
+extern "C" int TRT_GUEST_ABI trt_CreateProcessW(const u16*, u16*, void*, void*,
+                                               int, u32, void*, const u16*,
+                                               const void*, void*);
+u32 TRT_STDCALL trt_WinExec(const char* cmd, u32 show) {
+  (void)show;
+  if (!cmd) return 2;  // ERROR_FILE_NOT_FOUND
+  const char* p = cmd;
+  while (*p == ' ' || *p == '\t') ++p;
+  if (!*p) return 2;
+  std::string prog, args;
+  if (*p == '"') {
+    ++p;
+    while (*p && *p != '"') prog.push_back(*p++);
+    if (*p == '"') ++p;
+    while (*p == ' ' || *p == '\t') ++p;
+    args = p;
+  } else {
+    while (*p && *p != ' ' && *p != '\t') prog.push_back(*p++);
+    while (*p == ' ' || *p == '\t') ++p;
+    args = p;
+  }
+  if (prog.empty()) return 2;
+  std::vector<u16> wprog(prog.size() + 1), wcmd;
+  for (size_t i = 0; i < prog.size(); ++i)
+    wprog[i] = (u16)(u8)prog[i];
+  const std::string cmdline_str =
+      args.empty() ? ("\"" + prog + "\"") : ("\"" + prog + "\" " + args);
+  wcmd.resize(cmdline_str.size() + 1);
+  for (size_t i = 0; i < cmdline_str.size(); ++i)
+    wcmd[i] = (u16)(u8)cmdline_str[i];
+  u8 startup[104] = {};
+  u64 pi[3] = {};
+  *(u32*)startup = 104;  // STARTUPINFOW.cb
+  if (!trt_CreateProcessW(wprog.data(), wcmd.data(), nullptr, nullptr, 0, 0,
+                          nullptr, nullptr, startup, pi)) {
+    u8 info[64] = {};
+    const int exists = trt_GetFileAttributesExW(wprog.data(), 0, info) != 0;
+    return exists ? 5 : 2;  // access denied / file not found
+  }
+  if (pi[0]) trt_CloseHandle((void*)(uintptr_t)pi[0]);
+  if (pi[1]) trt_CloseHandle((void*)(uintptr_t)pi[1]);
+  return 33;  // > 31: launched (policy spawned/signaled)
+}
+
+// _lopen/_lcreat/_lread/_lwrite/_llseek/_lclose: the legacy HFILE API over
+// the existing guest file layer (CreateFileA/ReadFile/WriteFile/
+// SetFilePointer/CloseHandle). HFILE values are small positive integers
+// mapped to real guest file handles in a side table.
+extern "C" void* TRT_STDCALL trt_CreateFileA(const char*, u32, u32, void*, u32,
+                                             u32, void*);
+extern "C" int TRT_STDCALL trt_ReadFile(void*, void*, u32, u32*, void*);
+extern "C" int TRT_STDCALL trt_WriteFile(void*, const void*, u32, u32*, void*);
+extern "C" u32 TRT_STDCALL trt_SetFilePointer(void*, i64, i64*, u32);
+namespace {
+std::mutex g_hfile_mu;
+std::vector<void*> g_hfiles;  // slot 0 unused; HFILE = index
+int hfile_alloc(void* h) {
+  std::lock_guard<std::mutex> lk(g_hfile_mu);
+  if (g_hfiles.empty()) g_hfiles.push_back(nullptr);  // slot 0 unused
+  for (size_t i = 1; i < g_hfiles.size(); ++i) {
+    if (!g_hfiles[i]) { g_hfiles[i] = h; return (int)i; }
+  }
+  g_hfiles.push_back(h);
+  return (int)(g_hfiles.size() - 1);
+}
+void* hfile_at(int hf) {
+  std::lock_guard<std::mutex> lk(g_hfile_mu);
+  if (hf <= 0 || (size_t)hf >= g_hfiles.size()) return nullptr;
+  return g_hfiles[(size_t)hf];
+}
+void hfile_erase(int hf) {
+  std::lock_guard<std::mutex> lk(g_hfile_mu);
+  if (hf > 0 && (size_t)hf < g_hfiles.size()) g_hfiles[(size_t)hf] = nullptr;
+}
+}  // namespace
+
+int TRT_STDCALL trt__lopen(const char* path, int mode) {
+  if (!path) { trt_SetLastError(87); return -1; }
+  u32 access = 0x80000000u;  // OF_READ (0)
+  if (mode == 1 /*OF_WRITE*/) access = 0x40000000u;
+  else if (mode == 2 /*OF_READWRITE*/) access = 0xC0000000u;
+  void* h = trt_CreateFileA(path, access, 7u, nullptr, 3u /*OPEN_EXISTING*/,
+                            0x80u, nullptr);
+  if (!h || (uintptr_t)h == (uintptr_t)-1) return -1;
+  return hfile_alloc(h);
+}
+
+int TRT_STDCALL trt__lcreat(const char* path, int attr) {
+  if (!path) { trt_SetLastError(87); return -1; }
+  // _lcreat always creates or truncates; attr is DOS file attributes
+  // (0 normal, 1 read-only, 2 hidden, 4 system), not a disposition.
+  (void)attr;
+  const u32 disp = 2u /*CREATE_ALWAYS*/;
+  void* h = trt_CreateFileA(path, 0xC0000000u, 0u, nullptr, disp, 0x80u,
+                            nullptr);
+  if (!h || (uintptr_t)h == (uintptr_t)-1) return -1;
+  return hfile_alloc(h);
+}
+
+int TRT_STDCALL trt__lread(int hf, void* buf, u32 count) {
+  void* h = hfile_at(hf);
+  if (!h) { trt_SetLastError(6); return -1; }
+  if (!buf && count) { trt_SetLastError(87); return -1; }
+  u32 got = 0;
+  if (!trt_ReadFile(h, buf, count, &got, nullptr)) return -1;
+  return (int)got;
+}
+
+int TRT_STDCALL trt__lwrite(int hf, const void* buf, u32 count) {
+  void* h = hfile_at(hf);
+  if (!h) { trt_SetLastError(6); return -1; }
+  if (!buf && count) { trt_SetLastError(87); return -1; }
+  u32 put = 0;
+  if (!trt_WriteFile(h, buf, count, &put, nullptr)) return -1;
+  return (int)put;
+}
+
+int TRT_STDCALL trt__llseek(int hf, int offset, int origin) {
+  void* h = hfile_at(hf);
+  if (!h) { trt_SetLastError(6); return -1; }
+  if (origin < 0 || origin > 2) { trt_SetLastError(87); return -1; }
+  const u32 pos = trt_SetFilePointer(h, (i64)offset, nullptr, (u32)origin);
+  if (pos == 0xFFFFFFFFu) return -1;
+  return (int)(i32)pos;
+}
+
+int TRT_STDCALL trt__lclose(int hf) {
+  void* h = hfile_at(hf);
+  if (!h) { trt_SetLastError(6); return -1; }
+  hfile_erase(hf);
+  return trt_CloseHandle(h) ? 0 : -1;
+}
+
 static const trt_named_fn k_gap_fns[] = {
   {"IsWow64Process", (void*)&trt_IsWow64Process},
   {"IsWow64Process2", (void*)&trt_IsWow64Process2},
+  {"Wow64GetThreadContext", (void*)&trt_Wow64GetThreadContext},
   {"GetActiveProcessorCount", (void*)&trt_GetActiveProcessorCount},
   {"GetMaximumProcessorCount", (void*)&trt_GetMaximumProcessorCount},
   {"GetActiveProcessorGroupCount", (void*)&trt_GetActiveProcessorGroupCount},
@@ -6696,6 +7298,20 @@ static const trt_named_fn k_gap_fns[] = {
   {"LocalAlloc", (void*)&trt_LocalAlloc},
   {"LocalReAlloc", (void*)&trt_LocalReAlloc},
   {"LocalFree", (void*)&trt_LocalFree},
+  {"LocalSize", (void*)&trt_LocalSize},
+  {"LocalLock", (void*)&trt_LocalLock},
+  {"LocalUnlock", (void*)&trt_LocalUnlock},
+  {"LocalFlags", (void*)&trt_LocalFlags},
+  {"LocalHandle", (void*)&trt_LocalHandle},
+  {"DiscardVirtualMemory", (void*)&trt_DiscardVirtualMemory},
+  {"AddAtomA", (void*)&trt_AddAtomA},
+  {"AddAtomW", (void*)&trt_AddAtomW},
+  {"FindAtomA", (void*)&trt_FindAtomA},
+  {"FindAtomW", (void*)&trt_FindAtomW},
+  {"DeleteAtom", (void*)&trt_DeleteAtom},
+  {"GetAtomNameA", (void*)&trt_GetAtomNameA},
+  {"GetAtomNameW", (void*)&trt_GetAtomNameW},
+  {"InitAtomTable", (void*)&trt_InitAtomTable},
   {"K32EnumProcessModules", (void*)&trt_K32EnumProcessModules},
   {"K32GetModuleFileNameExW", (void*)&trt_K32GetModuleFileNameExW},
   {"GetFinalPathNameByHandleW", (void*)&trt_GetFinalPathNameByHandleW},
@@ -6717,6 +7333,14 @@ static const trt_named_fn k_gap_fns[] = {
   {"IsValidLocaleName", (void*)&trt_IsValidLocaleName},
   {"IsValidLocale", (void*)&trt_IsValidLocale},
   {"ResolveLocaleName", (void*)&trt_ResolveLocaleName},
+  {"ConvertDefaultLocale", (void*)&trt_ConvertDefaultLocale},
+  {"WinExec", (void*)&trt_WinExec},
+  {"_lopen", (void*)&trt__lopen},
+  {"_lcreat", (void*)&trt__lcreat},
+  {"_lread", (void*)&trt__lread},
+  {"_lwrite", (void*)&trt__lwrite},
+  {"_llseek", (void*)&trt__llseek},
+  {"_lclose", (void*)&trt__lclose},
   {"GetLocaleInfoEx", (void*)&trt_GetLocaleInfoEx},
   {"GetLocaleInfoW", (void*)&trt_GetLocaleInfoW},
   {"GetDateFormatEx", (void*)&trt_GetDateFormatEx},
@@ -6726,6 +7350,8 @@ static const trt_named_fn k_gap_fns[] = {
   {"GetTimeFormatW", (void*)&trt_GetTimeFormatW},
   {"GetTimeFormatA", (void*)&trt_GetTimeFormatA},
   {"GetUserDefaultUILanguage", (void*)&trt_GetUserDefaultUILanguage},
+  {"GetThreadUILanguage", (void*)&trt_GetThreadUILanguage},
+  {"SetThreadUILanguage", (void*)&trt_SetThreadUILanguage},
   {"GetSystemDefaultUILanguage", (void*)&trt_GetSystemDefaultUILanguage},
   {"GetThreadLocale", (void*)&trt_GetThreadLocale},
   {"SetThreadLocale", (void*)&trt_SetThreadLocale},
@@ -6757,6 +7383,7 @@ static const trt_named_fn k_gap_fns[] = {
   {"GetVolumeInformationA", (void*)&trt_GetVolumeInformationA},
   {"GetProfileStringA", (void*)&trt_GetProfileStringA},
   {"GetProfileIntA", (void*)&trt_GetProfileIntA},
+  {"GetProfileIntW", (void*)&trt_GetProfileIntW},
   {"WriteProfileStringA", (void*)&trt_WriteProfileStringA},
   {"GlobalAddAtomA", (void*)&trt_GlobalAddAtomA},
   {"GlobalAddAtomW", (void*)&trt_GlobalAddAtomW},
@@ -6961,6 +7588,7 @@ static const trt_named_fn k_gap_fns[] = {
   {"SetThreadStackGuarantee", (void*)&trt_SetThreadStackGuarantee},
   {"GetThreadStackGuarantee", (void*)&trt_GetThreadStackGuarantee},
   {"GetGeoInfoW", (void*)&trt_GetGeoInfoW},
+  {"GetGeoInfoA", (void*)&trt_GetGeoInfoA},
   {"GetUserGeoID", (void*)&trt_GetUserGeoID},
   {"GetDriveTypeA", (void*)&trt_GetDriveTypeA},
   {"GetFullPathNameA", (void*)&trt_GetFullPathNameA},
@@ -7063,6 +7691,8 @@ static const trt_named_fn k_gap_fns[] = {
   {"GetCalendarInfoW", (void*)&trt_GetCalendarInfoW},
   {"GetCalendarInfoA", (void*)&trt_GetCalendarInfoA},
   {"GetCalendarInfoEx", (void*)&trt_GetCalendarInfoEx},
+  {"EnumCalendarInfoW", (void*)&trt_EnumCalendarInfoW},
+  {"EnumCalendarInfoA", (void*)&trt_EnumCalendarInfoA},
   {"EnumDateFormatsW", (void*)&trt_EnumDateFormatsW},
   {"EnumDateFormatsA", (void*)&trt_EnumDateFormatsA},
   {"EnumDateFormatsExW", (void*)&trt_EnumDateFormatsExW},

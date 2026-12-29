@@ -176,6 +176,15 @@ void ui_set_upload_progress(uint64_t done_bytes, uint64_t total_bytes,
                             std::wstring label);
 
 // Interactive tools on the Tools screen
+struct ui_json_catalog_item {
+  std::wstring title;
+  std::wstring size;
+  std::wstring upload_date;
+  unsigned uri_count = 0;
+};
+void ui_set_json_catalog(std::wstring source_name,
+                         std::vector<ui_json_catalog_item> items);
+
 struct ui_tool_item {
   std::wstring title;
   std::wstring desc;
@@ -307,7 +316,8 @@ enum class ui_click_type {
   launch_retry,
   launch_view_log,
   launch_dismiss,
-  crash_log_close
+  crash_log_close,
+  import_json_file
 };
 struct ui_click {
   ui_click_type type;

@@ -82,6 +82,14 @@ const u8 k_clsid_null_renderer[16] = GUID_BYTES(
     0xc1f400a4, 0x3f08, 0x11d3, 0x9f, 0x0b, 0x00, 0x60, 0x08, 0x03, 0x9e, 0x37);
 const u8 k_clsid_vmr9[16] = GUID_BYTES(
     0x51b4abf3, 0x748f, 0x4e3b, 0xa2, 0x76, 0xc8, 0x28, 0x33, 0x0e, 0x92, 0x6a);
+// CLSID_FilterMapper2 (quartz): filter enumeration/registration is
+// not hosted here; named REGDB_E_CLASSNOTREG like the other
+// unhosted classes. This was the one class in the paused
+// honest-surfaces draft (Wave J2 dedupe audit) that the R5
+// extraction did not carry over; GUID verified against Wine's
+// quartz filter-mapper creation (cda42200-bd88-11d0-bd4e-00a0c911ce86).
+const u8 k_clsid_filter_mapper2[16] = GUID_BYTES(
+    0xcda42200, 0xbd88, 0x11d0, 0xbd, 0x4e, 0x00, 0xa0, 0xc9, 0x11, 0xce, 0x86);
 
 // IIDs
 const u8 k_iid_unknown[16] = GUID_BYTES(
@@ -3222,6 +3230,9 @@ const named_class k_named_null_renderer = {
 const named_class k_named_vmr9 = {
     "VideoMixingRenderer9",
     "the DirectShow Video Mixing Renderer is not supported here"};
+const named_class k_named_filter_mapper2 = {
+    "FilterMapper2",
+    "DirectShow filter enumeration is not supported here"};
 
 // ---- IClassFactory for DllGetClassObject ----
 struct factory_obj {
@@ -3583,5 +3594,7 @@ extern "C" int trt_bridge_register_directshow(void) {
                          (void*)&k_named_null_renderer);
   trt_ole_register_class(k_clsid_vmr9, &named_class_factory,
                          (void*)&k_named_vmr9);
+  trt_ole_register_class(k_clsid_filter_mapper2, &named_class_factory,
+                         (void*)&k_named_filter_mapper2);
   return 0;
 }

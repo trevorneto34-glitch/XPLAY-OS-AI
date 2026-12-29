@@ -1,4 +1,4 @@
-export type NavTabId = 'home' | 'library' | 'mods' | 'tools' | 'settings';
+export type NavTabId = 'home' | 'library' | 'json' | 'mods' | 'tools' | 'settings';
 export type ConsoleProfile = 'Xbox Series X' | 'Xbox Series S';
 export type StorageLocation = 'Internal NVMe (E:\\)' | 'External USB 3.2 (D:\\)';
 
@@ -17,6 +17,9 @@ export interface GameItem {
   glowColor: string;
   executablePath: string;
   titleId: string;
+  sourceJson?: string;
+  downloadUrl?: string;
+  architecture?: 'x64' | 'x86' | 'unknown';
   storageDrive: StorageLocation;
   resolution: '2160p 4K' | '1440p QHD' | '1080p FHD';
   fpsTarget: 60 | 120;

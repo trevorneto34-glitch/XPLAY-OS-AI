@@ -45,6 +45,7 @@
 #include <filesystem>
 #include <initializer_list>
 #include <mutex>
+#include <setjmp.h>
 #include <string>
 #include <limits>
 #include <sys/mman.h>
@@ -73,7 +74,9 @@ int trt_bridge_register_sys_extras(void);
 int trt_bridge_register_winrt(void);
 void trt_msvcp140_cnd_thread_exit(void);
 u32 TRT_STDCALL trt_GetCurrentThreadId(void);
+u64 trt_telemetry_exit_caller(void);
 }
+extern void (*trt_boot_exit_trap)(int code);
 
 static size_t g_pass = 0;
 static size_t g_fail = 0;
@@ -297,6 +300,46 @@ static void test_pe32_variadic_bridge() {
   rc = call("msvcrt", "swprintf", {out, 64, fmt, wstr, 3});
   check(out_is_w("hi 3") && nargs == 3 && is_cdecl,
         "PE32 swprintf receives variadic arguments");
+  x86_cpu_reset(&ctx);
+}
+
+// WideCharToMultiByte's def (arg 6) and used (arg 7) are guest pointers.
+// The x86 pointer mask shared MultiByteToWideChar's 0x14 (src+dst only),
+// so a guest passing either handed the host a raw 32-bit VA and
+// codepage.cpp host-AVed dereferencing def[0] / writing *used
+// (host_fault tiramisu.exe+0x3b1022: Umineko, LISA, Undertale,
+// deltarune-yellow, Batman Arkham Origins). Through the trap dispatch,
+// like the variadic tests above: direct bridge calls always passed.
+static void test_pe32_widechar_def_used() {
+  x86_context ctx{};
+  x86_cpu_init(&ctx);
+  if (x86_mem_commit(&ctx, 0x10000, 0x10000) != 0) {
+    check(false, "PE32 WideCharToMultiByte test memory");
+    x86_cpu_reset(&ctx);
+    return;
+  }
+  const u32 stack = 0x1f000, src = 0x11000, dst = 0x12000;
+  const u32 def = 0x13000, used = 0x14000;
+  ctx.regs.esp = stack;
+  int nargs = -1, is_cdecl = -1;
+  // "A" + U+4E2D: unrepresentable in CP1252, so def is substituted and
+  // *used must be set -- both guest pointers get dereferenced host-side.
+  x86_mem_write16(&ctx, src, 'A');
+  x86_mem_write16(&ctx, src + 2, 0x4E2D);
+  x86_mem_write16(&ctx, src + 4, 0);
+  memcpy(ctx.mem.base + def, "#", 2);
+  x86_mem_write32(&ctx, used, 0x7FFFFFFFu);
+  const u32 words[] = {1252, 0, src, 0xFFFFFFFFu, dst, 64, def, used};
+  for (int i = 0; i < 8; ++i)
+    x86_mem_write32(&ctx, stack + 4 + 4 * i, words[i]);
+  memset(ctx.mem.base + dst, 0, 64);
+  const u32 rc = x86_dispatch_import(&ctx, -1, "kernel32",
+                                     "WideCharToMultiByte", &nargs,
+                                     &is_cdecl);
+  check(rc == 3 && nargs == 8 &&
+            strcmp((const char*)ctx.mem.base + dst, "A#") == 0 &&
+            x86_mem_read32(&ctx, used) == 1,
+        "PE32 WideCharToMultiByte def/used guest pointers translated");
   x86_cpu_reset(&ctx);
 }
 
@@ -3506,10 +3549,247 @@ static void test_wineport_crt() {
       "_amsg_exit", "_errno", "atof", "floor", "ldexp", "memchr", "rand",
       "srand", "toupper", "??1type_info@@UAE@XZ",
       "?_type_info_dtor_internal_method@type_info@@QEAAXXZ",
-      "__CppXcptFilter", "__dllonexit",
+      "__CppXcptFilter", "__dllonexit", "_initterm", "_initterm_e",
+      "??2@YAPEAX_K@Z",
   };
   for (const char* sym : k_vc12_syms)
     check(resolve_fn<void*>("msvcr120.dll", sym) != nullptr, sym);
+  check(resolve_fn<void*>("ntdll.dll", "VerSetConditionMask") != nullptr,
+        "ntdll VerSetConditionMask");
+  // run384: CreateIcon (egui-test sole missing import) + LoadAccelerators
+  // (severedchains sole missing_api) must resolve with exact ABI arity.
+  {
+    using CreateIconFn = void* (TRT_GUEST_ABI*)(void*, int, int, u8, u8,
+                                                 const u8*, const u8*);
+    auto create_icon = resolve_fn<CreateIconFn>("user32.dll", "CreateIcon");
+    auto get_icon_info = resolve_fn<int(TRT_GUEST_ABI*)(void*, void*)>(
+        "user32.dll", "GetIconInfo");
+    auto destroy_icon = resolve_fn<int(TRT_GUEST_ABI*)(void*)>(
+        "user32.dll", "DestroyIcon");
+    static const u8 k_bits[64] = {};
+    void* icon = create_icon ? create_icon(nullptr, 16, 24, 1, 32,
+                                           k_bits, k_bits) : nullptr;
+    struct { i32 f_icon; u32 x_hot; u32 y_hot; u32 pad;
+             void* mask; void* color; } info{};
+    check(icon && get_icon_info && get_icon_info(icon, &info) &&
+          info.x_hot == 8 && info.y_hot == 12,
+          "run384 CreateIcon allocates pool icon with requested size");
+    check(icon && destroy_icon && destroy_icon(icon) == 1,
+          "run384 DestroyIcon frees CreateIcon handle");
+    check(create_icon && !create_icon(nullptr, -1, 16, 1, 32,
+                                     k_bits, k_bits),
+          "run384 CreateIcon rejects negative width");
+    check(trt_abi_arg_count("user32", "CreateIcon") == 7 &&
+          trt_abi_arg_count("user32", "LoadAcceleratorsA") == 2 &&
+          trt_abi_arg_count("user32", "LoadAcceleratorsW") == 2,
+          "run384 CreateIcon/LoadAccelerators ABI arity");
+    using LoadAccelFn = void* (TRT_GUEST_ABI*)(void*, const void*);
+    auto load_accel_a = resolve_fn<LoadAccelFn>("user32.dll",
+                                                "LoadAcceleratorsA");
+    auto load_accel_w = resolve_fn<LoadAccelFn>("user32.dll",
+                                                "LoadAcceleratorsW");
+    check(load_accel_a && load_accel_w &&
+          !load_accel_a(nullptr, (const void*)(uintptr_t)4242) &&
+          !load_accel_w(nullptr, nullptr),
+          "run384 LoadAccelerators missing resource returns nullptr");
+  }
+
+  // run385: TLOU (62 bad) + Wallpaper Engine (23 bad) named missing surface.
+  {
+    auto local_alloc = resolve_fn<void*(TRT_GUEST_ABI*)(u32, u64)>(
+        "kernel32.dll", "LocalAlloc");
+    auto local_lock = resolve_fn<void*(TRT_GUEST_ABI*)(void*)>(
+        "kernel32.dll", "LocalLock");
+    auto local_unlock = resolve_fn<int(TRT_GUEST_ABI*)(void*)>(
+        "kernel32.dll", "LocalUnlock");
+    auto local_flags = resolve_fn<u32(TRT_GUEST_ABI*)(void*)>(
+        "kernel32.dll", "LocalFlags");
+    auto local_free = resolve_fn<void*(TRT_GUEST_ABI*)(void*)>(
+        "kernel32.dll", "LocalFree");
+    void* mem = local_alloc ? local_alloc(0x40, 64) : nullptr;
+    check(mem && local_lock && local_lock(mem) == mem &&
+          local_flags && local_flags(mem) == 0 &&
+          local_unlock && local_unlock(mem) == 0,
+          "run385 LocalLock/Flags/Unlock fixed-memory semantics");
+    check(local_flags && local_flags(nullptr) == 0x8000u,
+          "run385 LocalFlags NULL is LMEM_INVALID_HANDLE");
+    if (mem && local_free) local_free(mem);
+    auto get_profile_w = resolve_fn<u32(TRT_GUEST_ABI*)(const u16*,
+        const u16*, int)>("kernel32.dll", "GetProfileIntW");
+    static const u16 k_app[] = {'r','u','n','3','8','5',0};
+    static const u16 k_key[] = {'n','o','p','e',0};
+    check(get_profile_w && get_profile_w(k_app, k_key, 4242) == 4242,
+          "run385 GetProfileIntW missing key returns default");
+    auto get_ui_lang = resolve_fn<u16(TRT_GUEST_ABI*)()>(
+        "kernel32.dll", "GetThreadUILanguage");
+    check(get_ui_lang && get_ui_lang() == 0x0409,
+          "run385 GetThreadUILanguage en-US");
+    auto discard = resolve_fn<int(TRT_GUEST_ABI*)(void*, u64, u32)>(
+        "kernel32.dll", "DiscardVirtualMemory");
+    static u8 page[4096];
+    check(discard && discard(page, sizeof(page), 0) == 1 &&
+          discard(page, sizeof(page), 1) == 0 && discard(nullptr, 1, 0) == 0,
+          "run385 DiscardVirtualMemory validation");
+    auto is_text_unicode = resolve_fn<int(TRT_GUEST_ABI*)(const void*, int,
+        int*)>("advapi32.dll", "IsTextUnicode");
+    static const u16 k_wide[] = {'H','e','l','l','o',0};
+    int itu = 0xFFFF;
+    check(is_text_unicode &&
+          is_text_unicode(k_wide, (int)sizeof(k_wide), &itu) == 1 &&
+          (itu & 0x0004),
+          "run385 IsTextUnicode detects ASCII16");
+    static const char k_ansi[] = "Hello world, plain ansi text here";
+    itu = 0xFFFF;
+    check(is_text_unicode &&
+          is_text_unicode(k_ansi, (int)sizeof(k_ansi), &itu) == 0,
+          "run385 IsTextUnicode rejects plain ANSI");
+    auto cm_size = resolve_fn<int(TRT_GUEST_ABI*)(u32*, const u16*, u32)>(
+        "cfgmgr32.dll", "CM_Get_Device_ID_List_SizeW");
+    auto cm_list = resolve_fn<int(TRT_GUEST_ABI*)(const u16*, u16*, u32, u32)>(
+        "cfgmgr32.dll", "CM_Get_Device_ID_ListW");
+    u32 cm_len = 0;
+    static u16 cm_buf[4096];
+    check(cm_size && cm_list && cm_size(&cm_len, nullptr, 0) == 0 &&
+          cm_len > 1 && cm_len <= 4096 &&
+          cm_list(nullptr, cm_buf, cm_len, 0) == 0 && cm_buf[0] == 'H',
+          "run385 CM_Get_Device_ID_ListW lists present devices");
+    u32 cm_small = 0;
+    check(cm_size && cm_size(&cm_small, nullptr, 0x8000) == 0x04,
+          "run385 CM_Get_Device_ID_List_SizeW bad flag CR_INVALID_FLAG");
+    // run401: FieldOrders035 cfgmgr32 notification/interface-property trio.
+    auto cm_iface_prop = resolve_fn<int(TRT_GUEST_ABI*)(
+        const u16*, const void*, u32*, u8*, u32*, u32)>(
+        "cfgmgr32.dll", "CM_Get_Device_Interface_PropertyW");
+    auto cm_iface_list = resolve_fn<int(TRT_GUEST_ABI*)(
+        const void*, const u16*, u16*, u32, u32)>(
+        "cfgmgr32.dll", "CM_Get_Device_Interface_ListW");
+    struct { u32 d1; u16 d2, d3; u8 d4[8]; } hid_guid401 = {
+        0x4d1e55b2, 0xf16f, 0x11cf,
+        {0x88, 0xcb, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30}};
+    static u16 iface401[512];
+    struct { u32 d1; u16 d2, d3; u8 d4[8]; u32 pid; } desc_key401 = {
+        0xa45c254e, 0xdf1c, 0x4efd,
+        {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}, 2};
+    u32 ptype401 = 0, plen401 = 0;
+    check(cm_iface_list && cm_iface_prop &&
+          cm_iface_list(&hid_guid401, nullptr, iface401, 512, 0) == 0 &&
+          iface401[0] != 0 &&
+          cm_iface_prop(iface401, &desc_key401, &ptype401, nullptr,
+                        &plen401, 0) == 0x1A && plen401 > 2,
+          "run401 CM_Get_Device_Interface_PropertyW sizes DeviceDesc");
+    static const u16 k_bogus_iface[] = {'n','o','p','e',0};
+    plen401 = 64;
+    check(cm_iface_prop &&
+          cm_iface_prop(k_bogus_iface, &desc_key401, &ptype401, nullptr,
+                        &plen401, 0) == 0x37 && plen401 == 0,
+          "run401 unknown interface CR_NO_SUCH_DEVICE_INTERFACE");
+    auto cm_reg = resolve_fn<int(TRT_GUEST_ABI*)(
+        const void*, void*, void*, void**)>(
+        "cfgmgr32.dll", "CM_Register_Notification");
+    auto cm_unreg = resolve_fn<int(TRT_GUEST_ABI*)(void*)>(
+        "cfgmgr32.dll", "CM_Unregister_Notification");
+    u32 filter401[16] = {64, 0, 0};  // cbSize, Flags, DEVICEINTERFACE
+    void* notify401 = nullptr;
+    check(cm_reg && cm_unreg &&
+          cm_reg(filter401, nullptr, (void*)(uintptr_t)1, &notify401) == 0 &&
+          notify401 != nullptr && cm_unreg(notify401) == 0 &&
+          cm_unreg(notify401) == 0x03 && cm_unreg(nullptr) == 0x03,
+          "run401 CM notification register/unregister lifecycle");
+    u32 bad_filter401[16] = {4, 0, 0};
+    check(cm_reg && cm_reg(bad_filter401, nullptr,
+                           (void*)(uintptr_t)1, &notify401) == 0x3B,
+          "run401 CM_Register_Notification bad cbSize CR_INVALID_STRUCTURE_SIZE");
+    check(trt_abi_arg_count("cfgmgr32",
+                            "CM_Get_Device_Interface_PropertyW") == 6 &&
+          trt_abi_arg_count("cfgmgr32", "CM_Register_Notification") == 4 &&
+          trt_abi_arg_count("cfgmgr32", "CM_Unregister_Notification") == 1,
+          "run401 ABI arity for cfgmgr32 trio");
+    auto setup_loc = resolve_fn<int(TRT_GUEST_ABI*)(const u16*, void*,
+        const u16*, u16*, u32, u32*)>(
+        "setupapi.dll", "SetupGetInfDriverStoreLocationW");
+    u32 req = 99;
+    check(setup_loc && setup_loc(k_app, nullptr, nullptr, cm_buf, 64,
+                                 &req) == 0 && req == 0,
+          "run385 SetupGetInfDriverStoreLocationW no driver store");
+    auto crypt_verify = resolve_fn<int(TRT_GUEST_ABI*)(const void*, u32,
+        const u8*, u32, u8*, u32*, void**)>(
+        "crypt32.dll", "CryptVerifyMessageSignature");
+    u32 pcb = 7; void* cert = (void*)(uintptr_t)1;
+    check(crypt_verify && crypt_verify(nullptr, 0, (const u8*)"x", 1,
+                                       nullptr, &pcb, &cert) == 0 &&
+          pcb == 0 && cert == nullptr,
+          "run385 CryptVerifyMessageSignature honest NO_SIGNER failure");
+    auto dup_icon = resolve_fn<void*(TRT_GUEST_ABI*)(void*, void*)>(
+        "user32.dll", "DuplicateIcon");
+    auto create_icon2 = resolve_fn<void*(TRT_GUEST_ABI*)(void*, int, int,
+        u8, u8, const u8*, const u8*)>("user32.dll", "CreateIcon");
+    auto destroy_icon2 = resolve_fn<int(TRT_GUEST_ABI*)(void*)>(
+        "user32.dll", "DestroyIcon");
+    static const u8 k_bits2[64] = {};
+    void* icon = create_icon2 ? create_icon2(nullptr, 16, 16, 1, 32,
+                                             k_bits2, k_bits2) : nullptr;
+    void* copy = (icon && dup_icon) ? dup_icon(nullptr, icon) : nullptr;
+    check(icon && copy && copy != icon,
+          "run385 DuplicateIcon allocates a distinct pool icon");
+    check(dup_icon && !dup_icon(nullptr, nullptr),
+          "run385 DuplicateIcon NULL rejected");
+    if (copy && destroy_icon2) destroy_icon2(copy);
+    if (icon && destroy_icon2) destroy_icon2(icon);
+    auto create_dc = resolve_fn<void*(TRT_GUEST_ABI*)(void*)>(
+        "gdi32.dll", "CreateCompatibleDC");
+    void* dc = create_dc ? create_dc(nullptr) : nullptr;
+    if (dc) {
+      auto set_mapper = resolve_fn<u32(TRT_GUEST_ABI*)(void*, u32)>(
+          "gdi32.dll", "SetMapperFlags");
+      check(set_mapper && set_mapper(dc, 1) == 0 && set_mapper(dc, 0) == 1,
+            "run385 SetMapperFlags stores and returns previous");
+      auto set_just = resolve_fn<int(TRT_GUEST_ABI*)(void*, int, int)>(
+          "gdi32.dll", "SetTextJustification");
+      check(set_just && set_just(dc, 10, 2) == 1,
+            "run385 SetTextJustification accepts");
+      auto set_adj = resolve_fn<int(TRT_GUEST_ABI*)(void*, const void*)>(
+          "gdi32.dll", "SetColorAdjustment");
+      auto get_adj = resolve_fn<int(TRT_GUEST_ABI*)(void*, void*)>(
+          "gdi32.dll", "GetColorAdjustment");
+      u8 adj[24] = {}; adj[0] = 24; adj[4] = 0x10; adj[5] = 0x27;
+      u8 adj_out[24] = {};
+      check(set_adj && get_adj && set_adj(dc, adj) == 1 &&
+            get_adj(dc, adj_out) == 1 && adj_out[0] == 24 &&
+            adj_out[4] == 0x10,
+            "run385 Set/GetColorAdjustment round-trip");
+      auto draw_frame = resolve_fn<int(TRT_GUEST_ABI*)(void*, i32*, u32,
+          u32)>("user32.dll", "DrawFrameControl");
+      i32 rc[4] = {0, 0, 40, 20};
+      check(draw_frame && draw_frame(dc, rc, 4, 0) == 1 &&
+            draw_frame(dc, rc, 99, 0) == 0,
+            "run385 DrawFrameControl draws, bad type rejected");
+      auto draw_state = resolve_fn<int(TRT_GUEST_ABI*)(void*, void*, void*,
+          u64, u64, int, int, int, int, u32)>("user32.dll", "DrawStateW");
+      check(draw_state && draw_state(dc, nullptr, nullptr,
+                                     (u64)(uintptr_t)k_wide, 0, 0, 24,
+                                     80, 16, 1) == 1,
+            "run385 DrawStateW DST_TEXT draws");
+      auto gray = resolve_fn<int(TRT_GUEST_ABI*)(void*, void*, void*, u64,
+          int, int, int, int, int)>("user32.dll", "GrayStringA");
+      check(gray && gray(dc, nullptr, nullptr, (u64)(uintptr_t)"Gray", -1,
+                         0, 44, 80, 16) == 1,
+            "run385 GrayStringA draws gray text");
+    }
+    check(trt_abi_arg_count("kernel32", "LocalLock") == 1 &&
+          trt_abi_arg_count("kernel32", "GetProfileIntW") == 3 &&
+          trt_abi_arg_count("kernel32", "DiscardVirtualMemory") == 3 &&
+          trt_abi_arg_count("advapi32", "IsTextUnicode") == 3 &&
+          trt_abi_arg_count("gdi32", "SetMapperFlags") == 2 &&
+          trt_abi_arg_count("user32", "DrawFrameControl") == 4 &&
+          trt_abi_arg_count("user32", "DrawStateW") == 10 &&
+          trt_abi_arg_count("user32", "GrayStringA") == 9 &&
+          trt_abi_arg_count("user32", "DuplicateIcon") == 2 &&
+          trt_abi_arg_count("crypt32", "CryptVerifyMessageSignature") == 7 &&
+          trt_abi_arg_count("cfgmgr32", "CM_Get_Device_ID_ListW") == 4 &&
+          trt_abi_arg_count("setupapi",
+                            "SetupGetInfDriverStoreLocationW") == 6,
+          "run385 ABI arity for new surface");
+  }
 
   // ---- PE32: trap-lane dispatch on a guest context ----
   x86_context ctx{};
@@ -6436,6 +6716,60 @@ static void test_forwarded_ordinal_export(const trt_backend* be) {
         "fwd-ord: zero-ordinal forwarder 'wsock32.#0' is rejected");
 }
 
+static void test_unsorted_export_names(const trt_backend* be) {
+  // Gravity Circuit (run394): luaJIT_BC_* probes against the fused LOVE
+  // exe all missed. Export name tables from fused/toolchain-generated
+  // images are not always strcmp-sorted; find_export must still resolve
+  // every present name (slash names included), and a malformed
+  // AddressOfNames outside the image must fail clean, not host-AV.
+  std::vector<u8> buf;
+  init_minimal_pe64(buf, 0x2000);
+  auto* nt = reinterpret_cast<trt_nt_headers64*>(buf.data() + 0x80);
+  const u32 ed_rva = 0x1000;
+  nt->optional_header.directories[TRT_PE_DIR_EXPORT] = {ed_rva, 0x200};
+  auto wr32 = [&](u32 rva, u32 v) { memcpy(buf.data() + rva, &v, 4); };
+  auto wr16 = [&](u32 rva, u16 v) { memcpy(buf.data() + rva, &v, 2); };
+  const char* names[4] = {"luaJIT_BC_window", "luaJIT_BC_conf",
+                          "luaJIT_BC_demo/demoFlags",
+                          "luaJIT_BC_BUILD_INFORMATION"};
+  wr32(ed_rva + 16, 1);
+  wr32(ed_rva + 20, 4);
+  wr32(ed_rva + 24, 4);
+  wr32(ed_rva + 28, 0x1040);
+  wr32(ed_rva + 32, 0x1050);
+  wr32(ed_rva + 36, 0x1060);
+  for (u32 i = 0; i < 4; ++i) {
+    wr32(0x1040 + i * 4, 0x1300 + i * 0x10);
+    const u32 name_rva = 0x1400 + i * 0x40;
+    memcpy(buf.data() + name_rva, names[i], strlen(names[i]) + 1);
+    wr32(0x1050 + i * 4, name_rva);
+    wr16(0x1060 + i * 2, (u16)i);
+  }
+  trt_resolver rs{};
+  trt_resolver_default(&rs);
+  trt_image* img = nullptr;
+  check(trt_map_pe(be, &rs, buf.data(), buf.size(), &img) == TRT_OK && img,
+        "unsorted-exports: fixture maps");
+  if (!img) return;
+  bool all = true;
+  for (u32 i = 0; i < 4; ++i) {
+    void* fn = trt_pe_find_export(be, trt_runtime_export_resolver(), img,
+                                  names[i], 0);
+    if (fn != (void*)(img->base + 0x1300 + i * 0x10)) all = false;
+  }
+  check(all, "unsorted-exports: every luaJIT_BC_* name resolves despite order");
+  check(trt_pe_find_export(be, trt_runtime_export_resolver(), img,
+                           "luaJIT_BC_absent", 0) == nullptr,
+        "unsorted-exports: absent name still misses cleanly");
+  // Malformed: AddressOfNames pointing outside the image.
+  wr32(ed_rva + 32, 0x7fff0000u);
+  memcpy(img->base + ed_rva + 32, buf.data() + ed_rva + 32, 4);
+  check(trt_pe_find_export(be, trt_runtime_export_resolver(), img,
+                           "luaJIT_BC_conf", 0) == nullptr &&
+            trt_pe_has_export(img, "luaJIT_BC_conf") == 0,
+        "unsorted-exports: out-of-image AddressOfNames rejected, no crash");
+}
+
 static void test_unknown_handle_proc_and_ldr_logs(const trt_backend* be) {
   auto proc = resolve_fn<void*(TRT_STDCALL*)(void*, const char*)>(
       "kernel32.dll", "GetProcAddress");
@@ -6534,6 +6868,18 @@ static void test_unknown_handle_proc_and_ldr_logs(const trt_backend* be) {
 // (d) the Mono unreadable path logs on Linux (guarded reads always
 // fail there, so any object pointer is unreadable -- the Win32 success
 // path is verified by inspection, same as the C++ EH type naming).
+static jmp_buf g_e127_exit_back;
+static int g_e127_exit_code = -1;
+static void e127_exit_trap(int code) {
+  g_e127_exit_code = code;
+  longjmp(g_e127_exit_back, 1);
+}
+// Noinline so the exit_caller return address lands inside this helper,
+// proving the CRT exit family reports the guest caller, not the bridge.
+static __attribute__((noinline)) void e127_call_exit_fn(
+    void (TRT_GUEST_ABI* fn)(i32), i32 code) {
+  fn(code);
+}
 static void test_e127_exit_diag_and_mono() {
   auto proc = resolve_fn<void*(TRT_STDCALL*)(void*, const char*)>(
       "kernel32.dll", "GetProcAddress");
@@ -6667,6 +7013,191 @@ static void test_e127_exit_diag_and_mono() {
     check(found,
           "e127log: Mono 0xe0000001 with unreadable object logs the diagnostic line");
     g_capture_logs = nullptr;
+  }
+
+  // ---- (e) exit-127 success evidence: synth-load / stub / import /
+  // exit:via entries (the empty-failure-ring cluster: guest got stubs and
+  // synthesized modules, then exited internally). ----
+  {
+    auto ring_tail = []() {
+      char buf[32 * 128] = {};
+      trt_telemetry_failed_gpa_tail(buf, (int)sizeof(buf));
+      return std::string(buf);
+    };
+    auto load_a = resolve_fn<void*(TRT_GUEST_ABI*)(const char*)>(
+        "kernel32.dll", "LoadLibraryA");
+    check(load_a != nullptr, "e127log: LoadLibraryA resolves for synth-load test");
+    gap_trace_begin_launch();
+    void* hbink = load_a ? load_a("bink2w64.dll") : nullptr;
+    check(hbink && trt_images_is_synthetic(hbink),
+          "e127log: LoadLibraryA(bink2w64.dll) returns synthetic handle");
+    check(ring_tail().find("synth-load:bink2w64.dll") != std::string::npos,
+          "e127log: synthesized LoadLibrary success recorded as synth-load:");
+    check(proc(hbink, "BinkGetKeyFrame") != nullptr,
+          "e127log: GPA BinkGetKeyFrame (named-silent) resolves");
+    check(ring_tail().find("stub:bink2w64.dll!BinkGetKeyFrame") != std::string::npos,
+          "e127log: stub-class GPA success recorded as stub:");
+    check(proc(hbink, "BinkGetError") != nullptr,
+          "e127log: GPA BinkGetError (real char* impl) resolves");
+    check(ring_tail().find("stub:bink2w64.dll!BinkGetError") == std::string::npos,
+          "e127log: real BinkGetError GPA success is not recorded as stub:");
+    check(proc(hbink, "BinkOpen") != nullptr,
+          "e127log: GPA BinkOpen (real impl) resolves");
+    check(ring_tail().find("stub:bink2w64.dll!BinkOpen") == std::string::npos,
+          "e127log: real-impl GPA success is not recorded as stub:");
+    void* hk32b = load_a ? load_a("kernel32.dll") : nullptr;
+    check(hk32b && proc(hk32b, "CreateFileW") != nullptr,
+          "e127log: GPA kernel32 CreateFileW resolves");
+    const std::string tail_e = ring_tail();
+    check(tail_e.find("synth-load:kernel32.dll") != std::string::npos &&
+              tail_e.find("stub:kernel32.dll!CreateFileW") == std::string::npos,
+          "e127log: synth-load kernel32 recorded, real CreateFileW not stub:");
+
+    // Static-import bind miss: minimal PE64 importing a missing module
+    // symbol binds a synthesized honest-fail thunk and maps; the miss must
+    // land in the ring as import:<mod>!<sym>.
+    gap_trace_begin_launch();
+    trt_backend be{};
+    be.alloc = [](size_t bytes, u64) -> void* {
+      void* q = mmap(nullptr, bytes, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      return q == MAP_FAILED ? nullptr : q;
+    };
+    be.protect = [](void* base, size_t bytes, unsigned) -> int {
+      return mprotect(base, bytes, PROT_READ | PROT_EXEC);
+    };
+    be.release = [](void* base, size_t bytes) {
+      if (base && bytes) munmap(base, bytes);
+    };
+    be.log = [](const char*) {};
+    std::vector<u8> pe;
+    init_minimal_pe64(pe, 0x2000);
+    auto* nt = reinterpret_cast<trt_nt_headers64*>(pe.data() + 0x80);
+    nt->optional_header.directories[TRT_PE_DIR_IMPORT] = {
+        0x1000, u32(2 * sizeof(trt_import_descriptor))};
+    auto* desc = reinterpret_cast<trt_import_descriptor*>(pe.data() + 0x1000);
+    memcpy(pe.data() + 0x1100, "no_such_import_xyz.dll", 23);
+    memset(pe.data() + 0x1180, 0, 2);
+    memcpy(pe.data() + 0x1182, "MissingStaticSym", 17);
+    desc[0].original_first_thunk = 0x1140;
+    desc[0].name = 0x1100;
+    desc[0].first_thunk = 0x1160;
+    const u64 thunk = 0x1180;
+    memcpy(pe.data() + 0x1140, &thunk, 8);
+    trt_resolver rs{};
+    trt_resolver_default(&rs);
+    trt_image* img = nullptr;
+    check(trt_map_pe(&be, &rs, pe.data(), pe.size(), &img) == TRT_OK && img,
+          "e127log: PE64 with missing static import maps via synthesized thunk");
+    check(ring_tail().find("import:no_such_import_xyz.dll!MissingStaticSym") !=
+              std::string::npos,
+          "e127log: static-import bind miss recorded as import:");
+    if (img) trt_unmap(&be, img);
+
+    // exit:via + guest exit_caller for every exit API family. The boot
+    // exit trap longjmps back, so each call is observable offline.
+    auto run_exit = [&](const char* mod, const char* sym, i32 code,
+                        const char* want_via, int want_code) {
+      auto fn = resolve_fn<void (TRT_GUEST_ABI*)(i32)>(mod, sym);
+      check(fn != nullptr, "e127log: exit API resolves");
+      if (!fn) return;
+      gap_trace_begin_launch();
+      g_e127_exit_code = -1;
+      trt_boot_exit_trap = &e127_exit_trap;
+      if (setjmp(g_e127_exit_back) == 0) e127_call_exit_fn(fn, code);
+      trt_boot_exit_trap = nullptr;
+      const std::string tail = ring_tail();
+      const std::string want = std::string("exit:via=") + want_via;
+      check(g_e127_exit_code == want_code &&
+                tail.size() >= want.size() &&
+                tail.compare(tail.size() - want.size(), want.size(), want) == 0,
+            "e127log: exit:via is the final ring entry naming the exit API");
+      const u64 caller = trt_telemetry_exit_caller();
+      const u64 helper = (u64)(uintptr_t)&e127_call_exit_fn;
+      check(caller >= helper && caller < helper + 512,
+            "e127log: exit_caller is the guest call site, not the bridge");
+    };
+    run_exit("msvcrt.dll", "exit", 127, "crt_exit", 127);
+    run_exit("msvcrt.dll", "_exit", 126, "_exit", 126);
+    run_exit("msvcrt.dll", "_Exit", 125, "_Exit", 125);
+    run_exit("msvcrt.dll", "quick_exit", 124, "quick_exit", 124);
+    run_exit("kernel32.dll", "ExitProcess", 127, "ExitProcess", 127);
+    run_exit("ntdll.dll", "RtlExitUserProcess", 127, "RtlExitUserProcess", 127);
+    // abort takes no code argument; drive it through the same helper
+    // shape with a cast (extra arg ignored by the callee).
+    run_exit("msvcrt.dll", "abort", 0, "abort", 3);
+
+    // TerminateProcess: invalid handle is not an exit (no via entry);
+    // self-terminate records exit:via=TerminateProcess.
+    auto term = resolve_fn<int (TRT_STDCALL*)(void*, u32)>(
+        "kernel32.dll", "TerminateProcess");
+    auto cur = resolve_fn<void* (TRT_STDCALL*)()>(
+        "kernel32.dll", "GetCurrentProcess");
+    check(term && cur, "e127log: TerminateProcess/GetCurrentProcess resolve");
+    if (term && cur) {
+      gap_trace_begin_launch();
+      check(term(reinterpret_cast<void*>(uintptr_t(0x1234)), 127) == 0 &&
+                ring_tail().find("exit:via=") == std::string::npos,
+            "e127log: invalid-handle TerminateProcess records no exit:via");
+      gap_trace_begin_launch();
+      g_e127_exit_code = -1;
+      trt_boot_exit_trap = &e127_exit_trap;
+      if (setjmp(g_e127_exit_back) == 0) term(cur(), 127);
+      trt_boot_exit_trap = nullptr;
+      check(g_e127_exit_code == 127 &&
+                ring_tail().find("exit:via=TerminateProcess") !=
+                    std::string::npos,
+            "e127log: self TerminateProcess records exit:via=TerminateProcess");
+    }
+    gap_trace_begin_launch();
+  }
+
+  // ---- (f) gmh-fail: GetModuleHandle misses name the probed module ----
+  // Baldi on 0.2.71.0: ExitProcess(127) right after GetModuleHandleW,
+  // ring holding only synth-load entries. The miss must be recorded,
+  // leaf-only; successes and the NULL-name form must not be.
+  {
+    auto ring_tail = []() {
+      char buf[32 * 128] = {};
+      trt_telemetry_failed_gpa_tail(buf, (int)sizeof(buf));
+      return std::string(buf);
+    };
+    auto gmha = resolve_fn<void*(TRT_STDCALL*)(const char*)>(
+        "kernel32.dll", "GetModuleHandleA");
+    check(gmha != nullptr, "e127log: GetModuleHandleA resolves for gmh-fail test");
+    if (gmha) {
+      gap_trace_begin_launch();
+      check(gmha("no_such_module_xyz.dll") == nullptr &&
+                ring_tail().find("gmh-fail:no_such_module_xyz.dll") !=
+                    std::string::npos,
+            "e127log: GetModuleHandleA miss recorded as gmh-fail:<leaf>");
+      check(gmha("C:\\games\\other_missing.dll") == nullptr &&
+                ring_tail().find("gmh-fail:other_missing.dll") !=
+                    std::string::npos &&
+                ring_tail().find("games") == std::string::npos,
+            "e127log: gmh-fail records the leaf only, no guest path");
+      check(gmha("kernel32.dll") != nullptr &&
+                ring_tail().find("gmh-fail:kernel32.dll") ==
+                    std::string::npos,
+            "e127log: GetModuleHandleA success is not recorded");
+      gmha(nullptr);
+      check(ring_tail().find("gmh-fail:(null)") == std::string::npos,
+            "e127log: GetModuleHandleA(NULL) records no gmh-fail");
+    }
+    auto gmhex = resolve_fn<int(TRT_STDCALL*)(u32, const u16*, void**)>(
+        "kernel32.dll", "GetModuleHandleExW");
+    check(gmhex != nullptr, "e127log: GetModuleHandleExW resolves for gmh-fail test");
+    if (gmhex) {
+      const u16 ex_name[] = {'e', 'x', '_', 'm', 'i', 's', 's', 'i', 'n',
+                             'g', '.', 'd', 'l', 'l', 0};
+      void* out = reinterpret_cast<void*>(uintptr_t(0x1));
+      gap_trace_begin_launch();
+      check(gmhex(0, ex_name, &out) == 0 && out == nullptr &&
+                ring_tail().find("gmh-fail:ex_missing.dll") !=
+                    std::string::npos,
+            "e127log: GetModuleHandleExW miss recorded as gmh-fail:<leaf>");
+    }
+    gap_trace_begin_launch();
   }
 }
 
@@ -12035,12 +12566,17 @@ static void test_run108_geometrydash() {
       "gdi32.dll", "AddFontResourceA");
   auto remove_font_a = resolve_fn<int(TRT_GUEST_ABI*)(const char*)>(
       "gdi32.dll", "RemoveFontResourceA");
-  check(add_font_w && add_font_w(font_w) == 1, "run108 AddFontResourceW");
-  check(remove_font_w && remove_font_w(font_w) == 1,
-        "run108 RemoveFontResourceW");
-  check(add_font_a && add_font_a("font.ttf") == 1, "run108 AddFontResourceA");
-  check(remove_font_a && remove_font_a("font.ttf") == 1,
-        "run108 RemoveFontResourceA");
+  // fonts-ime-locale: a font file that does not exist now fails
+  // honestly (was: success for any name). In the real game dir the
+  // file exists via VFS and registers; see test_gdi.
+  check(add_font_w && add_font_w(font_w) == 0,
+        "run108 AddFontResourceW missing file -> 0");
+  check(remove_font_w && remove_font_w(font_w) == 0,
+        "run108 RemoveFontResourceW never-added -> FALSE");
+  check(add_font_a && add_font_a("font.ttf") == 0,
+        "run108 AddFontResourceA missing file -> 0");
+  check(remove_font_a && remove_font_a("font.ttf") == 0,
+        "run108 RemoveFontResourceA never-added -> FALSE");
   check(add_font_w && add_font_w(nullptr) == 0,
         "run108 AddFontResourceW null fails");
 
@@ -13511,6 +14047,116 @@ static void test_sweep3_patterns(void) {
           "msvcp120 PE32 _Lockit ctor resolves");
   }
 
+
+  // Run 376: msvcp90.dll (VS2008) - Novetus + Dont Starve Together.
+  {
+    trt_bridge_register_msvcp90();
+    const char* names[] = {
+      "??0?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@XZ",
+      "??0?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@PBD@Z",
+      "?append@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAEAAV12@PBD@Z",
+      "?erase@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAEAAV12@II@Z",
+      "?find@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QBEIPBDII@Z",
+      "??0?$basic_ostringstream@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@H@Z",
+      "?sputn@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QAEHPBDH@Z",
+      "?_Lock@_Mutex@std@@QAEXXZ",
+      "?max@?$numeric_limits@K@std@@SAKXZ",
+      "?_BADOFF@std@@3JB",
+    };
+    bool all = true;
+    for (const char* n : names)
+      all = all && trt_resolve_export("msvcp90.dll", n, 0) != nullptr;
+    check(all, "msvcp90 core imports resolve");
+    using ctor_t = void* (TRT_GUEST_ABI*)(void*, const char*);
+    using append_t = void* (TRT_GUEST_ABI*)(void*, const char*);
+    using cstr_t = const char* (TRT_GUEST_ABI*)(const void*);
+    using dtor_t = void (TRT_GUEST_ABI*)(void*);
+    auto p_ctor = (ctor_t)trt_resolve_export("msvcp90.dll",
+        "??0?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@PBD@Z", 0);
+    auto p_append = (append_t)trt_resolve_export("msvcp90.dll",
+        "?append@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAEAAV12@PBD@Z", 0);
+    auto p_cstr = (cstr_t)trt_resolve_export("msvcp90.dll",
+        "?c_str@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QBEPBDXZ", 0);
+    auto p_dtor = (dtor_t)trt_resolve_export("msvcp90.dll",
+        "??1?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@XZ", 0);
+    if (p_ctor && p_append && p_cstr && p_dtor) {
+      alignas(8) u8 obj[64] = {};
+      p_ctor(obj, "dont_starve_");
+      p_append(obj, "together_0123456789");
+      const char* s = p_cstr(obj);
+      check(s && strcmp(s, "dont_starve_together_0123456789") == 0,
+            "msvcp90 basic_string append crosses SSO boundary");
+      p_dtor(obj);
+    }
+    // ostringstream << int << string, then str()
+    using oss_ctor_t = void* (TRT_GUEST_ABI*)(void*, int);
+    using put_int_t = void* (TRT_GUEST_ABI*)(void*, int);
+    using oss_str_t = void* (TRT_GUEST_ABI*)(void*, void*);
+    auto p_oss = (oss_ctor_t)trt_resolve_export("msvcp90.dll",
+        "??0?$basic_ostringstream@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@H@Z", 0);
+    auto p_put = (put_int_t)trt_resolve_export("msvcp90.dll",
+        "??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QAEAAV01@H@Z", 0);
+    auto p_str = (oss_str_t)trt_resolve_export("msvcp90.dll",
+        "?str@?$basic_ostringstream@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QBE?AV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@2@XZ", 0);
+    if (p_oss && p_put && p_cstr && p_str && p_dtor) {
+      alignas(8) u8 oss[128] = {};
+      alignas(8) u8 out[64] = {};
+      p_oss(oss, 0);
+      p_put(oss, 376);
+      p_str(oss, out);
+      const char* s = p_cstr(out);
+      check(s && strcmp(s, "376") == 0, "msvcp90 ostringstream str() round-trips");
+      p_dtor(out);
+    }
+    // Run 377: Batman msvcp100 iostream set resolves (31 names;
+    // spot-check the ctor/dtor/endl/data/vtable shapes).
+    check(trt_resolve_export("msvcp100.dll",
+            "??0?$basic_iostream@DU?$char_traits@D@std@@@std@@QAE@PAV?$basic_streambuf@DU?$char_traits@D@std@@@1@@Z", 0) != nullptr &&
+          trt_resolve_export("msvcp100.dll",
+            "??1?$basic_streambuf@DU?$char_traits@D@std@@@std@@UAE@XZ", 0) != nullptr &&
+          trt_resolve_export("msvcp100.dll",
+            "?endl@std@@YAAAV?$basic_ostream@DU?$char_traits@D@std@@@1@AAV21@@Z", 0) != nullptr &&
+          trt_resolve_export("msvcp100.dll", "?_BADOFF@std@@3_JB", 0) != nullptr &&
+          trt_resolve_export("msvcp100.dll",
+            "??_7?$basic_ios@DU?$char_traits@D@std@@@std@@6B@", 0) != nullptr &&
+          trt_resolve_export("msvcp100.dll",
+            "?sputn@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QAE_JPBD_J@Z", 0) != nullptr,
+          "run377 msvcp100 iostream set resolves (Batman)");
+    // Run 377: Win32 atom table round-trip (Portal/Syberia) + LocalSize.
+    {
+      using atom_a_t = u32 (TRT_GUEST_ABI*)(const char*);
+      using atom_del_t = u32 (TRT_GUEST_ABI*)(u32);
+      using atom_name_t = u32 (TRT_GUEST_ABI*)(u32, char*, u32);
+      auto p_add = (atom_a_t)trt_resolve_export("kernel32.dll", "AddAtomA", 0);
+      auto p_find = (atom_a_t)trt_resolve_export("kernel32.dll", "FindAtomA", 0);
+      auto p_del = (atom_del_t)trt_resolve_export("kernel32.dll", "DeleteAtom", 0);
+      auto p_name = (atom_name_t)trt_resolve_export("kernel32.dll", "GetAtomNameA", 0);
+      check(p_add && p_find && p_del && p_name,
+            "run377 local atom set resolves (Syberia)");
+      if (p_add && p_find && p_del && p_name) {
+        const u32 a1 = p_add("TiramisuRun377Atom");
+        const u32 a2 = p_add("tiramisuRUN377atom");  // case-insensitive
+        check(a1 >= 1 && a1 <= 0xBFFF && a1 == a2, "run377 local atom add is case-insensitive");
+        check(p_find("TIRAMISURUN377ATOM") == a1, "run377 local atom find");
+        char buf[64] = {};
+        const u32 n = p_name(a1, buf, sizeof(buf));
+        check(n == 18 && strcmp(buf, "TiramisuRun377Atom") == 0,
+              "run377 local atom name keeps first casing");
+        check(p_del(a1) == 0 && p_find("TiramisuRun377Atom") == a1,
+              "run377 local atom refcount holds after one delete");
+        check(p_del(a1) == 0 && p_find("TiramisuRun377Atom") == 0,
+              "run377 local atom gone after last delete");
+        check(p_add("#1234") == 1234, "run377 integer atom parses");
+      }
+      check(trt_resolve_export("kernel32.dll", "LocalSize", 0) != nullptr,
+            "run377 LocalSize resolves (TLOU)");
+    }
+    check(trt_resolve_export("winmm.dll", "mixerGetNumDevs", 0) != nullptr &&
+          trt_resolve_export("winmm.dll", "mixerOpen", 0) != nullptr &&
+          trt_resolve_export("winmm.dll", "waveOutGetID", 0) != nullptr,
+          "winmm mixer set + waveOutGetID resolve (Sven Co-op)");
+  }
+
   // 3. uxtheme.dll SetThemeAppProperties / GetThemeAppProperties (FNAF 1/4/Fnac)
   {
     void* p_set = trt_resolve_export("uxtheme.dll", "SetThemeAppProperties", 0);
@@ -13673,6 +14319,71 @@ static void test_sweep4_patterns(void) {
         "sweep4: kernel32!SetSearchPathMode validates flags");
 }
 
+
+
+// run374: LoadKeyboardLayoutA/W (Amazing Spider-Man 8) +
+// EnumCalendarInfoW/A (x86 installer 7).
+static int g_run374_cal_calls = 0;
+static char g_run374_cal_last[128] = {};
+static i32 TRT_GUEST_ABI run374_cal_cb_w(u16* s) {
+  ++g_run374_cal_calls;
+  int i = 0;
+  if (s) for (; s[i] && i < 127; ++i) g_run374_cal_last[i] = (char)(u8)s[i];
+  g_run374_cal_last[i] = 0;
+  return 1;
+}
+static i32 TRT_GUEST_ABI run374_cal_cb_a(char* s) {
+  ++g_run374_cal_calls;
+  int i = 0;
+  if (s) for (; s[i] && i < 127; ++i) g_run374_cal_last[i] = s[i];
+  g_run374_cal_last[i] = 0;
+  return 1;
+}
+static void test_run374_keyboard_calendar(void) {
+  printf("[test_run374_keyboard_calendar] LoadKeyboardLayout + EnumCalendarInfo\n");
+  using LoadKlAFn = void* (TRT_GUEST_ABI*)(const char*, u32);
+  using LoadKlWFn = void* (TRT_GUEST_ABI*)(const u16*, u32);
+  using KlNameAFn = i32 (TRT_GUEST_ABI*)(char*);
+  auto load_a = resolve_fn<LoadKlAFn>("user32.dll", "LoadKeyboardLayoutA");
+  auto load_w = resolve_fn<LoadKlWFn>("user32.dll", "LoadKeyboardLayoutW");
+  auto name_a = resolve_fn<KlNameAFn>("user32.dll", "GetKeyboardLayoutNameA");
+  check(load_a && (uintptr_t)load_a("00000409", 0) == 0x04090409u,
+        "run374: LoadKeyboardLayoutA en-US HKL");
+  check(load_a && load_a(nullptr, 0) == nullptr,
+        "run374: LoadKeyboardLayoutA null rejected");
+  check(load_a && load_a("xyz", 0) == nullptr,
+        "run374: LoadKeyboardLayoutA bad KLID rejected");
+  static const u16 kDe[] = {'0','0','0','0','0','4','0','7',0};
+  check(load_w && (uintptr_t)load_w(kDe, 1u /*KLF_ACTIVATE*/) == 0x04070407u,
+        "run374: LoadKeyboardLayoutW de-DE HKL");
+  char klid[16] = {};
+  check(name_a && name_a(klid) == 1 && strcmp(klid, "00000407") == 0,
+        "run374: GetKeyboardLayoutNameA reflects activated layout");
+  check(load_a && (uintptr_t)load_a("00010409", 1u) == 0xF0010409u,
+        "run374: alternate layout HKL keeps variant");
+  check(name_a && name_a(klid) == 1 && strcmp(klid, "00010409") == 0,
+        "run374: GetKeyboardLayoutNameA round-trips alternate KLID");
+  check(load_a && load_a("00000409", 1u) != nullptr,
+        "run374: restore en-US layout");
+
+  using EnumCalFn = i32 (TRT_GUEST_ABI*)(void*, u32, u32, u32);
+  auto enum_w = resolve_fn<EnumCalFn>("kernel32.dll", "EnumCalendarInfoW");
+  auto enum_a = resolve_fn<EnumCalFn>("kernel32.dll", "EnumCalendarInfoA");
+  g_run374_cal_calls = 0; g_run374_cal_last[0] = 0;
+  check(enum_w && enum_w((void*)&run374_cal_cb_w, 0x409, 0xFFFFFFFFu, 0x0002u) == 1 &&
+        g_run374_cal_calls == 1 && strcmp(g_run374_cal_last, "Gregorian Calendar") == 0,
+        "run374: EnumCalendarInfoW CAL_SCALNAME");
+  g_run374_cal_calls = 0; g_run374_cal_last[0] = 0;
+  check(enum_w && enum_w((void*)&run374_cal_cb_w, 0x409, 1u, 0x0001u) == 1 &&
+        g_run374_cal_calls == 1 && strcmp(g_run374_cal_last, "1") == 0,
+        "run374: EnumCalendarInfoW CAL_ICALINTVALUE");
+  check(enum_w && enum_w(nullptr, 0x409, 1u, 0x0002u) == 0,
+        "run374: EnumCalendarInfoW null cb rejected");
+  g_run374_cal_calls = 0; g_run374_cal_last[0] = 0;
+  check(enum_a && enum_a((void*)&run374_cal_cb_a, 0x409, 1u, 0x0002u) == 1 &&
+        g_run374_cal_calls == 1 && strcmp(g_run374_cal_last, "Gregorian Calendar") == 0,
+        "run374: EnumCalendarInfoA CAL_SCALNAME");
+}
 
 // sweep5: 2026-12-22 queue-diagnosis items 1+3 remainder (Portal 36 /
 // Sven 14 / Wallpaper launcher / OpenGL legacy 12 / Quadrillion 22).
@@ -14041,6 +14752,242 @@ static void test_sweep5_api_remainder(void) {
   }
 }
 
+static void test_run409_webfishing_and_worms_surface() {
+  // run409: WEBFISHING (144 legacy GL + 8 FBO-EXT) & Worms Crazy Golf (MSVCP80/MSVCR80/USER32) + os-fallback.
+  struct Entry { const char* mod; const char* sym; };
+  static const Entry k_entries[] = {
+      {"opengl32.dll", "glBitmap"},
+      {"opengl32.dll", "glBlitFramebufferEXT"},
+      {"opengl32.dll", "glClearAccum"},
+      {"opengl32.dll", "glClearIndex"},
+      {"opengl32.dll", "glClipPlane"},
+      {"opengl32.dll", "glColor3b"},
+      {"opengl32.dll", "glColor3bv"},
+      {"opengl32.dll", "glColor3d"},
+      {"opengl32.dll", "glColor3dv"},
+      {"opengl32.dll", "glColor3i"},
+      {"opengl32.dll", "glColor3iv"},
+      {"opengl32.dll", "glColor3s"},
+      {"opengl32.dll", "glColor3sv"},
+      {"opengl32.dll", "glColor3ubv"},
+      {"opengl32.dll", "glColor3ui"},
+      {"opengl32.dll", "glColor3uiv"},
+      {"opengl32.dll", "glColor3us"},
+      {"opengl32.dll", "glColor3usv"},
+      {"opengl32.dll", "glColor4b"},
+      {"opengl32.dll", "glColor4bv"},
+      {"opengl32.dll", "glColor4d"},
+      {"opengl32.dll", "glColor4dv"},
+      {"opengl32.dll", "glColor4i"},
+      {"opengl32.dll", "glColor4iv"},
+      {"opengl32.dll", "glColor4s"},
+      {"opengl32.dll", "glColor4sv"},
+      {"opengl32.dll", "glColor4ui"},
+      {"opengl32.dll", "glColor4uiv"},
+      {"opengl32.dll", "glColor4us"},
+      {"opengl32.dll", "glColor4usv"},
+      {"opengl32.dll", "glDeleteRenderbuffersEXT"},
+      {"opengl32.dll", "glEdgeFlag"},
+      {"opengl32.dll", "glEdgeFlagv"},
+      {"opengl32.dll", "glFeedbackBuffer"},
+      {"opengl32.dll", "glFogiv"},
+      {"opengl32.dll", "glFramebufferTexture1DEXT"},
+      {"opengl32.dll", "glFramebufferTexture3DEXT"},
+      {"opengl32.dll", "glFramebufferTextureLayer"},
+      {"opengl32.dll", "glGetRenderbufferParameterivEXT"},
+      {"opengl32.dll", "glGetTexLevelParameterfv"},
+      {"opengl32.dll", "glGetTexParameterfv"},
+      {"opengl32.dll", "glIndexMask"},
+      {"opengl32.dll", "glIndexd"},
+      {"opengl32.dll", "glIndexdv"},
+      {"opengl32.dll", "glIndexf"},
+      {"opengl32.dll", "glIndexfv"},
+      {"opengl32.dll", "glIndexi"},
+      {"opengl32.dll", "glIndexiv"},
+      {"opengl32.dll", "glIndexs"},
+      {"opengl32.dll", "glIndexsv"},
+      {"opengl32.dll", "glInitNames"},
+      {"opengl32.dll", "glIsFramebufferEXT"},
+      {"opengl32.dll", "glIsRenderbufferEXT"},
+      {"opengl32.dll", "glLightModeliv"},
+      {"opengl32.dll", "glLighti"},
+      {"opengl32.dll", "glLightiv"},
+      {"opengl32.dll", "glLineStipple"},
+      {"opengl32.dll", "glLoadName"},
+      {"opengl32.dll", "glLogicOp"},
+      {"opengl32.dll", "glMateriali"},
+      {"opengl32.dll", "glMaterialiv"},
+      {"opengl32.dll", "glNormal3b"},
+      {"opengl32.dll", "glNormal3bv"},
+      {"opengl32.dll", "glNormal3d"},
+      {"opengl32.dll", "glNormal3dv"},
+      {"opengl32.dll", "glNormal3i"},
+      {"opengl32.dll", "glNormal3iv"},
+      {"opengl32.dll", "glNormal3s"},
+      {"opengl32.dll", "glNormal3sv"},
+      {"opengl32.dll", "glPassThrough"},
+      {"opengl32.dll", "glPolygonStipple"},
+      {"opengl32.dll", "glPopName"},
+      {"opengl32.dll", "glPushName"},
+      {"opengl32.dll", "glRasterPos2d"},
+      {"opengl32.dll", "glRasterPos2dv"},
+      {"opengl32.dll", "glRasterPos2f"},
+      {"opengl32.dll", "glRasterPos2fv"},
+      {"opengl32.dll", "glRasterPos2i"},
+      {"opengl32.dll", "glRasterPos2iv"},
+      {"opengl32.dll", "glRasterPos2s"},
+      {"opengl32.dll", "glRasterPos2sv"},
+      {"opengl32.dll", "glRasterPos3d"},
+      {"opengl32.dll", "glRasterPos3dv"},
+      {"opengl32.dll", "glRasterPos3f"},
+      {"opengl32.dll", "glRasterPos3fv"},
+      {"opengl32.dll", "glRasterPos3i"},
+      {"opengl32.dll", "glRasterPos3iv"},
+      {"opengl32.dll", "glRasterPos3s"},
+      {"opengl32.dll", "glRasterPos3sv"},
+      {"opengl32.dll", "glRasterPos4d"},
+      {"opengl32.dll", "glRasterPos4dv"},
+      {"opengl32.dll", "glRasterPos4f"},
+      {"opengl32.dll", "glRasterPos4fv"},
+      {"opengl32.dll", "glRasterPos4i"},
+      {"opengl32.dll", "glRasterPos4iv"},
+      {"opengl32.dll", "glRasterPos4s"},
+      {"opengl32.dll", "glRasterPos4sv"},
+      {"opengl32.dll", "glRectd"},
+      {"opengl32.dll", "glRectdv"},
+      {"opengl32.dll", "glRectf"},
+      {"opengl32.dll", "glRectfv"},
+      {"opengl32.dll", "glRecti"},
+      {"opengl32.dll", "glRectiv"},
+      {"opengl32.dll", "glRects"},
+      {"opengl32.dll", "glRectsv"},
+      {"opengl32.dll", "glRenderMode"},
+      {"opengl32.dll", "glSelectBuffer"},
+      {"opengl32.dll", "glTexCoord1d"},
+      {"opengl32.dll", "glTexCoord1dv"},
+      {"opengl32.dll", "glTexCoord1f"},
+      {"opengl32.dll", "glTexCoord1fv"},
+      {"opengl32.dll", "glTexCoord1i"},
+      {"opengl32.dll", "glTexCoord1iv"},
+      {"opengl32.dll", "glTexCoord1s"},
+      {"opengl32.dll", "glTexCoord1sv"},
+      {"opengl32.dll", "glTexCoord2dv"},
+      {"opengl32.dll", "glTexCoord2i"},
+      {"opengl32.dll", "glTexCoord2iv"},
+      {"opengl32.dll", "glTexCoord2s"},
+      {"opengl32.dll", "glTexCoord2sv"},
+      {"opengl32.dll", "glTexCoord3d"},
+      {"opengl32.dll", "glTexCoord3dv"},
+      {"opengl32.dll", "glTexCoord3f"},
+      {"opengl32.dll", "glTexCoord3fv"},
+      {"opengl32.dll", "glTexCoord4d"},
+      {"opengl32.dll", "glTexCoord4dv"},
+      {"opengl32.dll", "glTexCoord4f"},
+      {"opengl32.dll", "glTexCoord4fv"},
+      {"opengl32.dll", "glTexCoord4i"},
+      {"opengl32.dll", "glTexCoord4iv"},
+      {"opengl32.dll", "glTexCoord4s"},
+      {"opengl32.dll", "glTexCoord4sv"},
+      {"opengl32.dll", "glTexEnviv"},
+      {"opengl32.dll", "glTexGend"},
+      {"opengl32.dll", "glTexGendv"},
+      {"opengl32.dll", "glTexGenf"},
+      {"opengl32.dll", "glTexGeniv"},
+      {"opengl32.dll", "glVertex2dv"},
+      {"opengl32.dll", "glVertex2iv"},
+      {"opengl32.dll", "glVertex2s"},
+      {"opengl32.dll", "glVertex2sv"},
+      {"opengl32.dll", "glVertex3dv"},
+      {"opengl32.dll", "glVertex3i"},
+      {"opengl32.dll", "glVertex3iv"},
+      {"opengl32.dll", "glVertex3s"},
+      {"opengl32.dll", "glVertex3sv"},
+      {"opengl32.dll", "glVertex4d"},
+      {"opengl32.dll", "glVertex4dv"},
+      {"opengl32.dll", "glVertex4i"},
+      {"opengl32.dll", "glVertex4iv"},
+      {"opengl32.dll", "glVertex4s"},
+      {"opengl32.dll", "glVertex4sv"},
+      {"MSVCP80.dll", "??0?$allocator@D@std@@QAE@ABV01@@Z"},
+      {"MSVCP80.dll", "??0?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@ABV01@@Z"},
+      {"MSVCP80.dll", "??0?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@PBD@Z"},
+      {"MSVCP80.dll", "??1?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QAE@XZ"},
+      {"MSVCP80.dll", "?allocate@?$allocator@D@std@@QAEPADI@Z"},
+      {"MSVCP80.dll", "?c_str@?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@QBEPBDXZ"},
+      {"MSVCP80.dll", "?deallocate@?$allocator@D@std@@QAEXPADI@Z"},
+      {"MSVCP80.dll", "?max_size@?$allocator@D@std@@QBEIXZ"},
+      {"MSVCR80.dll", "?_set_se_translator@@YAP6AXIPAU_EXCEPTION_POINTERS@@@ZP6AXI0@Z@Z"},
+      {"MSVCR80.dll", "?terminate@@YAXXZ"},
+      {"MSVCR80.dll", "_CIacos"},
+      {"MSVCR80.dll", "_CIcos"},
+      {"MSVCR80.dll", "_CIsin"},
+      {"MSVCR80.dll", "_CIsqrt"},
+      {"MSVCR80.dll", "__dllonexit"},
+      {"MSVCR80.dll", "__iob_func"},
+      {"MSVCR80.dll", "_amsg_exit"},
+      {"MSVCR80.dll", "_decode_pointer"},
+      {"MSVCR80.dll", "_filelength"},
+      {"MSVCR80.dll", "_fileno"},
+      {"MSVCR80.dll", "_gmtime64"},
+      {"MSVCR80.dll", "_heapchk"},
+      {"MSVCR80.dll", "_itoa"},
+      {"MSVCR80.dll", "_localtime64"},
+      {"MSVCR80.dll", "_lock"},
+      {"MSVCR80.dll", "_ltoa"},
+      {"MSVCR80.dll", "_mkdir"},
+      {"MSVCR80.dll", "_onexit"},
+      {"MSVCR80.dll", "_snprintf"},
+      {"MSVCR80.dll", "_stat64i32"},
+      {"MSVCR80.dll", "_stricmp"},
+      {"MSVCR80.dll", "_strtoui64"},
+      {"MSVCR80.dll", "_time64"},
+      {"MSVCR80.dll", "_unlock"},
+      {"MSVCR80.dll", "_vsnprintf"},
+      {"MSVCR80.dll", "_wassert"},
+      {"MSVCR80.dll", "abort"},
+      {"MSVCR80.dll", "abs"},
+      {"MSVCR80.dll", "acos"},
+      {"MSVCR80.dll", "asctime"},
+      {"MSVCR80.dll", "atan"},
+      {"MSVCR80.dll", "atoi"},
+      {"MSVCR80.dll", "bsearch"},
+      {"MSVCR80.dll", "clock"},
+      {"MSVCR80.dll", "exit"},
+      {"MSVCR80.dll", "fclose"},
+      {"MSVCR80.dll", "feof"},
+      {"MSVCR80.dll", "fflush"},
+      {"MSVCR80.dll", "fmod"},
+      {"MSVCR80.dll", "fopen"},
+      {"MSVCR80.dll", "fprintf"},
+      {"MSVCR80.dll", "fread"},
+      {"MSVCR80.dll", "fseek"},
+      {"MSVCR80.dll", "ftell"},
+      {"MSVCR80.dll", "fwrite"},
+      {"MSVCR80.dll", "labs"},
+      {"MSVCR80.dll", "localeconv"},
+      {"MSVCR80.dll", "memchr"},
+      {"MSVCR80.dll", "memmove"},
+      {"MSVCR80.dll", "memmove_s"},
+      {"MSVCR80.dll", "qsort"},
+      {"MSVCR80.dll", "rand"},
+      {"MSVCR80.dll", "srand"},
+      {"MSVCR80.dll", "strcspn"},
+      {"MSVCR80.dll", "strstr"},
+      {"MSVCR80.dll", "strtoul"},
+      {"MSVCR80.dll", "tan"},
+      {"MSVCR80.dll", "tolower"},
+      {"MSVCR80.dll", "toupper"},
+      {"MSVCR80.dll", "vfprintf"},
+      {"MSVCR80.dll", "vsprintf"},
+      {"USER32.dll", "SwapMouseButton"},
+      {"WINMM.dll", "midiInGetID"},
+      {"USER32.dll", "CloseWindow"},
+  };
+  for (const auto& e : k_entries) {
+    check(trt_resolve_module(nullptr, e.mod, e.sym, 0) != nullptr, e.sym);
+  }
+}
+
 static void test_wine_crt_posix_msix_lane3() {
   // 1. POSIX File I/O (VFS/MSIX routed)
   {
@@ -14264,6 +15211,1277 @@ static void test_wine_crt_posix_msix_lane3() {
   }
 }
 
+static void test_run387_tlou_mf_and_portal_surface(void) {
+  printf("[test_run387] MFCreateDXGISurfaceBuffer honest-fail + Portal surface\n");
+  using CreateSurfFn = i32(TRT_GUEST_ABI*)(const void*, void*, u32, i32, void**);
+  auto create_surf = resolve_fn<CreateSurfFn>("mfplat.dll", "MFCreateDXGISurfaceBuffer");
+  check(create_surf != nullptr,
+        "run387: mfplat!MFCreateDXGISurfaceBuffer resolves");
+  static const u8 kIIDTexture2D[16] = {
+      0xf2,0xaa,0x15,0x6f, 0x08,0xd2, 0x89,0x4e, 0x9a,0xb4,
+      0x48,0x95,0x35,0xd3,0x4f,0x9c};
+  static const u8 kIIDDXGISurface[16] = {
+      0x6c,0xb5,0xfc,0xca, 0xc3,0x6a, 0x89,0x48, 0xbf,0x47,
+      0x9e,0x23,0xbb,0xd2,0x60,0xec};
+  static const u8 kIIDBogus[16] = {
+      0x11,0x22,0x33,0x44, 0x55,0x66, 0x77,0x88, 0x99,0xaa,
+      0xbb,0xcc,0xdd,0xee,0xff,0x00};
+  void* surf = (void*)(uintptr_t)0x1234;
+  check(create_surf && create_surf(kIIDTexture2D, surf, 0u, 0, nullptr) ==
+                              (i32)0x80004003u,
+        "run387: MFCreateDXGISurfaceBuffer null out -> E_POINTER");
+  void* out = (void*)(uintptr_t)0xBAD;
+  check(create_surf &&
+            create_surf(kIIDTexture2D, surf, 0u, 0, &out) == (i32)0x80004001u &&
+            out == nullptr,
+        "run387: IID_ID3D11Texture2D -> E_NOTIMPL with null out");
+  out = (void*)(uintptr_t)0xBAD;
+  check(create_surf &&
+            create_surf(kIIDDXGISurface, surf, 0u, 0, &out) == (i32)0x80004001u &&
+            out == nullptr,
+        "run387: IID_IDXGISurface -> E_NOTIMPL with null out");
+  out = (void*)(uintptr_t)0xBAD;
+  check(create_surf &&
+            create_surf(kIIDBogus, surf, 0u, 0, &out) == (i32)0x80070057u &&
+            out == nullptr,
+        "run387: unknown riid -> E_INVALIDARG with null out");
+  out = (void*)(uintptr_t)0xBAD;
+  check(create_surf &&
+            create_surf(nullptr, surf, 0u, 0, &out) == (i32)0x80070057u &&
+            out == nullptr,
+        "run387: null riid -> E_INVALIDARG");
+  out = (void*)(uintptr_t)0xBAD;
+  check(create_surf &&
+            create_surf(kIIDTexture2D, nullptr, 0u, 0, &out) == (i32)0x80070057u &&
+            out == nullptr,
+        "run387: null surface -> E_INVALIDARG");
+
+  // Portal os-fallback surface: oleaut32/odbc32 ordinals and named exports.
+  static const struct { const char* mod; u16 ord; } kPortalOrd[] = {
+      {"oleaut32.dll", 114}, {"oleaut32.dll", 161},
+      {"oleaut32.dll", 184}, {"oleaut32.dll", 185},
+      {"oleaut32.dll", 420}, {"odbc32.dll", 1}, {"odbc32.dll", 24},
+  };
+  for (const auto& e : kPortalOrd) {
+    char lbl[96];
+    snprintf(lbl, sizeof(lbl), "run387: %s ordinal #%u resolves", e.mod,
+             (unsigned)e.ord);
+    check(trt_resolve_export(e.mod, nullptr, e.ord) != nullptr, lbl);
+  }
+  static const struct { const char* mod; const char* sym; } kPortalName[] = {
+      {"user32.dll", "GetDlgItemInt"},
+      {"user32.dll", "SetDlgItemInt"},
+      {"shlwapi.dll", "PathFindExtensionA"},
+  };
+  for (const auto& e : kPortalName) {
+    char lbl[128];
+    snprintf(lbl, sizeof(lbl), "run387: %s!%s resolves", e.mod, e.sym);
+    check(trt_resolve_export(e.mod, e.sym, 0) != nullptr, lbl);
+  }
+}
+
+static void test_run390_gta_and_thief_surface(void) {
+  printf("[test_run390] GTA VC Nextgen + Thief mantle surface\n");
+  using CloseFn = int(TRT_GUEST_ABI*)(void*);
+  auto msg_close = resolve_fn<CloseFn>("crypt32.dll", "CryptMsgClose");
+  check(msg_close && msg_close(nullptr) == 0,
+        "run390: CryptMsgClose honest invalid-handle failure");
+  using OleDrawFn = i32(TRT_GUEST_ABI*)(void*, u32, void*, const void*);
+  auto ole_draw = resolve_fn<OleDrawFn>("ole32.dll", "OleDraw");
+  check(ole_draw && ole_draw(nullptr, 1, nullptr, nullptr) ==
+                        (i32)0x80004003 &&
+            ole_draw((void*)0x1234, 1, nullptr, nullptr) == (i32)0x80004001,
+        "run390: OleDraw E_POINTER/E_NOTIMPL");
+  using SetSysCursorFn = int(TRT_GUEST_ABI*)(void*, u32);
+  auto set_sys_cursor =
+      resolve_fn<SetSysCursorFn>("user32.dll", "SetSystemCursor");
+  check(set_sys_cursor && set_sys_cursor((void*)0x20002, 32512) == 1 &&
+            set_sys_cursor(nullptr, 1) == 0,
+        "run390: SetSystemCursor stores OCR_NORMAL, rejects bad id");
+  using WmReaderFn = i32(TRT_GUEST_ABI*)(void*, u32, void**);
+  auto wm_reader = resolve_fn<WmReaderFn>("wmvcore.dll", "WMCreateReader");
+  auto wm_sync = resolve_fn<WmReaderFn>("wmvcore.dll", "WMCreateSyncReader");
+  void* wm_out = (void*)0xBAD;
+  check(wm_reader && wm_sync &&
+            wm_reader(nullptr, 0, &wm_out) == (i32)0x80004001 &&
+            wm_out == nullptr &&
+            wm_sync(nullptr, 0, nullptr) == (i32)0x80004003,
+        "run390: WMCreateReader/SyncReader honest E_NOTIMPL");
+  check(trt_resolve_export("wmvcore.dll", "WMCreateWriter", 0) &&
+            trt_resolve_export("wmvcore.dll", "WMCreateProfileManager", 0) &&
+            trt_resolve_export("wmvcore.dll", "WMCreateWriterFileSink", 0),
+        "run390: wmvcore writer/profile creators resolve");
+  check(trt_resolve_export("atl80.dll", "#41", 0) &&
+            trt_resolve_export("atl80.dll", "#42", 0),
+        "run390: atl80 #41/#42 resolve (honest E_NOTIMPL)");
+  const char* vc80[] = {"??2@YAPAXI@Z", "??3@YAXPAX@Z", "__p__commode",
+                        "__p__fmode", "__set_app_type", "__setusermatherr",
+                        "__wgetmainargs", "_cexit", "_configthreadlocale",
+                        "_controlfp_s", "_exit", "_wcmdln"};
+  bool vc80_ok = true;
+  for (const char* n : vc80)
+    vc80_ok = vc80_ok && trt_resolve_export("msvcr80.dll", n, 0) != nullptr;
+  check(vc80_ok, "run390: msvcr80 GTA startup surface resolves");
+  using GrFn = i32(TRT_GUEST_ABI*)(void*, void*, void*, void*);
+  auto gr_init = resolve_fn<GrFn>("mantle64.dll", "grInitAndEnumerateGpus");
+  check(gr_init && gr_init(nullptr, nullptr, nullptr, nullptr) == -2 &&
+            trt_resolve_export("mantle64.dll", "grCreateDevice", 0) ==
+                nullptr &&
+            trt_resolve_export("mantle64.dll", "grCmdDraw", 0) &&
+            trt_resolve_export("mantle64.dll", "grQueueSubmit", 0),
+        "run390: mantle64 gr* GR_ERROR_UNAVAILABLE");
+  using GeoFn = int(TRT_GUEST_ABI*)(unsigned, unsigned, char*, int, unsigned);
+  auto geo_a = resolve_fn<GeoFn>("kernel32.dll", "GetGeoInfoA");
+  check(geo_a && geo_a(244, 1, nullptr, 0, 0) == 0,
+        "run390: GetGeoInfoA honest 0 like the W twin");
+  using UsValueFn = int(TRT_GUEST_ABI*)(u64, const char*, const char*, u32*,
+                                        void*, u32*, int, const void*, u32);
+  auto us_value = resolve_fn<UsValueFn>("shlwapi.dll", "SHRegGetUSValueA");
+  char us_buf[8] = {0};
+  u32 us_cb = sizeof(us_buf);
+  const char us_def[] = "dflt";
+  check(us_value &&
+            us_value(0x80000001ull, "Software\\TiramisuRun390Nope", "V",
+                     nullptr, us_buf, &us_cb, 0, us_def, 5) == 0 &&
+            strcmp(us_buf, "dflt") == 0 && us_cb == 5,
+        "run390: SHRegGetUSValueA copies caller default on a miss");
+  check(trt_resolve_export("advapi32.dll", "CloseKey", 0) != nullptr,
+        "run390: advapi32 CloseKey resolves to RegCloseKey");
+}
+
+static void test_run392_rigs_msvcp140_and_mugen_modules(void) {
+  printf("[test_run392] Rigs MSVCP140 ostream + MUGEN SDL1/pthread/resample\n");
+  // Rigs of Rods: the five names that existed only in the msvcp120 table.
+  void* cout140 = trt_resolve_export(
+      "msvcp140.dll", "?cout@std@@3V?$basic_ostream@DU?$char_traits@D@std@@@1@A", 0);
+  void* cout120 = trt_resolve_export(
+      "msvcp120.dll", "?cout@std@@3V?$basic_ostream@DU?$char_traits@D@std@@@1@A", 0);
+  check(cout140 && cout140 == cout120,
+        "run392: MSVCP140 std::cout resolves to the shared cout buffer");
+  using WidenFn = char(TRT_GUEST_ABI*)(void*, char);
+  auto widen = resolve_fn<WidenFn>(
+      "msvcp140.dll", "?widen@?$basic_ios@DU?$char_traits@D@std@@@std@@QEBADD@Z");
+  check(widen && widen(cout140, 'x') == 'x',
+        "run392: MSVCP140 basic_ios::widen resolves and widens");
+  using ManipFn = void*(TRT_GUEST_ABI*)(void*, void*);
+  auto manip = resolve_fn<ManipFn>(
+      "msvcp140.dll",
+      "??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAAAEAV01@P6AAEAV01@AEAV01@@Z@Z");
+  check(manip && manip(cout140, nullptr) == cout140,
+        "run392: MSVCP140 operator<<(manipulator) resolves, null is a no-op");
+  check(trt_resolve_export("msvcp140.dll",
+                           "??6?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAAAEAV01@_N@Z",
+                           0) &&
+            trt_resolve_export("msvcp140.dll",
+                               "?put@?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAAAEAV12@D@Z",
+                               0),
+        "run392: MSVCP140 operator<<(bool) and put resolve");
+  // MUGEN SDL 1.2: pure/state real, video honest-fail.
+  using SdlInitFn = i32(TRT_GUEST_ABI*)(u32);
+  auto sdl_init = resolve_fn<SdlInitFn>("SDL.dll", "SDL_Init");
+  check(sdl_init && sdl_init(0x20) == -1 && sdl_init(0x1) == 0,
+        "run392: SDL_Init(VIDEO) honest -1, TIMER succeeds");
+  using SdlVideoFn = void*(TRT_GUEST_ABI*)(int, int, int, u32);
+  auto sdl_video = resolve_fn<SdlVideoFn>("SDL.dll", "SDL_SetVideoMode");
+  check(sdl_video && sdl_video(640, 480, 32, 0) == nullptr,
+        "run392: SDL_SetVideoMode honest NULL");
+  using SdlStrlcpyFn = size_t(TRT_GUEST_ABI*)(char*, const char*, size_t);
+  auto sdl_strlcpy = resolve_fn<SdlStrlcpyFn>("SDL.dll", "SDL_strlcpy");
+  char sdl_buf[8] = {0};
+  check(sdl_strlcpy && sdl_strlcpy(sdl_buf, "tiramisu!", sizeof(sdl_buf)) == 9 &&
+            strcmp(sdl_buf, "tiramis") == 0,
+        "run392: SDL_strlcpy truncates with full-length return");
+  using SdlPollFn = i32(TRT_GUEST_ABI*)(void*);
+  auto sdl_poll = resolve_fn<SdlPollFn>("SDL.dll", "SDL_PollEvent");
+  check(sdl_poll && sdl_poll(nullptr) == 0,
+        "run392: SDL_PollEvent honestly reports no events");
+  using SdlMapRgbFn = u32(TRT_GUEST_ABI*)(void*, u8, u8, u8);
+  auto sdl_maprgb = resolve_fn<SdlMapRgbFn>("SDL.dll", "SDL_MapRGB");
+  check(sdl_maprgb && sdl_maprgb(nullptr, 0x11, 0x22, 0x33) == 0xFF112233u,
+        "run392: SDL_MapRGB packs ARGB");
+  const char* sdl_all[] = {
+      "SDL_AllocRW", "SDL_CreateRGBSurface", "SDL_EnableKeyRepeat",
+      "SDL_Flip", "SDL_FreeRW", "SDL_FreeSurface", "SDL_GL_SetAttribute",
+      "SDL_GL_SwapBuffers", "SDL_GetKeyName", "SDL_GetWMInfo",
+      "SDL_JoystickEventState", "SDL_JoystickNumAxes",
+      "SDL_JoystickNumButtons", "SDL_LockAudio", "SDL_Quit", "SDL_RWFromFP",
+      "SDL_RWFromMem", "SDL_SetModuleHandle", "SDL_ShowCursor",
+      "SDL_UnlockAudio", "SDL_UpperBlit", "SDL_getenv", "SDL_putenv",
+      "SDL_strlcat"};
+  bool sdl_ok = true;
+  for (const char* n : sdl_all)
+    sdl_ok = sdl_ok && trt_resolve_export("SDL.dll", n, 0) != nullptr;
+  check(sdl_ok, "run392: whole MUGEN SDL.dll named surface resolves");
+  // pthreadVC2: real mutex/cond side-table, create honest EAGAIN.
+  using PtMutexFn = i32(TRT_GUEST_ABI*)(void*);
+  using PtMutexInitFn = i32(TRT_GUEST_ABI*)(void*, const void*);
+  auto pt_minit = resolve_fn<PtMutexInitFn>("pthreadVC2.dll", "pthread_mutex_init");
+  auto pt_lock = resolve_fn<PtMutexFn>("pthreadVC2.dll", "pthread_mutex_lock");
+  auto pt_unlock = resolve_fn<PtMutexFn>("pthreadVC2.dll", "pthread_mutex_unlock");
+  auto pt_mdestroy =
+      resolve_fn<PtMutexFn>("pthreadVC2.dll", "pthread_mutex_destroy");
+  static char pt_mutex_storage[64];
+  check(pt_minit && pt_lock && pt_unlock && pt_mdestroy &&
+            pt_minit(pt_mutex_storage, nullptr) == 0 &&
+            pt_lock(pt_mutex_storage) == 0 &&
+            pt_unlock(pt_mutex_storage) == 0 &&
+            pt_unlock(pt_mutex_storage) == 1 &&  // EPERM: not held
+            pt_mdestroy(pt_mutex_storage) == 0,
+        "run392: pthreadVC2 mutex lock/unlock/destroy real, double-unlock EPERM");
+  using PtCreateFn = i32(TRT_GUEST_ABI*)(void*, const void*, void*, void*);
+  auto pt_create = resolve_fn<PtCreateFn>("pthreadVC2.dll", "pthread_create");
+  check(pt_create && pt_create(nullptr, nullptr, nullptr, nullptr) == 11,
+        "run392: pthread_create honest EAGAIN");
+  const char* pt_all[] = {
+      "pthread_attr_destroy", "pthread_attr_init",
+      "pthread_attr_setschedparam", "pthread_cond_destroy",
+      "pthread_cond_init", "pthread_cond_signal", "pthread_cond_wait",
+      "pthread_join"};
+  bool pt_ok = true;
+  for (const char* n : pt_all)
+    pt_ok = pt_ok && trt_resolve_export("pthreadVC2.dll", n, 0) != nullptr;
+  check(pt_ok, "run392: whole MUGEN pthreadVC2 named surface resolves");
+  // libresample: real linear interpolation, factor 2 doubles the stream.
+  using RsOpenFn = void*(TRT_GUEST_ABI*)(int, double, double);
+  using RsProcessFn = i32(TRT_GUEST_ABI*)(void*, double, const float*, int,
+                                          int, int*, float*, int);
+  using RsCloseFn = void(TRT_GUEST_ABI*)(void*);
+  auto rs_open = resolve_fn<RsOpenFn>("libresample.dll", "resample_open");
+  auto rs_process = resolve_fn<RsProcessFn>("libresample.dll", "resample_process");
+  auto rs_close = resolve_fn<RsCloseFn>("libresample.dll", "resample_close");
+  void* rs_h = rs_open ? rs_open(0, 0.5, 4.0) : nullptr;
+  float rs_in[4] = {0.0f, 1.0f, 2.0f, 3.0f};
+  float rs_out[16] = {0};
+  int rs_used = -1;
+  int rs_written =
+      (rs_h && rs_process)
+          ? rs_process(rs_h, 2.0, rs_in, 4, 1, &rs_used, rs_out, 16)
+          : -1;
+  check(rs_h && rs_written == 8 && rs_out[0] == 0.0f && rs_out[1] == 0.5f &&
+            rs_out[2] == 1.0f && rs_out[6] == 3.0f && rs_out[7] == 3.0f && rs_used == 4,
+        "run392: libresample factor-2 linear interpolation is real");
+  if (rs_h && rs_close) rs_close(rs_h);
+  check(trt_resolve_export("libresample.dll", "resample_init", 0) &&
+            trt_resolve_export("libresample.dll", "resample_deinit", 0) &&
+            trt_resolve_export("libresample.dll", "resample_reset", 0),
+        "run392: libresample init/deinit/reset resolve");
+}
+
+static void test_run395_rfactor_backyard_surface(void) {
+  printf("[test_run395] rFactor + Backyard Baseball 01 missing exports\n");
+  // Every new name must resolve through the normal export lookup.
+  struct exp_ent { const char* mod; const char* sym; };
+  const exp_ent new_exports[] = {
+      {"advapi32.dll", "ImpersonateSelf"},
+      {"kernel32.dll", "ConvertDefaultLocale"},
+      {"kernel32.dll", "EnumResourceLanguagesA"},
+      {"kernel32.dll", "WinExec"},
+      {"kernel32.dll", "_lopen"}, {"kernel32.dll", "_lcreat"},
+      {"kernel32.dll", "_lread"}, {"kernel32.dll", "_lwrite"},
+      {"kernel32.dll", "_llseek"}, {"kernel32.dll", "_lclose"},
+      {"winspool.drv", "DocumentPropertiesA"},
+      {"user32.dll", "CreateCursor"},
+      {"winmm.dll", "auxGetNumDevs"},
+      {"winmm.dll", "auxGetDevCapsA"}, {"winmm.dll", "auxGetDevCapsW"},
+      {"winmm.dll", "auxOutMessage"},
+      {"winmm.dll", "auxSetVolume"}, {"winmm.dll", "auxGetVolume"},
+  };
+  bool all_resolve = true;
+  for (const auto& e : new_exports)
+    all_resolve = all_resolve && trt_resolve_export(e.mod, e.sym, 0) != nullptr;
+  check(all_resolve, "run395: all rFactor/Backyard new exports resolve");
+  check(trt_abi_arg_count("gdi32", "SetMapperFlags") == 2 &&
+            trt_abi_arg_count("user32", "ToAsciiEx") == 6 &&
+            trt_abi_arg_count("user32", "CheckRadioButton") == 4,
+        "run395: x86 arity table entries for the 3 existing exports");
+
+  using ImpFn = int(TRT_GUEST_ABI*)(u32);
+  auto imp = resolve_fn<ImpFn>("advapi32.dll", "ImpersonateSelf");
+  auto get_err = resolve_fn<u32(TRT_STDCALL*)()>("kernel32.dll", "GetLastError");
+  check(imp && imp(0) == 1 && imp(2) == 1 && imp(3) == 1 &&
+            imp(4) == 0 && get_err && get_err() == 87,
+        "run395: ImpersonateSelf valid levels TRUE, level 4 FALSE + ERROR_INVALID_PARAMETER");
+
+  using CvtFn = u32(TRT_GUEST_ABI*)(u32);
+  auto cvt = resolve_fn<CvtFn>("kernel32.dll", "ConvertDefaultLocale");
+  check(cvt && cvt(0x400) == 0x409 && cvt(0x800) == 0x409 &&
+            cvt(0) == 0x409 && cvt(0x411) == 0x411,
+        "run395: ConvertDefaultLocale maps defaults to 0x409, passes others through");
+
+  using EnumLangFn = int(TRT_GUEST_ABI*)(void*, const char*, const char*, void*, i64);
+  auto enum_lang = resolve_fn<EnumLangFn>("kernel32.dll", "EnumResourceLanguagesA");
+  check(enum_lang && enum_lang(nullptr, (const char*)(uintptr_t)16,
+                              (const char*)(uintptr_t)1, nullptr, 0) == 0 &&
+            get_err && get_err() == 87,
+        "run395: EnumResourceLanguagesA null callback FALSE + ERROR_INVALID_PARAMETER");
+
+  using WinExecFn = u32(TRT_GUEST_ABI*)(const char*, u32);
+  auto winexec = resolve_fn<WinExecFn>("kernel32.dll", "WinExec");
+  check(winexec && winexec("Z:\\no-such-rfactor-app.exe", 1) <= 31,
+        "run395: WinExec missing program returns <= 31");
+
+  auto lopen = resolve_fn<int(TRT_GUEST_ABI*)(const char*, int)>("kernel32.dll", "_lopen");
+  auto lcreat = resolve_fn<int(TRT_GUEST_ABI*)(const char*, int)>("kernel32.dll", "_lcreat");
+  auto lread = resolve_fn<int(TRT_GUEST_ABI*)(int, void*, u32)>("kernel32.dll", "_lread");
+  auto lwrite = resolve_fn<int(TRT_GUEST_ABI*)(int, const void*, u32)>("kernel32.dll", "_lwrite");
+  auto llseek = resolve_fn<int(TRT_GUEST_ABI*)(int, int, int)>("kernel32.dll", "_llseek");
+  auto lclose = resolve_fn<int(TRT_GUEST_ABI*)(int)>("kernel32.dll", "_lclose");
+  check(lopen && lcreat && lread && lwrite && llseek && lclose,
+        "run395: legacy HFILE exports resolve");
+  if (lopen && lcreat && lread && lwrite && llseek && lclose) {
+    trt_vfs_mount("Z:", ".");
+    trt_vfs_set_cwd("Z:\\");
+    char name[] = ".telemetry-lfile-XXXXXX";
+    const int seed = mkstemp(name);
+    if (seed >= 0) { close(seed); unlink(name); }
+    char path[96];
+    snprintf(path, sizeof(path), "Z:\\%s", name);
+    const int missing = lopen("Z:\\no-such-rfactor-file.bin", 0);
+    const int hf = lcreat(path, 0x80);
+    const char payload[] = "rfactor";
+    const int wrote = hf >= 0 ? lwrite(hf, payload, 7) : -2;
+    const int pos0 = hf >= 0 ? llseek(hf, 0, 0) : -2;
+    char back[8] = {0};
+    const int got = hf >= 0 ? lread(hf, back, 7) : -2;
+    const int endpos = hf >= 0 ? llseek(hf, 0, 2) : -2;
+    const int closed = hf >= 0 ? lclose(hf) : -2;
+    unlink(name);
+    check(missing == -1 && hf >= 0 && wrote == 7 && pos0 == 0 &&
+              got == 7 && memcmp(back, payload, 7) == 0 && endpos == 7 &&
+              closed == 0,
+          "run395: _lcreat/_lwrite/_llseek/_lread/_lclose round-trip + _lopen miss -1");
+  }
+
+  using DocPropsFn = i32(TRT_GUEST_ABI*)(void*, void*, const char*, void*,
+                                        const void*, u32);
+  auto docprops =
+      resolve_fn<DocPropsFn>("winspool.drv", "DocumentPropertiesA");
+  u8 dmout[156];
+  memset(dmout, 0xCC, sizeof(dmout));
+  const i32 sz = docprops ? docprops(nullptr, nullptr, nullptr, nullptr,
+                                     nullptr, 0) : -1;
+  const i32 filled = docprops
+      ? docprops(nullptr, nullptr, "Tiramisu Printer", dmout, nullptr, 2)
+      : -1;
+  const u16 dm_size = *(const u16*)(dmout + 36);
+  const u32 dm_fields = *(const u32*)(dmout + 40);
+  u8 bad_in[156];
+  memset(bad_in, 0, sizeof(bad_in));
+  *(u16*)(bad_in + 36) = 9999;
+  const i32 bad = docprops
+      ? docprops(nullptr, nullptr, "x", dmout, bad_in, 3)
+      : 0;
+  check(sz == 156 && filled == 1 && dm_size == 156 &&
+            (dm_fields & 0x1u) && (dm_fields & 0x2u) &&
+            (dm_fields & 0x100u) &&
+            memcmp(dmout, "Tiramisu Printer", 16) == 0 && bad == -1,
+        "run395: DocumentPropertiesA size query + DM_OUT_BUFFER fill + bad IN size");
+
+  using CreateCursorFn = void*(TRT_GUEST_ABI*)(void*, int, int, int, int,
+                                               const void*, const void*);
+  auto create_cursor =
+      resolve_fn<CreateCursorFn>("user32.dll", "CreateCursor");
+  u8 and_bits[32] = {0}, xor_bits[32] = {0};
+  void* cur = create_cursor
+      ? create_cursor(nullptr, 1, 2, 32, 32, and_bits, xor_bits)
+      : nullptr;
+  void* bad_cur = create_cursor
+      ? create_cursor(nullptr, 0, 0, 32, 32, nullptr, xor_bits)
+      : (void*)1;
+  check(cur != nullptr && bad_cur == nullptr && get_err && get_err() == 87,
+        "run395: CreateCursor valid handle + null bits NULL/ERROR_INVALID_PARAMETER");
+
+  using AuxNumFn = u32(TRT_GUEST_ABI*)();
+  using AuxCapsFn = u32(TRT_GUEST_ABI*)(u32, void*, u32);
+  using AuxVolFn = u32(TRT_GUEST_ABI*)(u32, u32*);
+  using AuxSetFn = u32(TRT_GUEST_ABI*)(u32, u32);
+  using AuxMsgFn = u32(TRT_GUEST_ABI*)(u32, u32, u64, u64);
+  auto aux_num = resolve_fn<AuxNumFn>("winmm.dll", "auxGetNumDevs");
+  auto aux_caps_a = resolve_fn<AuxCapsFn>("winmm.dll", "auxGetDevCapsA");
+  auto aux_caps_w = resolve_fn<AuxCapsFn>("winmm.dll", "auxGetDevCapsW");
+  auto aux_vol = resolve_fn<AuxVolFn>("winmm.dll", "auxGetVolume");
+  auto aux_set = resolve_fn<AuxSetFn>("winmm.dll", "auxSetVolume");
+  auto aux_msg = resolve_fn<AuxMsgFn>("winmm.dll", "auxOutMessage");
+  u8 aux_caps[64] = {0};
+  u32 vol = 0;
+  check(aux_num && aux_num() == 0 &&
+            aux_caps_a && aux_caps_a(5, aux_caps, sizeof(aux_caps)) != 0 &&
+            aux_caps_w && aux_caps_w(5, aux_caps, sizeof(aux_caps)) != 0 &&
+            aux_set && aux_set(0, 0) == 2 &&
+            aux_msg && aux_msg(0, 0, 0, 0) == 2 &&
+            aux_vol && aux_vol(0, nullptr) == 11 && aux_vol(0, &vol) == 2,
+        "run395: winmm aux* honest no-device results");
+}
+
+static void test_run391_onyx_libstdcxx_streams(void) {
+  printf("[test_run391] OnyxSchool libstdc++ streams + rand_s\n");
+  using RandSFn = i32(TRT_GUEST_ABI*)(u32*);
+  auto rand_s_fn = resolve_fn<RandSFn>("msvcrt.dll", "rand_s");
+  u32 rv = 0;
+  check(rand_s_fn && rand_s_fn(&rv) == 0 && rand_s_fn(nullptr) != 0,
+        "run391: msvcrt rand_s fills via CSPRNG, EINVAL on null");
+  const char* k_mod = "libstdc++-6.dll";
+  // locale impl block: refcount starts at 1, dtor frees at 0.
+  using LocaleFn = void(TRT_GUEST_ABI*)(void*);
+  auto locale_ctor = resolve_fn<LocaleFn>(k_mod, "_ZNSt6localeC1Ev");
+  auto locale_dtor = resolve_fn<LocaleFn>(k_mod, "_ZNSt6localeD1Ev");
+  void* loc = nullptr;
+  if (locale_ctor) locale_ctor(&loc);
+  check(loc && *(i32*)loc == 1, "run391: locale ctor impl refcount=1");
+  if (locale_dtor) locale_dtor(&loc);
+  check(loc == nullptr, "run391: locale dtor releases impl");
+  // stringbuf sync + ostream write/insert into it, then getline out.
+  static char fake_stream[64];
+  static char fake_ios[64];
+  memset(fake_stream, 0, sizeof(fake_stream));
+  memset(fake_ios, 0, sizeof(fake_ios));
+  using SyncFn = i32(TRT_GUEST_ABI*)(void*, char*, u64, u64);
+  auto sync_fn = resolve_fn<SyncFn>(
+      k_mod,
+      "_ZNSt7__cxx1115basic_stringbufIcSt11char_traitsIcESaIcEE7_M_syncEPcyy");
+  char seed[] = "hello 42\nsecond line\n";
+  check(sync_fn && sync_fn(fake_stream, seed, strlen(seed), 64) == 0,
+        "run391: stringbuf _M_sync adopts bytes");
+  using InitFn = void(TRT_GUEST_ABI*)(void*, void*);
+  auto init_fn = resolve_fn<InitFn>(
+      k_mod,
+      "_ZNSt9basic_iosIcSt11char_traitsIcEE4initEPSt15basic_streambufIcS1_E");
+  if (init_fn) init_fn(fake_ios, fake_stream);
+  using ExtractIntFn = void*(TRT_GUEST_ABI*)(void*, i32*);
+  auto extract_int = resolve_fn<ExtractIntFn>(k_mod, "_ZNSirsERi");
+  // "hello" is not an int: extraction must fail honestly, not invent.
+  i32 iv = 777;
+  check(extract_int && extract_int(fake_ios, &iv) == fake_ios,
+        "run391: istream operator>>(int) returns stream");
+  struct GxxStr { char* ptr; u64 len; union { char buf[16]; u64 cap; }; };
+  GxxStr line{};
+  line.ptr = line.buf;
+  line.len = 0;
+  line.buf[0] = 0;
+  using GetlineFn = void*(TRT_GUEST_ABI*)(void*, GxxStr*, char);
+  auto getline_fn = resolve_fn<GetlineFn>(
+      k_mod,
+      "_ZSt7getlineIcSt11char_traitsIcESaIcEERSt13basic_istreamIT_T0_ES7_"
+      "RNSt7__cxx1112basic_stringIS4_S5_T1_EES4_");
+  check(getline_fn && getline_fn(fake_ios, &line, '\n') == fake_ios &&
+            line.len > 0,
+        "run391: std::getline extracts a real line");
+  // ostream write/insert resolve + vtable data resolves.
+  const char* names[] = {
+      "_ZNKSt5ctypeIcE13_M_widen_initEv", "_ZNSt8ios_baseC2Ev",
+      "_ZNSt8ios_baseD2Ev",
+      "_ZNSt9basic_iosIcSt11char_traitsIcEE5clearESt12_Ios_Iostate",
+      "_ZNSt12__basic_fileIcED1Ev",
+      "_ZNSt13basic_filebufIcSt11char_traitsIcEEC1Ev",
+      "_ZNSt13basic_filebufIcSt11char_traitsIcEED1Ev",
+      "_ZNSt13basic_filebufIcSt11char_traitsIcEE4openEPKcSt13_Ios_Openmode",
+      "_ZNSt13basic_filebufIcSt11char_traitsIcEE5closeEv",
+      "_ZNSt14basic_ifstreamIcSt11char_traitsIcEEC1EPKcSt13_Ios_Openmode",
+      "_ZNSt14basic_ifstreamIcSt11char_traitsIcEED1Ev",
+      "_ZNSt14basic_ofstreamIcSt11char_traitsIcEED1Ev",
+      "_ZNSt7__cxx1118basic_stringstreamIcSt11char_traitsIcESaIcEED1Ev",
+      "_ZNSo5writeEPKcx",
+      "_ZNSolsEPSt15basic_streambufIcSt11char_traitsIcEE", "_ZNSolsEi",
+      "_ZNSo9_M_insertIbEERSoT_", "_ZNSo9_M_insertIdEERSoT_",
+      ("_ZSt16__ostream_insertIcSt11char_traitsIcEERSt13basic_ostreamIT_T0_"
+       "ES6_PKS3_x"),
+      "_ZTVNSt7__cxx1115basic_stringbufIcSt11char_traitsIcESaIcEEE",
+      "_ZTTSt14basic_ifstreamIcSt11char_traitsIcEE",
+      "_ZTTSt14basic_ofstreamIcSt11char_traitsIcEE",
+      "_ZTTNSt7__cxx1118basic_stringstreamIcSt11char_traitsIcESaIcEEE",
+  };
+  bool all = true;
+  for (const char* n : names)
+    all = all && trt_resolve_export(k_mod, n, 0) != nullptr;
+  check(all, "run391: libstdc++ stream/locale/vtable surface resolves");
+  // filebuf open of a missing file fails honestly (nullptr).
+  using OpenFn = void*(TRT_GUEST_ABI*)(void*, const char*, i32);
+  auto open_fn = resolve_fn<OpenFn>(
+      k_mod,
+      "_ZNSt13basic_filebufIcSt11char_traitsIcEE4openEPKcSt13_Ios_Openmode");
+  static char fake_fb[64];
+  memset(fake_fb, 0, sizeof(fake_fb));
+  check(open_fn &&
+            open_fn(fake_fb, "Z:\\tiramisu-run391-nope.txt", 8) == nullptr,
+        "run391: filebuf open missing file -> nullptr");
+}
+
+static void test_run389_wallpaper727_and_onyx_libstdcxx(void) {
+  printf("[test_run389] SHGetImageList #727 + OnyxSchool libstdc++ core\n");
+  using ShGetImageListFn = i32(TRT_GUEST_ABI*)(int, const void*, void**);
+  auto get_image_list =
+      resolve_fn<ShGetImageListFn>("shell32.dll", "SHGetImageList");
+  auto get_image_list_ord =
+      resolve_fn<ShGetImageListFn>("shell32.dll", "#727");
+  check(get_image_list && get_image_list_ord &&
+            get_image_list == get_image_list_ord,
+        "run389: shell32 SHGetImageList resolves by name and #727");
+  void* ppv = (void*)0xBAD;
+  check(get_image_list &&
+            get_image_list(0, nullptr, &ppv) == (i32)0x80004001 &&
+            ppv == nullptr,
+        "run389: SHGetImageList honest E_NOTIMPL, ppv nulled");
+  check(get_image_list &&
+            get_image_list(0, nullptr, nullptr) == (i32)0x80004003,
+        "run389: SHGetImageList null ppv E_POINTER");
+
+  using StrrevFn = char*(TRT_GUEST_ABI*)(char*);
+  auto strrev_fn = resolve_fn<StrrevFn>("msvcrt.dll", "_strrev");
+  char rev_buf[] = "abcdef";
+  check(strrev_fn && strrev_fn(rev_buf) == rev_buf &&
+            strcmp(rev_buf, "fedcba") == 0 && strrev_fn(nullptr) == nullptr,
+        "run389: msvcrt _strrev reverses in place");
+  check(trt_resolve_export("msvcrt.dll", "_fpreset", 0) != nullptr,
+        "run389: msvcrt _fpreset resolves");
+
+  // __cxx11 basic_string layout exercised end to end.
+  struct GxxStr { char* ptr; u64 len; union { char buf[16]; u64 cap; }; };
+  const char* k_mod = "libstdc++-6.dll";
+  using AppendFn = GxxStr*(TRT_GUEST_ABI*)(GxxStr*, const char*);
+  using MAppendFn = GxxStr*(TRT_GUEST_ABI*)(GxxStr*, const char*, u64);
+  using ResizeFn = void(TRT_GUEST_ABI*)(GxxStr*, u64, char);
+  using EraseFn = GxxStr*(TRT_GUEST_ABI*)(GxxStr*, u64, u64);
+  using ReplaceFn = GxxStr*(TRT_GUEST_ABI*)(GxxStr*, u64, u64, const char*,
+                                            u64);
+  using FindFn = u64(TRT_GUEST_ABI*)(const GxxStr*, const char*, u64, u64);
+  using AssignFn = GxxStr*(TRT_GUEST_ABI*)(GxxStr*, const GxxStr*);
+  using MoveFn = void(TRT_GUEST_ABI*)(GxxStr*, GxxStr*);
+  using DisposeFn = void(TRT_GUEST_ABI*)(GxxStr*);
+  using ReserveFn = void(TRT_GUEST_ABI*)(GxxStr*, u64);
+  using CreateFn = char*(TRT_GUEST_ABI*)(GxxStr*, u64*, u64);
+  const char* k_pfx = "_ZNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE";
+  char sym[160];
+  auto resolve_gxx = [&](const char* suffix) {
+    snprintf(sym, sizeof(sym), "%s%s", k_pfx, suffix);
+    return trt_resolve_export(k_mod, sym, 0);
+  };
+  auto append_fn = (AppendFn)resolve_gxx("6appendEPKc");
+  auto m_append_fn = (MAppendFn)resolve_gxx("9_M_appendEPKcy");
+  auto resize_fn = (ResizeFn)resolve_gxx("6resizeEyc");
+  auto erase_fn = (EraseFn)resolve_gxx("8_M_eraseEyy");
+  auto replace_fn = (ReplaceFn)resolve_gxx("10_M_replaceEyyPKcy");
+  auto assign_fn = (AssignFn)resolve_gxx("9_M_assignERKS4_");
+  auto move_fn = (MoveFn)resolve_gxx("C1EOS4_");
+  auto dispose_fn = (DisposeFn)resolve_gxx("10_M_disposeEv");
+  auto reserve_fn = (ReserveFn)resolve_gxx("7reserveEy");
+  auto create_fn = (CreateFn)resolve_gxx("9_M_createERyy");
+  auto find_fn = (FindFn)trt_resolve_export(
+      k_mod,
+      "_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE4findEPKcyy", 0);
+  auto rfind_fn = (FindFn)trt_resolve_export(
+      k_mod,
+      "_ZNKSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEE5rfindEPKcyy", 0);
+  check(append_fn && m_append_fn && resize_fn && erase_fn && replace_fn &&
+            assign_fn && move_fn && dispose_fn && reserve_fn && create_fn &&
+            find_fn && rfind_fn,
+        "run389: libstdc++ basic_string core resolves");
+  GxxStr s{};
+  s.ptr = s.buf; s.len = 0; s.buf[0] = 0;
+  check(append_fn && append_fn(&s, "hello") == &s && s.len == 5 &&
+            s.ptr == s.buf && strcmp(s.ptr, "hello") == 0,
+        "run389: basic_string SSO append stays local");
+  check(m_append_fn && m_append_fn(&s, " world, this is long", 20) &&
+            s.len == 25 && s.ptr != s.buf && s.cap >= 25 &&
+            strcmp(s.ptr, "hello world, this is long") == 0,
+        "run389: basic_string heap append grows past SSO");
+  check(find_fn && find_fn(&s, "world", 0, 5) == 6 &&
+            find_fn(&s, "nope", 0, 4) == ~0ull &&
+            rfind_fn && rfind_fn(&s, "l", 25, 1) == 21,
+        "run389: basic_string find/rfind");
+  check(replace_fn && replace_fn(&s, 6, 5, "there", 5) &&
+            strcmp(s.ptr, "hello there, this is long") == 0,
+        "run389: basic_string _M_replace");
+  check(erase_fn && erase_fn(&s, 4, 21) && s.len == 4 &&
+            strcmp(s.ptr, "hell") == 0,
+        "run389: basic_string _M_erase");
+  check(resize_fn && (resize_fn(&s, 8, 'o'), s.len == 8 &&
+                      strcmp(s.ptr, "helloooo") == 0),
+        "run389: basic_string resize fills");
+  GxxStr t{};
+  t.ptr = t.buf; t.len = 0; t.buf[0] = 0;
+  check(assign_fn && assign_fn(&t, &s) == &t &&
+            strcmp(t.ptr, "helloooo") == 0 && t.ptr == t.buf,
+        "run389: basic_string _M_assign copies into SSO");
+  GxxStr u{};
+  check(move_fn && (move_fn(&u, &s), u.len == 8 &&
+                    strcmp(u.ptr, "helloooo") == 0 && s.len == 0 &&
+                    s.ptr == s.buf),
+        "run389: basic_string move ctor steals and empties source");
+  u64 want_cap = 40;
+  char* created = create_fn ? create_fn(&u, &want_cap, 15) : nullptr;
+  check(created && want_cap >= 40,
+        "run389: basic_string _M_create allocates requested capacity");
+  if (created) {
+    auto free_fn = resolve_fn<void(TRT_GUEST_ABI*)(void*)>("msvcrt.dll",
+                                                           "free");
+    if (free_fn) free_fn(created);
+  }
+  if (reserve_fn) reserve_fn(&t, 64);
+  check(t.cap >= 64 && strcmp(t.ptr, "helloooo") == 0,
+        "run389: basic_string reserve keeps contents");
+  if (dispose_fn) { dispose_fn(&u); dispose_fn(&t); }
+  check(trt_resolve_export(k_mod, "_ZSt16__throw_bad_castv", 0) &&
+            trt_resolve_export(k_mod, "_ZSt19__throw_logic_errorPKc", 0) &&
+            trt_resolve_export(k_mod, "_ZSt20__throw_length_errorPKc", 0) &&
+            trt_resolve_export(k_mod, "_ZSt20__throw_out_of_rangePKc", 0) &&
+            trt_resolve_export(k_mod,
+                               "_ZSt24__throw_invalid_argumentPKc", 0) &&
+            trt_resolve_export(k_mod,
+                               "_ZSt24__throw_out_of_range_fmtPKcz", 0) &&
+            trt_resolve_export("libgcc_s_seh-1.dll", "_Unwind_Resume", 0),
+        "run389: __throw_*/_Unwind_Resume resolve (terminate, not called)");
+}
+
+static void test_run388_wallpaper_and_tlou_fault_surface(void) {
+  printf("[test_run388] Wallpaper named surface + TLOU fault resolves\n");
+  // ACL: InitializeAcl -> IsValidAcl true; AddMandatoryAce appends a
+  // SYSTEM_MANDATORY_LABEL_ACE (0x11); a zeroed buffer is not valid.
+  using InitAclFn = int(TRT_GUEST_ABI*)(void*, u32, u32);
+  using IsValidAclFn = int(TRT_GUEST_ABI*)(const void*);
+  using AddMandFn = int(TRT_GUEST_ABI*)(void*, u32, u32, u32, const void*);
+  auto init_acl = resolve_fn<InitAclFn>("advapi32.dll", "InitializeAcl");
+  auto is_valid_acl = resolve_fn<IsValidAclFn>("advapi32.dll", "IsValidAcl");
+  auto add_mand = resolve_fn<AddMandFn>("advapi32.dll", "AddMandatoryAce");
+  check(init_acl && is_valid_acl && add_mand,
+        "run388: advapi32 ACL trio resolves");
+  alignas(8) u8 acl_buf[128] = {};
+  check(init_acl && init_acl(acl_buf, sizeof(acl_buf), 2) == 1 &&
+            is_valid_acl && is_valid_acl(acl_buf) == 1,
+        "run388: initialized ACL is valid");
+  // SID S-1-16-8192 (medium integrity label).
+  static const u8 k_label_sid[12] = {1, 1, 0, 0, 0, 0, 0, 16, 0, 32, 0, 0};
+  check(add_mand && add_mand(acl_buf, 4, 0, 1, k_label_sid) == 1 &&
+            is_valid_acl && is_valid_acl(acl_buf) == 1 &&
+            acl_buf[8] == 0x11 && *(u16*)(acl_buf + 4) == 1,
+        "run388: AddMandatoryAce appends label ACE, ACL stays valid");
+  u8 zero_acl[16] = {};
+  check(is_valid_acl && is_valid_acl(zero_acl) == 0 &&
+            is_valid_acl(nullptr) == 0,
+        "run388: zeroed/null ACL is invalid");
+  check(add_mand && add_mand(acl_buf, 3, 0, 1, k_label_sid) == 0,
+        "run388: AddMandatoryAce rejects bad revision");
+
+  // ETW: no session is ever created.
+  using StartTraceFn = u32(TRT_GUEST_ABI*)(u64*, const u16*, void*);
+  using OpenTraceFn = u64(TRT_GUEST_ABI*)(void*);
+  using CloseTraceFn = u32(TRT_GUEST_ABI*)(u64);
+  auto start_trace = resolve_fn<StartTraceFn>("advapi32.dll", "StartTraceW");
+  auto open_trace = resolve_fn<OpenTraceFn>("advapi32.dll", "OpenTraceW");
+  auto close_trace = resolve_fn<CloseTraceFn>("advapi32.dll", "CloseTrace");
+  u64 trace_handle = 0xBAD;
+  u8 props[64] = {};
+  check(start_trace && start_trace(&trace_handle, nullptr, props) == 50u &&
+            trace_handle == 0,
+        "run388: StartTraceW honest ERROR_NOT_SUPPORTED, no handle");
+  check(open_trace && open_trace(props) == ~0ull,
+        "run388: OpenTraceW INVALID_PROCESSTRACE_HANDLE");
+  check(close_trace && close_trace(0) == 87u,
+        "run388: CloseTrace(0) ERROR_INVALID_PARAMETER");
+  check(trt_resolve_export("advapi32.dll", "ControlTraceW", 0) != nullptr &&
+            trt_resolve_export("advapi32.dll", "ProcessTrace", 0) != nullptr,
+        "run388: ControlTraceW/ProcessTrace resolve");
+
+  // Nt*Key round-trip on the private hive.
+  struct Ustr { u16 length; u16 max_length; u32 pad; const u16* buffer; };
+  struct Oa {
+    u32 length; u32 pad; void* root; const Ustr* name;
+    u32 attrs; u32 pad2; void* sd; void* qos;
+  };
+  using NtCreateKeyFn = u32(TRT_GUEST_ABI*)(void**, u32, const void*, u32,
+                                            const void*, u32, u32*);
+  using NtSetValueFn = u32(TRT_GUEST_ABI*)(u64, const Ustr*, u32, u32,
+                                           const void*, u32);
+  using NtQueryValueFn = u32(TRT_GUEST_ABI*)(u64, const Ustr*, u32, void*,
+                                             u32, u32*);
+  using NtDeleteKeyFn = u32(TRT_GUEST_ABI*)(u64);
+  auto nt_create = resolve_fn<NtCreateKeyFn>("ntdll.dll", "NtCreateKey");
+  auto nt_set = resolve_fn<NtSetValueFn>("ntdll.dll", "NtSetValueKey");
+  auto nt_query = resolve_fn<NtQueryValueFn>("ntdll.dll", "NtQueryValueKey");
+  auto nt_delete = resolve_fn<NtDeleteKeyFn>("ntdll.dll", "NtDeleteKey");
+  check(nt_create && nt_set && nt_query && nt_delete &&
+            trt_resolve_export("ntdll.dll", "NtOpenKeyEx", 0) != nullptr,
+        "run388: Nt*Key set resolves");
+  static const u16 k_key_path[] = {
+      '\\','R','e','g','i','s','t','r','y','\\','M','a','c','h','i','n','e',
+      '\\','S','o','f','t','w','a','r','e','\\','T','i','r','a','m','i','s',
+      'u','R','u','n','3','8','8'};
+  Ustr key_name{(u16)sizeof(k_key_path), (u16)sizeof(k_key_path), 0,
+                k_key_path};
+  Oa oa{sizeof(Oa), 0, nullptr, &key_name, 0, 0, nullptr, nullptr};
+  void* key_handle = nullptr;
+  u32 disposition = 0;
+  check(nt_create &&
+            nt_create(&key_handle, 0xF003F, &oa, 0, nullptr, 0,
+                      &disposition) == 0 &&
+            key_handle != nullptr,
+        "run388: NtCreateKey \\Registry\\Machine\\Software\\TiramisuRun388");
+  static const u16 k_val_name[] = {'A','n','s','w','e','r'};
+  Ustr val_name{(u16)sizeof(k_val_name), (u16)sizeof(k_val_name), 0,
+                k_val_name};
+  const u32 answer = 42;
+  check(nt_set && key_handle &&
+            nt_set((u64)(uintptr_t)key_handle, &val_name, 0, 4, &answer,
+                   4) == 0,
+        "run388: NtSetValueKey DWORD 42");
+  u8 info[64] = {};
+  u32 result_len = 0;
+  check(nt_query && key_handle &&
+            nt_query((u64)(uintptr_t)key_handle, &val_name, 2, info,
+                     sizeof(info), &result_len) == 0 &&
+            *(u32*)(info + 4) == 4 && *(u32*)(info + 8) == 4 &&
+            *(u32*)(info + 12) == 42 && result_len == 16,
+        "run388: NtQueryValueKey partial info returns the DWORD");
+  u32 short_len = 0;
+  check(nt_query && key_handle &&
+            nt_query((u64)(uintptr_t)key_handle, &val_name, 2, info, 8,
+                     &short_len) == 0x80000005u &&
+            short_len == 16,
+        "run388: NtQueryValueKey short buffer -> BUFFER_OVERFLOW + size");
+  check(nt_delete && key_handle &&
+            nt_delete((u64)(uintptr_t)key_handle) == 0,
+        "run388: NtDeleteKey removes the key");
+
+  // RtlFormatCurrentUserKeyPath + RtlGetLastNtStatus.
+  struct UstrOut { u16 length; u16 max_length; u32 pad; u16* buffer; };
+  using FmtPathFn = u32(TRT_GUEST_ABI*)(UstrOut*);
+  using LastNtFn = u32(TRT_GUEST_ABI*)();
+  auto fmt_path = resolve_fn<FmtPathFn>("ntdll.dll",
+                                        "RtlFormatCurrentUserKeyPath");
+  auto last_nt = resolve_fn<LastNtFn>("ntdll.dll", "RtlGetLastNtStatus");
+  UstrOut path_out{};
+  check(fmt_path && fmt_path(&path_out) == 0 && path_out.buffer &&
+            path_out.length > 20 && path_out.buffer[0] == '\\',
+        "run388: RtlFormatCurrentUserKeyPath returns a registry path");
+  check(last_nt && last_nt() == 0, "run388: RtlGetLastNtStatus == 0");
+
+  // CryptCAT / AppContainer / WOW64 honest fails.
+  using CatOpenFn = void*(TRT_GUEST_ABI*)(const u16*, u32, void*, u32);
+  auto cat_open = resolve_fn<CatOpenFn>("wintrust.dll", "CryptCATOpen");
+  check(cat_open && cat_open(nullptr, 0, nullptr, 0) == nullptr &&
+            trt_resolve_export("wintrust.dll", "CryptCATEnumerateMember",
+                               0) != nullptr &&
+            trt_resolve_export("wintrust.dll", "CryptCATClose", 0) != nullptr,
+        "run388: CryptCATOpen no catalog, siblings resolve");
+  using DeriveFn = i32(TRT_GUEST_ABI*)(const u16*, const u16*, void**);
+  auto derive = resolve_fn<DeriveFn>(
+      "userenv.dll", "DeriveAppContainerSidFromAppContainerName");
+  void* sid_out = (void*)(uintptr_t)0xBAD;
+  check(derive && derive(nullptr, nullptr, &sid_out) == (i32)0x80004001u &&
+            sid_out == nullptr,
+        "run388: DeriveAppContainerSid E_NOTIMPL, null SID");
+  using Wow64CtxFn = int(TRT_GUEST_ABI*)(void*, void*);
+  auto wow64_ctx = resolve_fn<Wow64CtxFn>("kernel32.dll",
+                                          "Wow64GetThreadContext");
+  u8 ctx_buf[64] = {};
+  check(wow64_ctx && wow64_ctx(nullptr, ctx_buf) == 0,
+        "run388: Wow64GetThreadContext FALSE (native PE64)");
+  using PrivIconsFn = u32(TRT_GUEST_ABI*)(const u16*, int, int, int,
+                                          void**, u32*, u32, u32);
+  auto priv_icons = resolve_fn<PrivIconsFn>("shell32.dll",
+                                            "PrivateExtractIconsW");
+  check(priv_icons && priv_icons(nullptr, 0, 32, 32, nullptr, nullptr, 0,
+                                 0) == 0,
+        "run388: PrivateExtractIconsW null file -> 0");
+
+  // TLOU fault 0x11b0edd named surface: every named API resolves now.
+  static const struct { const char* mod; const char* sym; } kTlouFault[] = {
+      {"advapi32.dll", "RegSetKeyValueW"},
+      {"cfgmgr32.dll", "CM_Get_Device_ID_ListW"},
+      {"cfgmgr32.dll", "CM_Get_Device_ID_List_SizeW"},
+      {"crypt32.dll", "CryptMsgGetParam"},
+      {"crypt32.dll", "CryptVerifyMessageSignature"},
+      {"kernel32.dll", "GetNumberFormatEx"},
+      {"kernel32.dll", "GetStringTypeExA"},
+      {"kernel32.dll", "K32GetModuleInformation"},
+      {"kernel32.dll", "LocalSize"},
+      {"mfplat.dll", "MFCreateDXGISurfaceBuffer"},
+      {"setupapi.dll", "SetupGetInfDriverStoreLocationW"},
+      {"user32.dll", "GetLastInputInfo"},
+      {"user32.dll", "SetKeyboardState"},
+      {"winhttp.dll", "WinHttpGetDefaultProxyConfiguration"},
+      {"wininet.dll", "InternetCreateUrlW"},
+      {"wininet.dll", "InternetTimeToSystemTimeW"},
+      {"ntdll.dll", "VerSetConditionMask"},
+  };
+  for (const auto& e : kTlouFault) {
+    char lbl[128];
+    snprintf(lbl, sizeof(lbl), "run388: %s!%s resolves", e.mod, e.sym);
+    check(trt_resolve_export(e.mod, e.sym, 0) != nullptr, lbl);
+  }
+}
+
+
+static void test_run397_fontinfo_cexit(void) {
+  printf("[test_run397] GetFontResourceInfoW + _c_exit\n");
+  using GfriFn = int(TRT_GUEST_ABI*)(const u16*, u32*, void*, u32);
+  auto gfri = resolve_fn<GfriFn>("gdi32.dll", "GetFontResourceInfoW");
+  auto cexit = resolve_fn<void(TRT_GUEST_ABI*)()>("msvcrt.dll", "_c_exit");
+  check(gfri && cexit, "run397: GetFontResourceInfoW + _c_exit resolve");
+  if (gfri) {
+    const u16 missing[] = {'Z',':','\\','n','o','-','f','o','n','t','.','t','t','f',0};
+    u32 size = 4; u32 num = 0;
+    check(gfri(missing, &size, &num, 3) == 0,
+          "run397: GetFontResourceInfoW missing file FALSE");
+    check(gfri(nullptr, &size, &num, 3) == 0,
+          "run397: GetFontResourceInfoW null name FALSE");
+  }
+  if (cexit) cexit();  // flush + return, must not exit or run atexit
+  check(true, "run397: _c_exit returns to caller");
+}
+
+static void test_run404_alan_wake_surface() {
+  // 1. Resolve all MSVCP100.dll symbols (12 absent + 3 x86_msvcp140.inc + basic_ostream ctor)
+  static const char* const k_msvcp100_syms[] = {
+      "??_7?$basic_ostream@DU?$char_traits@D@std@@@std@@6B@",
+      "??0?$basic_ostream@DU?$char_traits@D@std@@@std@@QAE@PAV?$basic_streambuf@DU?$char_traits@D@std@@@1@_N@Z",
+      "?_Decref@facet@locale@std@@QAEPAV123@XZ",
+      "?_Getgloballocale@locale@std@@CAPAV_Locimp@12@XZ",
+      "?always_noconv@codecvt_base@std@@QBE_NXZ",
+      "?_Incref@facet@locale@std@@QAEXXZ",
+      "?_Getcat@?$codecvt@DDH@std@@SAIPAPBVfacet@locale@2@PBV42@@Z",
+      "??1_Lockit@std@@QAE@XZ",
+      "?id@?$codecvt@DDH@std@@2V0locale@2@A",
+      "?_Fiopen@std@@YAPAU_iobuf@@PBDHH@Z",
+      "?in@?$codecvt@DDH@std@@QBEHAAHPBD1AAPBDPAD3AAPAD@Z",
+      "?unshift@?$codecvt@DDH@std@@QBEHAAHPAD1AAPAD@Z",
+      "?out@?$codecvt@DDH@std@@QBEHAAHPBD1AAPBDPAD3AAPAD@Z",
+      "?_Init@?$basic_streambuf@DU?$char_traits@D@std@@@std@@IAEXXZ",
+      "?getloc@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QBE?AVlocale@2@XZ",
+      "?clear@?$basic_ios@DU?$char_traits@D@std@@@std@@QAEXH_N@Z",
+  };
+  for (const char* sym : k_msvcp100_syms) {
+    void* p = trt_resolve_module(nullptr, "msvcp100.dll", sym, 0);
+    check(p != nullptr, sym);
+  }
+
+  // 2. Exercise codecvt<char,char,int> identity + always_noconv + facet incref/decref
+  using GetcatFn = u64 (TRT_GUEST_ABI*)(void**, const void*);
+  using AlwaysNoconvFn = u8 (TRT_GUEST_ABI*)(const void*);
+  using IncrefFn = void (TRT_GUEST_ABI*)(void*);
+  using DecrefFn = void* (TRT_GUEST_ABI*)(void*);
+  using CodecvtConvFn = i32 (TRT_GUEST_ABI*)(const void*, void*, const char*, const char*,
+                                             const char**, char*, char*, char**);
+  using UnshiftFn = i32 (TRT_GUEST_ABI*)(const void*, void*, char*, char*, char**);
+
+  auto getcat = resolve_fn<GetcatFn>("msvcp100.dll", "?_Getcat@?$codecvt@DDH@std@@SAIPAPBVfacet@locale@2@PBV42@@Z");
+  auto always_noconv = resolve_fn<AlwaysNoconvFn>("msvcp100.dll", "?always_noconv@codecvt_base@std@@QBE_NXZ");
+  auto incref = resolve_fn<IncrefFn>("msvcp100.dll", "?_Incref@facet@locale@std@@QAEXXZ");
+  auto decref = resolve_fn<DecrefFn>("msvcp100.dll", "?_Decref@facet@locale@std@@QAEPAV123@XZ");
+  auto cvt_in = resolve_fn<CodecvtConvFn>("msvcp100.dll", "?in@?$codecvt@DDH@std@@QBEHAAHPBD1AAPBDPAD3AAPAD@Z");
+  auto cvt_out = resolve_fn<CodecvtConvFn>("msvcp100.dll", "?out@?$codecvt@DDH@std@@QBEHAAHPBD1AAPBDPAD3AAPAD@Z");
+  auto cvt_unshift = resolve_fn<UnshiftFn>("msvcp100.dll", "?unshift@?$codecvt@DDH@std@@QBEHAAHPAD1AAPAD@Z");
+
+  void* facet = nullptr;
+  check(getcat && getcat(&facet, nullptr) > 0 && facet != nullptr, "run404: codecvt _Getcat creates facet");
+  check(always_noconv && always_noconv(facet) == 1, "run404: codecvt always_noconv returns true");
+  if (facet && incref && decref) {
+    incref(facet);
+    void* kept = decref(facet);
+    check(kept == facet, "run404: facet _Incref/_Decref keeps facet alive when ref > 0");
+  }
+  if (facet && cvt_in && cvt_out && cvt_unshift) {
+    int state = 0;
+    const char src[] = "AlanWake";
+    char dst[16] = {};
+    const char* from_next = nullptr;
+    char* to_next = nullptr;
+    i32 rc_in = cvt_in(facet, &state, src, src + 8, &from_next, dst, dst + sizeof(dst), &to_next);
+    check(rc_in == 3 && from_next == src && to_next == dst,
+          "run404: codecvt::in returns noconv(3), caller copies");
+    char dst2[16] = {};
+    from_next = nullptr;
+    to_next = nullptr;
+    i32 rc_out = cvt_out(facet, &state, src, src + 8, &from_next, dst2, dst2 + sizeof(dst2), &to_next);
+    check(rc_out == 3 && from_next == src && to_next == dst2,
+          "run404: codecvt::out returns noconv(3), caller copies");
+    char* unshift_next = nullptr;
+    i32 rc_un = cvt_unshift(facet, &state, dst2, dst2 + sizeof(dst2), &unshift_next);
+    check((rc_un == 0 || rc_un == 3) && unshift_next == dst2, "run404: codecvt::unshift");
+  }
+
+  // 3. _Fiopen on a temp file
+  using FiopenFn = void* (TRT_GUEST_ABI*)(const char*, i32, i32);
+  using FcloseFn = i32 (TRT_GUEST_ABI*)(void*);
+  auto fiopen = resolve_fn<FiopenFn>("msvcp100.dll", "?_Fiopen@std@@YAPAU_iobuf@@PBDHH@Z");
+  auto fclose_fn = resolve_fn<FcloseFn>("msvcr100.dll", "fclose");
+  if (fiopen && fclose_fn) {
+    char tmp_path[128];
+    snprintf(tmp_path, sizeof(tmp_path), "/tmp/trt_run404_fiopen_%d.tmp", (int)getpid());
+    void* f = fiopen(tmp_path, 0x0001 /* _S_out */ | 0x0200 /* _S_trunc */, 0x40);
+    check(f != nullptr, "run404: _Fiopen opens temp file for write");
+    if (f) fclose_fn(f);
+    remove(tmp_path);
+  }
+
+  // 4. MSVCR100: wcsncpy_s & strerror_s
+  using WcsncpySFn = i32 (TRT_GUEST_ABI*)(u16*, u64, const u16*, u64);
+  using StrerrorSFn = i32 (TRT_GUEST_ABI*)(char*, u64, i32);
+  auto wcsncpy_s_fn = resolve_fn<WcsncpySFn>("msvcr100.dll", "wcsncpy_s");
+  auto strerror_s_fn = resolve_fn<StrerrorSFn>("msvcr100.dll", "strerror_s");
+  check(wcsncpy_s_fn != nullptr && strerror_s_fn != nullptr, "run404: msvcr100 wcsncpy_s/strerror_s resolved");
+  if (wcsncpy_s_fn) {
+    u16 dst[8] = {};
+    const u16 src[5] = {'t', 'e', 's', 't', 0};
+    check(wcsncpy_s_fn(dst, 8, src, 4) == 0 && dst[0] == 't' && dst[3] == 't' && dst[4] == 0,
+          "run404: wcsncpy_s copies string");
+    check(wcsncpy_s_fn(nullptr, 8, src, 4) == EINVAL, "run404: wcsncpy_s null dst returns EINVAL");
+  }
+  if (strerror_s_fn) {
+    char ebuf[64] = {};
+    check(strerror_s_fn(ebuf, sizeof(ebuf), EINVAL) == 0 && ebuf[0] != '\0',
+          "run404: strerror_s formats EINVAL");
+    check(strerror_s_fn(nullptr, 64, EINVAL) == EINVAL, "run404: strerror_s null buf returns EINVAL");
+  }
+
+  // 5. USER32: UnloadKeyboardLayout
+  using LoadKbdAFn = void* (TRT_STDCALL*)(const char*, u32);
+  using UnloadKbdFn = int (TRT_STDCALL*)(void*);
+  auto load_kbd = resolve_fn<LoadKbdAFn>("user32.dll", "LoadKeyboardLayoutA");
+  auto unload_kbd = resolve_fn<UnloadKbdFn>("user32.dll", "UnloadKeyboardLayout");
+  check(load_kbd && unload_kbd, "run404: user32 LoadKeyboardLayoutA/UnloadKeyboardLayout resolved");
+  if (load_kbd && unload_kbd) {
+    check(unload_kbd((void*)(uintptr_t)0xDEADBEEFu) == 0, "run404: UnloadKeyboardLayout invalid handle fails");
+    void* hkl = load_kbd("00000409", 0);
+    check(hkl != nullptr && unload_kbd(hkl) == 1, "run404: UnloadKeyboardLayout unloads loaded handle");
+    check(unload_kbd(hkl) == 0, "run404: UnloadKeyboardLayout fails on already-unloaded handle");
+  }
+}
+
+static void test_run408_backyard_wide_msvcp140_and_gdiplus() {
+  // BackyardBaseball01: 28 MSVCP140 x86 wide-iostream/locale names absent
+  // from master (run408 audit); resolve each via msvcp140.dll.
+  static const char* const k_syms[] = {
+      "??0?$basic_ios@_WU?$char_traits@_W@std@@@std@@IAE@XZ",
+      "??0?$basic_iostream@_WU?$char_traits@_W@std@@@std@@QAE@PAV?$basic_streambuf@_WU?$char_traits@_W@std@@@1@@Z",
+      "??0?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@IAE@XZ",
+      "??1?$basic_ios@_WU?$char_traits@_W@std@@@std@@UAE@XZ",
+      "??1?$basic_iostream@_WU?$char_traits@_W@std@@@std@@UAE@XZ",
+      "??1?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@UAE@XZ",
+      "??6?$basic_ostream@_WU?$char_traits@_W@std@@@std@@QAEAAV01@_K@Z",
+      "?_Fiopen@std@@YAPAU_iobuf@@PB_WHH@Z",
+      "?_Getcat@?$ctype@_W@std@@SAIPAPBVfacet@locale@2@PBV42@@Z",
+      "?_Getcvt@_Locinfo@std@@QBE?AU_Cvtvec@@XZ",
+      "?_Init@locale@std@@CAPAV_Locimp@12@_N@Z",
+      "?_Lock@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@UAEXXZ",
+      "?_Osfx@?$basic_ostream@_WU?$char_traits@_W@std@@@std@@QAEXXZ",
+      "?_Unlock@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@UAEXXZ",
+      "?flush@?$basic_ostream@_WU?$char_traits@_W@std@@@std@@QAEAAV12@XZ",
+      "?getloc@ios_base@std@@QBE?AVlocale@2@XZ",
+      "?id@?$numpunct@D@std@@2V0locale@2@A",
+      "?imbue@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@MAEXABVlocale@2@@Z",
+      "?setbuf@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@MAEPAV12@PA_W_J@Z",
+      "?showmanyc@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@MAE_JXZ",
+      "?sputc@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@QAEG_W@Z",
+      "?sputn@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@QAE_JPB_W_J@Z",
+      "?sync@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@MAEHXZ",
+      "?uflow@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@MAEGXZ",
+      "?unshift@?$codecvt@DDU_Mbstatet@@@std@@QBEHAAU_Mbstatet@@PAD1AAPAD@Z",
+      "?widen@?$ctype@_W@std@@QBE_WD@Z",
+      "?xsgetn@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@MAE_JPA_W_J@Z",
+      "?xsputn@?$basic_streambuf@_WU?$char_traits@_W@std@@@std@@MAE_JPB_W_J@Z",
+  };
+  for (const char* sym : k_syms) {
+    check(trt_resolve_module(nullptr, "msvcp140.dll", sym, 0) != nullptr, sym);
+  }
+  // Semantics: ctype<wchar_t>::widen, codecvt<char>::unshift, wide _Fiopen.
+  using WidenFn = u16 (TRT_GUEST_ABI*)(const void*, char);
+  auto widen = resolve_fn<WidenFn>("msvcp140.dll", "?widen@?$ctype@_W@std@@QBE_WD@Z");
+  check(widen && widen(nullptr, 'A') == (u16)'A', "run408: ctype<wchar_t>::widen");
+  using UnshiftFn = i32 (TRT_GUEST_ABI*)(const void*, void*, char*, char*, char**);
+  auto unshift = resolve_fn<UnshiftFn>(
+      "msvcp140.dll", "?unshift@?$codecvt@DDU_Mbstatet@@@std@@QBEHAAU_Mbstatet@@PAD1AAPAD@Z");
+  if (unshift) {
+    int state = 0;
+    char buf[8] = {};
+    char* next = nullptr;
+    check(unshift(nullptr, &state, buf, buf + sizeof(buf), &next) == 0 && next == buf,
+          "run408: codecvt<char>::unshift identity");
+  }
+  using FiopenWFn = void* (TRT_GUEST_ABI*)(const u16*, i32, i32);
+  using FcloseFn = i32 (TRT_GUEST_ABI*)(void*);
+  auto fiopen_w = resolve_fn<FiopenWFn>("msvcp140.dll", "?_Fiopen@std@@YAPAU_iobuf@@PB_WHH@Z");
+  auto fclose_fn = resolve_fn<FcloseFn>("msvcr140.dll", "fclose");
+  if (fiopen_w && fclose_fn) {
+    char narrow[128];
+    snprintf(narrow, sizeof(narrow), "/tmp/trt_run408_fiopen_%d.tmp", (int)getpid());
+    u16 wide_path[128] = {};
+    for (size_t i = 0; narrow[i] && i + 1 < 128; ++i) wide_path[i] = (u16)(u8)narrow[i];
+    void* f = fiopen_w(wide_path, 0x0001 /* _S_out */ | 0x0200 /* _S_trunc */, 0x40);
+    check(f != nullptr, "run408: wide _Fiopen opens temp file for write");
+    if (f) fclose_fn(f);
+    remove(narrow);
+  }
+  // AngryBirds gdiplus font-family surface: implemented earlier, untested.
+  using NewColFn = i32 (TRT_GUEST_ABI*)(void**);
+  using ListFn = i32 (TRT_GUEST_ABI*)(void*, i32, void**, i32*);
+  using CloneFn = i32 (TRT_GUEST_ABI*)(void*, void**);
+  using MetricFn = i32 (TRT_GUEST_ABI*)(void*, i32, u16*);
+  using AvailFn = i32 (TRT_GUEST_ABI*)(void*, i32, i32*);
+  using HeightFn = i32 (TRT_GUEST_ABI*)(void*, void*, float*);
+  using StyleFn = i32 (TRT_GUEST_ABI*)(void*, i32*);
+  auto ncol = resolve_fn<NewColFn>("gdiplus.dll", "GdipNewInstalledFontCollection");
+  auto flst = resolve_fn<ListFn>("gdiplus.dll", "GdipGetFontCollectionFamilyList");
+  auto clone = resolve_fn<CloneFn>("gdiplus.dll", "GdipCloneFontFamily");
+  auto ascent = resolve_fn<MetricFn>("gdiplus.dll", "GdipGetCellAscent");
+  auto descent = resolve_fn<MetricFn>("gdiplus.dll", "GdipGetCellDescent");
+  auto spacing = resolve_fn<MetricFn>("gdiplus.dll", "GdipGetLineSpacing");
+  auto avail = resolve_fn<AvailFn>("gdiplus.dll", "GdipIsStyleAvailable");
+  auto height = resolve_fn<HeightFn>("gdiplus.dll", "GdipGetFontHeight");
+  auto style = resolve_fn<StyleFn>("gdiplus.dll", "GdipGetFontStyle");
+  void* col = nullptr;
+  void* fam = nullptr;
+  i32 found = 0;
+  check(ncol && ncol(&col) == 0 && col && flst && flst(col, 1, &fam, &found) == 0 &&
+            found == 1 && fam,
+        "run408: gdiplus installed font collection family");
+  void* cloned = nullptr;
+  check(clone && fam && clone(fam, &cloned) == 0 && cloned && cloned != fam,
+        "run408: GdipCloneFontFamily");
+  u16 asc = 0, desc = 0, spc = 0;
+  i32 av = 0;
+  check(ascent && descent && spacing && fam && ascent(fam, 0, &asc) == 0 && asc > 0 &&
+            descent(fam, 0, &desc) == 0 && desc > 0 && spacing(fam, 0, &spc) == 0 &&
+            spc >= asc,
+        "run408: gdiplus cell ascent/descent/line spacing");
+  check(avail && fam && avail(fam, 0, &av) == 0 && av == 1,
+        "run408: GdipIsStyleAvailable regular");
+  float h = 0.0f;
+  i32 sty = -1;
+  check(height && fam && height(fam, nullptr, &h) == 0 && h > 0.0f,
+        "run408: GdipGetFontHeight");
+  check(style && fam && style(fam, &sty) == 0 && sty == 0, "run408: GdipGetFontStyle");
+  check(clone && clone(nullptr, &cloned) != 0, "run408: GdipCloneFontFamily null fails");
+}
+
+
+// run412: Avatar Legends surface (qwave QoS, MFCreateMFByteStreamOnStream,
+// icu ucal/uenum, MSVCP140 ios_base virtual dtor) + Rigs of Rods audit.
+namespace {
+struct FakeIStream {
+  const void** vtbl = nullptr;
+  std::vector<u8> data;
+  u64 pos = 0;
+  u32 ref = 1;
+};
+i32 TRT_GUEST_ABI fake_is_qi(void* s, const u8*, void** out) {
+  if (!out) return (i32)0x80004003u;
+  *out = s;
+  return 0;
+}
+u32 TRT_GUEST_ABI fake_is_addref(void* s) { return ++((FakeIStream*)s)->ref; }
+u32 TRT_GUEST_ABI fake_is_release(void* s) { return --((FakeIStream*)s)->ref; }
+i32 TRT_GUEST_ABI fake_is_read(void* s, u8* buf, u32 cb, u32* read) {
+  auto* f = (FakeIStream*)s;
+  u32 n = 0;
+  while (n < cb && f->pos < f->data.size()) buf[n++] = f->data[f->pos++];
+  if (read) *read = n;
+  return n == cb ? 0 : 1;  // S_FALSE on short read, like a real IStream
+}
+i32 TRT_GUEST_ABI fake_is_write(void* s, const u8* buf, u32 cb, u32* written) {
+  auto* f = (FakeIStream*)s;
+  for (u32 i = 0; i < cb; ++i) {
+    if (f->pos < f->data.size()) f->data[f->pos] = buf[i];
+    else f->data.push_back(buf[i]);
+    ++f->pos;
+  }
+  if (written) *written = cb;
+  return 0;
+}
+i32 TRT_GUEST_ABI fake_is_seek(void* s, i64 move, u32 origin, u64* new_pos) {
+  auto* f = (FakeIStream*)s;
+  i64 base = origin == 1 ? (i64)f->pos
+             : origin == 2 ? (i64)f->data.size() : 0;
+  i64 next = base + move;
+  if (next < 0) return (i32)0x80070057u;
+  f->pos = (u64)next;
+  if (new_pos) *new_pos = f->pos;
+  return 0;
+}
+i32 TRT_GUEST_ABI fake_is_setsize(void* s, u64 size) {
+  ((FakeIStream*)s)->data.resize((size_t)size);
+  return 0;
+}
+i32 TRT_GUEST_ABI fake_is_stat(void* s, u8* stat, u32) {
+  memset(stat, 0, 128);
+  *(u64*)(stat + 16) = ((FakeIStream*)s)->data.size();  // STATSTG.cbSize
+  *(u32*)(stat + 48) = 2;  // STATSTG.grfMode = STGM_READWRITE
+  return 0;
+}
+i32 TRT_GUEST_ABI fake_is_commit(void*, u32) { return 0; }
+const void* g_fake_istream_vtbl[14] = {
+    (const void*)&fake_is_qi,      (const void*)&fake_is_addref,
+    (const void*)&fake_is_release, (const void*)&fake_is_read,
+    (const void*)&fake_is_write,  (const void*)&fake_is_seek,
+    (const void*)&fake_is_setsize, nullptr,
+    (const void*)&fake_is_commit,  nullptr,
+    nullptr,                       nullptr,
+    (const void*)&fake_is_stat,    nullptr,
+};
+}  // namespace
+
+static void test_run412_avatar_qwave_mf_icu(void) {
+  printf("[test_run412] Avatar Legends qwave/MF-stream/icu + ios_base dtor\n");
+  trt_bridge_register_sys_extras();
+  // MSVCP140 ios_base virtual destructor resolves (Avatar + Rigs surface).
+  check(trt_resolve_export("msvcp140.dll", "??1ios_base@std@@UEAA@XZ", 0) != nullptr,
+        "run412: MSVCP140 ??1ios_base@std@@UEAA@XZ resolves");
+  // qwave QoS handle/flow lifecycle.
+  using QosCreateFn = i32(TRT_STDCALL*)(const void*, void**);
+  using QosAddFn = i32(TRT_STDCALL*)(void*, u64, const void*, u32, u32, u32*);
+  using QosRemoveFn = i32(TRT_STDCALL*)(void*, u64, u32, u32);
+  using QosCloseFn = i32(TRT_STDCALL*)(void*);
+  auto qos_create = resolve_fn<QosCreateFn>("qwave.dll", "QOSCreateHandle");
+  auto qos_add = resolve_fn<QosAddFn>("qwave.dll", "QOSAddSocketToFlow");
+  auto qos_remove = resolve_fn<QosRemoveFn>("qwave.dll", "QOSRemoveSocketFromFlow");
+  auto qos_close = resolve_fn<QosCloseFn>("qwave.dll", "QOSCloseHandle");
+  check(qos_create && qos_add && qos_remove && qos_close,
+        "run412: qwave QOSCreate/Add/Remove/Close resolve");
+  if (qos_create && qos_add && qos_remove && qos_close) {
+    u16 version[2] = {1, 0};
+    void* handle = nullptr;
+    check(qos_create(version, &handle) == 1 && handle != nullptr,
+          "run412: QOSCreateHandle v1 succeeds");
+    u32 flow = 0;
+    check(qos_add(handle, 0, nullptr, 0, 0, &flow) == 1 && flow != 0,
+          "run412: QOSAddSocketToFlow assigns a nonzero flow id");
+    check(qos_remove(handle, 0, flow, 0) == 1,
+          "run412: QOSRemoveSocketFromFlow succeeds");
+    check(qos_close(handle) == 1, "run412: QOSCloseHandle succeeds");
+    check(qos_close(handle) == 0, "run412: QOSCloseHandle twice fails");
+    check(qos_add(nullptr, 0, nullptr, 0, 0, &flow) == 0,
+          "run412: QOSAddSocketToFlow null handle fails");
+    check(qos_create(nullptr, &handle) == 0,
+          "run412: QOSCreateHandle null version fails");
+  }
+  // MFCreateMFByteStreamOnStream over a fake guest IStream.
+  using MfCreateOnStreamFn = i32(TRT_GUEST_ABI*)(void*, void**);
+  auto mf_create = resolve_fn<MfCreateOnStreamFn>(
+      "mfplat.dll", "MFCreateMFByteStreamOnStream");
+  check(mf_create != nullptr,
+        "run412: mfplat!MFCreateMFByteStreamOnStream resolves");
+  if (mf_create) {
+    void* out = nullptr;
+    check(mf_create(nullptr, &out) == (i32)0x80004003u && out == nullptr,
+          "run412: MFCreateMFByteStreamOnStream null stream is E_POINTER");
+    FakeIStream fake;
+    fake.vtbl = g_fake_istream_vtbl;
+    const char* payload = "tiramisu-bytestream";
+    fake.data.assign(payload, payload + strlen(payload));
+    check(mf_create(&fake, &out) == 0 && out != nullptr && fake.ref == 2,
+          "run412: MFCreateMFByteStreamOnStream wraps and AddRefs");
+    if (out) {
+      const void** vt = *(const void***)out;
+      using BsLenFn = i32(TRT_GUEST_ABI*)(void*, u64*);
+      using BsReadFn = i32(TRT_GUEST_ABI*)(void*, u8*, u32, u32*);
+      using BsSeekFn = i32(TRT_GUEST_ABI*)(void*, u32, i64, u32, u64*);
+      using BsWriteFn = i32(TRT_GUEST_ABI*)(void*, const u8*, u32, u32*);
+      using BsEosFn = i32(TRT_GUEST_ABI*)(void*, int*);
+      using BsReleaseFn = u32(TRT_GUEST_ABI*)(void*);
+      auto bs_len = (BsLenFn)vt[4];
+      auto bs_read = (BsReadFn)vt[9];
+      auto bs_write = (BsWriteFn)vt[12];
+      auto bs_seek = (BsSeekFn)vt[15];
+      auto bs_eos = (BsEosFn)vt[8];
+      auto bs_release = (BsReleaseFn)vt[2];
+      using BsCapsFn = i32(TRT_GUEST_ABI*)(void*, u32*);
+      u32 caps = 0;
+      check(((BsCapsFn)vt[3])(out, &caps) == 0 && caps == 0x7u,
+            "run412: IMFByteStream caps derived READABLE|WRITABLE|SEEKABLE");
+      u64 len = 0;
+      check(bs_len(out, &len) == 0 && len == strlen(payload),
+            "run412: IMFByteStream GetLength reads IStream Stat cbSize");
+      u8 buf[32] = {};
+      u32 got = 0;
+      check(bs_read(out, buf, 8, &got) == 0 && got == 8 &&
+                memcmp(buf, "tiramisu", 8) == 0,
+            "run412: IMFByteStream Read calls through to IStream");
+      u64 cur = 0;
+      check(bs_seek(out, 0, 0, 0, &cur) == 0 && cur == 0,
+            "run412: IMFByteStream Seek(begin) rewinds IStream");
+      u32 put = 0;
+      check(bs_write(out, (const u8*)"TIRAMISU", 8, &put) == 0 && put == 8 &&
+                memcmp(fake.data.data(), "TIRAMISU", 8) == 0,
+            "run412: IMFByteStream Write calls through to IStream");
+      bs_seek(out, 2, 0, 0, &cur);
+      int eos = 0;
+      check(bs_eos(out, &eos) == 0 && eos == 1,
+            "run412: IMFByteStream IsEndOfStream at end");
+      bs_release(out);
+      check(fake.ref == 1,
+            "run412: IMFByteStream Release drops the IStream reference");
+    }
+  }
+  // icu ucal/uenum.
+  using UcalOpenFn = void*(TRT_GUEST_ABI*)(const u16*, i32, const char*, i32, i32*);
+  using UcalCloseFn = void(TRT_GUEST_ABI*)(void*);
+  using UcalSetMillisFn = void(TRT_GUEST_ABI*)(void*, double, i32*);
+  using UcalGetFn = i32(TRT_GUEST_ABI*)(const void*, i32, i32*);
+  auto ucal_open = resolve_fn<UcalOpenFn>("icu.dll", "ucal_open");
+  auto ucal_close = resolve_fn<UcalCloseFn>("icu.dll", "ucal_close");
+  auto ucal_set = resolve_fn<UcalSetMillisFn>("icu.dll", "ucal_setMillis");
+  auto ucal_get = resolve_fn<UcalGetFn>("icu.dll", "ucal_get");
+  check(ucal_open && ucal_close && ucal_set && ucal_get,
+        "run412: icu ucal_open/close/setMillis/get resolve");
+  if (ucal_open && ucal_close && ucal_set && ucal_get) {
+    const u16 utc[] = {'U', 'T', 'C', 0};
+    i32 status = 0;
+    void* cal = ucal_open(utc, -1, "en_US", 0, &status);
+    check(cal != nullptr && status == 0, "run412: ucal_open(UTC) succeeds");
+    // 2026-12-25T12:00:00Z, a Friday.
+    ucal_set(cal, 1798200000000.0, &status);
+    check(status == 0 && ucal_get(cal, 1, &status) == 2026 &&
+              ucal_get(cal, 2, &status) == 11 &&
+              ucal_get(cal, 5, &status) == 25 &&
+              ucal_get(cal, 11, &status) == 12 &&
+              ucal_get(cal, 7, &status) == 6 &&
+              ucal_get(cal, 6, &status) == 359,
+          "run412: ucal_get UTC fields for 2026-12-25T12:00Z");
+    status = 0;
+    ucal_get(cal, 99, &status);
+    check(status == 1, "run412: ucal_get bad field is ILLEGAL_ARGUMENT");
+    ucal_close(cal);
+  }
+  using UcalEnumFn = void*(TRT_GUEST_ABI*)(i32, const char*, const i32*, i32*);
+  using UenumCountFn = i32(TRT_GUEST_ABI*)(void*, i32*);
+  using UenumUnextFn = const u16*(TRT_GUEST_ABI*)(void*, i32*, i32*);
+  using UenumResetFn = void(TRT_GUEST_ABI*)(void*, i32*);
+  using UenumCloseFn = void(TRT_GUEST_ABI*)(void*);
+  auto ucal_enum = resolve_fn<UcalEnumFn>("icu.dll",
+                                          "ucal_openTimeZoneIDEnumeration");
+  auto uenum_count = resolve_fn<UenumCountFn>("icu.dll", "uenum_count");
+  auto uenum_unext = resolve_fn<UenumUnextFn>("icu.dll", "uenum_unext");
+  auto uenum_reset = resolve_fn<UenumResetFn>("icu.dll", "uenum_reset");
+  auto uenum_close = resolve_fn<UenumCloseFn>("icu.dll", "uenum_close");
+  check(ucal_enum && uenum_count && uenum_unext && uenum_reset && uenum_close,
+        "run412: icu timezone enumeration resolves");
+  if (ucal_enum && uenum_count && uenum_unext && uenum_reset && uenum_close) {
+    i32 status = 0;
+    void* e = ucal_enum(0, nullptr, nullptr, &status);
+    i32 count = e ? uenum_count(e, &status) : -1;
+    i32 len = 0;
+    const u16* first = e ? uenum_unext(e, &len, &status) : nullptr;
+    check(e && count >= 20 && first && len == 7 && first[0] == 'E',
+          "run412: uenum_count/unext yields Etc/UTC first");
+    uenum_reset(e, &status);
+    const u16* again = uenum_unext(e, &len, &status);
+    check(again && len == 7 && again[0] == 'E',
+          "run412: uenum_reset rewinds enumeration");
+    uenum_close(e);
+  }
+  using UcalDefaultTzFn = i32(TRT_GUEST_ABI*)(u16*, i32, i32*);
+  auto ucal_default = resolve_fn<UcalDefaultTzFn>("icu.dll",
+                                                  "ucal_getDefaultTimeZone");
+  check(ucal_default != nullptr, "run412: ucal_getDefaultTimeZone resolves");
+  if (ucal_default) {
+    u16 small[2] = {};
+    i32 status = 0;
+    i32 need = ucal_default(small, 2, &status);
+    check(need >= 2 && status == 15,
+          "run412: ucal_getDefaultTimeZone overflow semantics");
+  }
+}
+
+
 int main(int argc, char** argv) {
   unsigned soak_seconds = 0;
   if (argc != 1) {
@@ -14333,6 +16551,7 @@ int main(int argc, char** argv) {
   test_delay_import_handle_binding(&be);
   test_ci_image_binding(&be);
   test_forwarded_ordinal_export(&be);
+  test_unsorted_export_names(&be);
   test_unknown_handle_proc_and_ldr_logs(&be);
   test_e127_exit_diag_and_mono();
   test_undertale_msvcrt_ci();
@@ -14567,6 +16786,7 @@ int main(int argc, char** argv) {
   }
   test_pe32_graphics_wide_arguments();
   test_pe32_variadic_bridge();
+  test_pe32_widechar_def_used();
   test_legacy_dispatch();
   test_pe32_wgl_proc_address();
   test_net_bridges();
@@ -14589,6 +16809,19 @@ int main(int argc, char** argv) {
   test_sweep3_patterns();
   test_sweep4_patterns();
   test_sweep5_api_remainder();
+  test_run374_keyboard_calendar();
+  test_run387_tlou_mf_and_portal_surface();
+  test_run388_wallpaper_and_tlou_fault_surface();
+  test_run389_wallpaper727_and_onyx_libstdcxx();
+  test_run390_gta_and_thief_surface();
+  test_run391_onyx_libstdcxx_streams();
+  test_run392_rigs_msvcp140_and_mugen_modules();
+  test_run395_rfactor_backyard_surface();
+  test_run397_fontinfo_cexit();
+  test_run404_alan_wake_surface();
+  test_run408_backyard_wide_msvcp140_and_gdiplus();
+  test_run409_webfishing_and_worms_surface();
+  test_run412_avatar_qwave_mf_icu();
   test_wine_crt_posix_msix_lane3();
 
   printf("RESULT: %zu passed, %zu failed\n", g_pass, g_fail);

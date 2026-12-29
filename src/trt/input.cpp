@@ -58,8 +58,8 @@ struct input_state {
   bool mouse_pointer_new;
 
   // raw input: registered devices + a ring of RAWINPUT blobs
-  u8  raw_mouse_reg, raw_kbd_reg;
-  u64 raw_mouse_window, raw_kbd_window;
+  u8  raw_mouse_reg, raw_kbd_reg, raw_pad_reg;
+  u64 raw_mouse_window, raw_kbd_window, raw_pad_window;
   u64 raw_next_handle;
   struct raw_rec { u64 handle; u64 window; u8 blob[48]; u32 size; };
   raw_rec raw_ring[TRT_MSG_RING];
@@ -129,6 +129,7 @@ static trt_pad_controls remapped_controls(u32 index) {
 u32 TRT_STDCALL trt_MapVirtualKeyW(u32 code, u32 type);
 void trt_raw_post_mouse(i32 dx, i32 dy, u16 btn_flags, u16 btn_data);
 void trt_raw_post_key(u16 vk, u16 scan, bool down, u8 extended);
+void trt_raw_post_pad(u32 index);  // caller holds g_input_mu
 
 static bool g_clip_active = false;
 static i32 g_clip_l = 0, g_clip_t = 0, g_clip_r = 0, g_clip_b = 0;
@@ -511,6 +512,8 @@ void trt_input_wheel(i32 delta) {
   }
 }
 
+static bool g_guest_starved = false;
+
 void trt_input_pad_state_n(u32 index, bool connected, i16 lx, i16 ly,
                            i16 rx, i16 ry, u16 buttons, u8 tl, u8 tr) {
   if (index >= 4) return;
@@ -518,11 +521,17 @@ void trt_input_pad_state_n(u32 index, bool connected, i16 lx, i16 ly,
   auto& slot = g.pads[index];
   const trt_pad_controls controls = connected
       ? trt_pad_controls{buttons, tl, tr, lx, ly, rx, ry} : trt_pad_controls{};
-  if (!slot.conn_known || slot.connected != connected || controls_changed(slot.sample.controls, controls))
-    ++slot.sample.packet;
+  const bool changed = !slot.conn_known || slot.connected != connected ||
+                       controls_changed(slot.sample.controls, controls);
+  if (changed) ++slot.sample.packet;
   slot.conn_known = true;
   slot.connected = connected;
   slot.sample.controls = controls;
+  // SDL2/FNA-class engines enumerate and read pads through RawInput HID,
+  // not XInput: a registered gamepad usage gets a WM_INPUT report on
+  // every state change, same remapped controls every other API serves.
+  if (changed && connected && g.raw_pad_reg && !g_guest_starved)
+    trt_raw_post_pad(index);
 }
 
 void trt_input_pad_state(i16 lx, i16 ly, i16 rx, i16 ry,
@@ -550,7 +559,6 @@ void trt_input_frame_begin() {
 // queued while the menu was open can flush into it on close). The host's
 // own reads (trt_key_down_host / trt_mouse_button_host) bypass the starve
 // so the launcher and the overlay itself keep working.
-static bool g_guest_starved = false;
 
 void trt_input_set_guest_starved(bool starved) {
   std::lock_guard<std::recursive_mutex> lk(g_input_mu);
@@ -924,6 +932,64 @@ void trt_raw_post_key(u16 vk, u16 scan, bool down, u8 extended) {
   memcpy(r.blob + 32, &msg, 4);        // Message
 }
 
+// RAWINPUT HID report for one pad: header(24) + RAWHID(8) + the same
+// 13-byte gamepad report the HID bridge serves (buttons, sticks,
+// triggers, hat), so RawInput and HidD readers see identical state.
+// Caller holds g_input_mu.
+void trt_raw_post_pad(u32 index) {
+  if (index >= 4) return;
+  const trt_pad_controls c = remapped_controls(index);
+  const u64 h = g.raw_next_handle + 1;
+  if (!trt_msg_post(0x00FF /*WM_INPUT*/, 0, (i64)h)) return;
+  g.raw_next_handle = h;
+  input_state::raw_rec& r = g.raw_ring[(h - 1) % TRT_MSG_RING];
+  r.handle = h;
+  r.window = g.raw_pad_window;
+  r.size = 45;
+  memset(r.blob, 0, sizeof(r.blob));
+  const u32 type = 2;  // RIM_TYPEHID
+  const u32 size = 45;
+  const u64 dev = 0x00060003ULL + index, wp = 0;
+  memcpy(r.blob + 0, &type, 4);
+  memcpy(r.blob + 4, &size, 4);
+  memcpy(r.blob + 8, &dev, 8);
+  memcpy(r.blob + 16, &wp, 8);
+  const u32 size_hid = 13, count = 1;
+  memcpy(r.blob + 24, &size_hid, 4);
+  memcpy(r.blob + 28, &count, 4);
+  u8* out = r.blob + 32;
+  const u16 xb = c.buttons;
+  u16 buttons = 0;
+  if (xb & 0x1000) buttons |= 0x0001;  // A
+  if (xb & 0x2000) buttons |= 0x0002;  // B
+  if (xb & 0x4000) buttons |= 0x0004;  // X
+  if (xb & 0x8000) buttons |= 0x0008;  // Y
+  if (xb & 0x0100) buttons |= 0x0010;  // LB
+  if (xb & 0x0200) buttons |= 0x0020;  // RB
+  if (xb & 0x0020) buttons |= 0x0040;  // Back
+  if (xb & 0x0010) buttons |= 0x0080;  // Start
+  if (xb & 0x0040) buttons |= 0x0100;  // LStick
+  if (xb & 0x0080) buttons |= 0x0200;  // RStick
+  if (xb & 0x0400) buttons |= 0x0400;  // Guide
+  out[0] = (u8)(buttons & 0xFF);
+  out[1] = (u8)(buttons >> 8);
+  auto put16 = [&](int off, i16 v) {
+    u16 u = (u16)((i32)v + 32768);
+    out[off] = (u8)(u & 0xFF); out[off + 1] = (u8)(u >> 8);
+  };
+  put16(2, c.lx); put16(4, c.ly); put16(6, c.rx); put16(8, c.ry);
+  out[10] = c.tl;
+  out[11] = c.tr;
+  const bool up = xb & 0x0001, down = xb & 0x0002;
+  const bool left = xb & 0x0004, right = xb & 0x0008;
+  u8 hat = 8;
+  if (up && right) hat = 1; else if (right && down) hat = 3;
+  else if (down && left) hat = 5; else if (left && up) hat = 7;
+  else if (up) hat = 0; else if (right) hat = 2;
+  else if (down) hat = 4; else if (left) hat = 6;
+  out[12] = (u8)(hat & 0x0F);
+}
+
 bool trt_raw_register(const void* devices, u32 count) {
   if (!devices || count == 0 || count > 8) return false;
   std::lock_guard<std::recursive_mutex> lk(g_input_mu);
@@ -939,6 +1005,10 @@ bool trt_raw_register(const void* devices, u32 count) {
     } else if (d[i].usage == 6) {
       g.raw_kbd_reg = reg;
       g.raw_kbd_window = reg ? d[i].hwnd : 0;
+    } else if (d[i].usage == 4 || d[i].usage == 5) {
+      // joystick / gamepad (SDL2 registers both)
+      g.raw_pad_reg = reg;
+      g.raw_pad_window = reg ? d[i].hwnd : 0;
     }
   }
   return true;

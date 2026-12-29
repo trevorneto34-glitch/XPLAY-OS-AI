@@ -111,6 +111,10 @@ int trt_dialog_set_item_text(void* dlg, int id, const u16* text);
 void* trt_user32_icon_alloc(int w, int h);
 int   trt_user32_icon_free(void* hicon);
 int   trt_user32_icon_size(void* hicon, int* w_out, int* h_out);
+void* trt_user32_cursor_alloc(int w, int h, int xhot, int yhot,
+                              const void* and_bits, const void* xor_bits);
+int   trt_user32_cursor_query(void* hcursor, int* xhot, int* yhot,
+                              const void** and_bits, const void** xor_bits);
 
 #ifdef __cplusplus
 }

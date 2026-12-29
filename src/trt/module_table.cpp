@@ -684,6 +684,51 @@ const impl_override k_impl_classes[] = {
     // and BINKFRAMEBUFFERS (216 B, x64) structs from the parsed header.
     {"bink2w64.dll", "BinkGetRealtime", TRT_IMPL_REAL},
     {"bink2w64.dll", "BinkGetFrameBuffersInfo", TRT_IMPL_REAL},
+    // BinkGetError is char* now (last failure, set by BinkOpen) and
+    // BinkGetRects is S32(bnk, flags) reporting the honest 0 dirty rects
+    // of an undecoded frame. BinkGetKeyFrame stays named-silent: without
+    // the frame index it can only name frame 1.
+    {"bink2w64.dll", "BinkGetError", TRT_IMPL_REAL},
+    {"bink2w64.dll", "BinkGetRects", TRT_IMPL_REAL},
+    // Decorated stdcall spellings of the REAL names above, for binkw32 /
+    // bink2w32 titles (canonicalized to bink2w64 in symbol_override_class).
+    {"bink2w64.dll", "_BinkOpen@8", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkOpenWithOptions@12", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkOpenDirect@8", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkClose@4", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkDoFrame@4", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkNextFrame@4", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkWait@4", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkGoto@12", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkPause@8", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkShouldSkip@4", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkGetFrameNum@4", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkSetVolume@12", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkSetPan@12", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkSetMixBins@16", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkSetMixBinVolumes@20", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkSetSoundTrack@8", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkSetSpeakerVolumes@20", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkSetSoundOnOff@8", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkSetVideoOnOff@8", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkSetSoundSystem@8", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkOpenDirectSound@8", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkOpenXAudio2@8", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkSetMemory@8", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkSetIOSize@4", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkControlBackgroundIO@8", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkRegisterFrameBuffers@8", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkAllocateFrameBuffers@8", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkFreeFrameBuffers@4", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkStartAsyncThread@8", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkRequestStopAsyncThread@4", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkWaitStopAsyncThread@4", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkDoFrameAsyncMulti@12", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkDoFrameAsyncWait@8", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkGetRealtime@8", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkGetFrameBuffersInfo@8", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkGetError@0", TRT_IMPL_REAL},
+    {"bink2w64.dll", "_BinkGetRects@8", TRT_IMPL_REAL},
     {"mss32.dll", nullptr, TRT_IMPL_NAMED_SILENT},
     {"miles.dll", nullptr, TRT_IMPL_NAMED_SILENT},
     {"mss64.dll", nullptr, TRT_IMPL_NAMED_SILENT},
@@ -730,6 +775,59 @@ const impl_override k_impl_classes[] = {
     {"mss64.dll", "AIL_set_sample_user_data", TRT_IMPL_REAL},
     {"mss64.dll", "AIL_set_sample_volume_pan", TRT_IMPL_REAL},
     {"mss64.dll", "AIL_stop_sample", TRT_IMPL_REAL},
+    // Miles core-sample completion (S1): type/address/position/loop-block,
+    // volume/pan/rate/loop getters, SOB/EOS callbacks, ms position, active
+    // count, digital master volume, lock/unlock, set_error and the
+    // AIL_service completion sweep are per-handle state, not constants.
+    // AIL_3D_provider_open stays named-silent: it is a named fail now.
+    {"mss32.dll", "_AIL_set_error@4", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_set_sample_type@12", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_set_sample_address@12", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_set_sample_position@8", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_sample_position@4", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_sample_volume@4", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_sample_pan@4", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_sample_playback_rate@4", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_sample_loop_count@4", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_sample_volume_pan@12", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_set_sample_volume_level@8", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_sample_volume_level@4", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_sample_channel_levels@12", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_set_sample_loop_block@12", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_register_SOB_callback@8", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_register_EOS_callback@8", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_sample_ms_position@12", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_set_sample_ms_position@8", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_active_sample_count@4", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_set_digital_master_volume@8", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_digital_master_volume@4", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_lock@0", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_unlock@0", TRT_IMPL_REAL},
+    {"mss32.dll", "_AIL_service@0", TRT_IMPL_REAL},
+    {"mss64.dll", "AIL_set_error", TRT_IMPL_REAL},
+    {"mss64.dll", "AIL_set_sample_type", TRT_IMPL_REAL},
+    {"mss64.dll", "AIL_set_sample_address", TRT_IMPL_REAL},
+    {"mss64.dll", "AIL_set_sample_position", TRT_IMPL_REAL},
+    {"mss64.dll", "AIL_sample_position", TRT_IMPL_REAL},
+    {"mss64.dll", "AIL_sample_volume", TRT_IMPL_REAL},
+    {"mss64.dll", "AIL_sample_pan", TRT_IMPL_REAL},
+    {"mss64.dll", "AIL_sample_playback_rate", TRT_IMPL_REAL},
+    {"mss64.dll", "AIL_sample_loop_count", TRT_IMPL_REAL},
+    {"mss64.dll", "AIL_sample_volume_pan", TRT_IMPL_REAL},
+    {"mss64.dll", "AIL_set_sample_volume_level", TRT_IMPL_REAL},
+    {"mss64.dll", "AIL_sample_volume_level", TRT_IMPL_REAL},
+    {"mss64.dll", "AIL_sample_channel_levels", TRT_IMPL_REAL},
+    {"mss64.dll", "AIL_set_sample_loop_block", TRT_IMPL_REAL},
+    {"mss64.dll", "AIL_register_SOB_callback", TRT_IMPL_REAL},
+    {"mss64.dll", "AIL_register_EOS_callback", TRT_IMPL_REAL},
+    {"mss64.dll", "AIL_sample_ms_position", TRT_IMPL_REAL},
+    {"mss64.dll", "AIL_set_sample_ms_position", TRT_IMPL_REAL},
+    {"mss64.dll", "AIL_active_sample_count", TRT_IMPL_REAL},
+    {"mss64.dll", "AIL_set_digital_master_volume", TRT_IMPL_REAL},
+    {"mss64.dll", "AIL_digital_master_volume", TRT_IMPL_REAL},
+    {"mss64.dll", "AIL_lock", TRT_IMPL_REAL},
+    {"mss64.dll", "AIL_unlock", TRT_IMPL_REAL},
+    {"mss64.dll", "AIL_service", TRT_IMPL_REAL},
     // Media Foundation hands out metadata + a clean EOS; no frames decode.
     {"mfplat.dll", nullptr, TRT_IMPL_NAMED_SILENT},
     {"mfreadwrite.dll", nullptr, TRT_IMPL_NAMED_SILENT},
@@ -852,6 +950,47 @@ const impl_override k_impl_classes[] = {
     {"qedit.dll", nullptr, TRT_IMPL_NAMED_SILENT},
     {"amstream.dll", nullptr, TRT_IMPL_NAMED_SILENT},
     {"msdmo.dll", nullptr, TRT_IMPL_NAMED_SILENT},
+    // DirectMusic family (bridge_dmusic, R6): named-silent default
+    // so an unregistered symbol in these modules is not counted
+    // REAL; the real class factories and DirectMusicCreate are
+    // REAL. (Wave J2 honestsurf-remainder: the paused draft's
+    // module defaults for this family were not carried into R6;
+    // per-function table classes already classified the registered
+    // exports, this covers the unregistered ones.)
+    {"dmusic.dll", nullptr, TRT_IMPL_NAMED_SILENT},
+    {"dmusic.dll", "DllGetClassObject", TRT_IMPL_REAL},
+    {"dmusic.dll", "DirectMusicCreate", TRT_IMPL_REAL},
+    {"dmime.dll", nullptr, TRT_IMPL_NAMED_SILENT},
+    {"dmime.dll", "DllGetClassObject", TRT_IMPL_REAL},
+    {"dmband.dll", nullptr, TRT_IMPL_NAMED_SILENT},
+    {"dmband.dll", "DllGetClassObject", TRT_IMPL_REAL},
+    {"dmloader.dll", nullptr, TRT_IMPL_NAMED_SILENT},
+    {"dmloader.dll", "DllGetClassObject", TRT_IMPL_REAL},
+    {"dmstyle.dll", nullptr, TRT_IMPL_NAMED_SILENT},
+    {"dmstyle.dll", "DllGetClassObject", TRT_IMPL_REAL},
+    {"dmscript.dll", nullptr, TRT_IMPL_NAMED_SILENT},
+    {"dmscript.dll", "DllGetClassObject", TRT_IMPL_REAL},
+    {"dmsynth.dll", nullptr, TRT_IMPL_NAMED_SILENT},
+    {"dmsynth.dll", "DllGetClassObject", TRT_IMPL_REAL},
+    {"dmcompos.dll", nullptr, TRT_IMPL_NAMED_SILENT},
+    {"dmcompos.dll", "DllGetClassObject", TRT_IMPL_REAL},
+    {"dmusic32.dll", nullptr, TRT_IMPL_NAMED_SILENT},
+    {"dmusic32.dll", "DllGetClassObject", TRT_IMPL_REAL},
+    // rasapi32 / websocket (bridge_net_services, R11): same
+    // remainder. rasapi32 enumeration is truthful-empty REAL and
+    // RasGetErrorString really formats; websocket is E_NOTIMPL
+    // throughout. httpapi is absent on purpose (real HTTP server
+    // in bridge_httpapi) and sensapi is absent (real probe).
+    {"rasapi32.dll", nullptr, TRT_IMPL_NAMED_SILENT},
+    {"rasapi32.dll", "RasEnumConnectionsA", TRT_IMPL_REAL},
+    {"rasapi32.dll", "RasEnumConnectionsW", TRT_IMPL_REAL},
+    {"rasapi32.dll", "RasEnumEntriesA", TRT_IMPL_REAL},
+    {"rasapi32.dll", "RasEnumEntriesW", TRT_IMPL_REAL},
+    {"rasapi32.dll", "RasEnumDevicesA", TRT_IMPL_REAL},
+    {"rasapi32.dll", "RasEnumDevicesW", TRT_IMPL_REAL},
+    {"rasapi32.dll", "RasGetErrorStringA", TRT_IMPL_REAL},
+    {"rasapi32.dll", "RasGetErrorStringW", TRT_IMPL_REAL},
+    {"websocket.dll", nullptr, TRT_IMPL_NAMED_SILENT},
 };
 
 bool g_impl_applied = false;
@@ -1337,6 +1476,7 @@ const mod_default k_defaults[] = {
     {"avrt.dll", TRT_ROUTE_SYSTEM},
     {"icuuc.dll", TRT_ROUTE_BUILTIN},     // run82: system ICU ustring
     {"icu.dll", TRT_ROUTE_BUILTIN},       // run82: same ustring surface
+    {"qwave.dll", TRT_ROUTE_BUILTIN},     // run412: QoS handle/flow surface
     {"imm32.dll", TRT_ROUTE_BUILTIN},     // STAGE 5: no IME on console —
                                           // honest no-IME bridge
     {"usp10.dll", TRT_ROUTE_BUILTIN},

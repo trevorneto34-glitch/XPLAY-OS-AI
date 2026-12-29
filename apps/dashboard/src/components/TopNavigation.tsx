@@ -10,7 +10,7 @@ interface TopNavigationProps {
 }
 
 const NAV_ITEMS: readonly [NavTabId, string][] = [
-  ['home', 'Home'], ['library', 'Library'], ['mods', 'Mods'], ['tools', 'Tools'], ['settings', 'Settings'],
+  ['home', 'Home'], ['library', 'Library'], ['json', 'JSON'], ['mods', 'Mods'], ['tools', 'Tools'], ['settings', 'Settings'],
 ];
 
 export function TopNavigation({ activeTab, onSelectTab, onOpenHome, onOpenNetworkModal, onOpenArchModal }: TopNavigationProps) {
