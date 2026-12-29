@@ -19,7 +19,7 @@ here="$(cd "$(dirname "$0")/.." && pwd)"; cd "$here"
 out="${1:-out/release}"
 
 mkdir -p "$out"
-"$here/tools/build-host.sh" "$out"
+bash "$here/tools/build-host.sh" "$out"
 
 if [[ "${SPOOF_ONLY:-0}" != "1" ]]; then
   "$here/tools/pack.sh" "$out"
