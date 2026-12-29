@@ -234,7 +234,7 @@ constexpr const wchar_t* k_setting_help[] = {
     L"Sets the H.264 bitrate. Higher is sharper and needs more network headroom.",
     L"Sets the capture frame rate. Present follows the game's own frame rate.",
     L"Opens a form for feature requests and bug reports.",
-    L"Controls the game's artwork backdrop behind the dashboard.",
+    L"Opens the form for feature requests and bug reports.",
     L"Sets the title artwork background mode: off, banner, or full screen.",
     L"Enables subtle movement in game artwork while navigating.",
     L"Matches the dashboard accent to artwork when supported.",
