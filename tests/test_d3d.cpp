@@ -1855,15 +1855,32 @@ int main(int argc, char** argv) {
             _exit(127);
           }
           int st = 0;
-          if (pid < 0 || waitpid(pid, &st, 0) < 0 || !WIFEXITED(st) || WEXITSTATUS(st) != 0) {
-            fprintf(stderr, "  glslangValidator diagnostics for %s:\\n", macro);
+          pid_t waited = pid > 0 ? waitpid(pid, &st, 0) : -1;
+          if (pid < 0 || waited < 0 || !WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+            fprintf(stderr, "  glslangValidator failed for %s: pid=%ld waitpid=%ld status=0x%x",
+                    macro, (long)pid, (long)waited, st);
+            if (waited > 0 && WIFEXITED(st))
+              fprintf(stderr, " exit_code=%d", WEXITSTATUS(st));
+            if (waited > 0 && WIFSIGNALED(st))
+              fprintf(stderr, " signal=%d", WTERMSIG(st));
+            fprintf(stderr, " log=%s\\n", log_path);
             FILE* log = fopen(log_path, "rb");
             if (log) {
-              char line[512];
-              while (fgets(line, sizeof(line), log)) fputs(line, stderr);
+              if (fseek(log, 0, SEEK_END) == 0) {
+                long log_size = ftell(log);
+                rewind(log);
+                fprintf(stderr, "  compiler_log_bytes=%ld\\n", log_size);
+              }
+              char line[1024];
+              size_t total = 0;
+              while (fgets(line, sizeof(line), log)) {
+                fputs(line, stderr);
+                total += strlen(line);
+              }
+              if (total == 0) fprintf(stderr, "  (compiler produced no diagnostic output)\\n");
               fclose(log);
             } else {
-              fprintf(stderr, "  (could not read compiler log %s)\\n", log_path);
+              fprintf(stderr, "  (could not read compiler log; errno=%d)\\n", errno);
             }
             unlink(spv_path);
             unlink(log_path);
