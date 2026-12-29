@@ -19,7 +19,7 @@ command -v makemsix >/dev/null || { echo "ERROR: makemsix not in PATH" >&2; exit
 if [[ -n "${SKIP_GATE:-}" ]]; then
   echo "offline loader test: SKIPPED (SKIP_GATE)"
 else
-"$here/tools/build-test.sh" > "$out/obj/test.log" 2>&1 \
+bash "$here/tools/build-test.sh" > "$out/obj/test.log" 2>&1 \
   || { echo "ERROR: offline loader test FAILED — see $out/obj/test.log"; tail -5 "$out/obj/test.log"; exit 3; }
 echo "offline loader test: PASS"
 fi
@@ -31,7 +31,7 @@ fi
 #         to stderr), so the path is captured here. The link below also
 #         adds bcrypt.lib: Mono's Windows crypto (mono-security-windows)
 #         uses BCryptGenRandom under UWP (BCrypt instead of CryptoAPI).
-MONO_LIB="$("$here/third_party/mono-uwp/build-mono-uwp.sh")" \
+MONO_LIB="$(bash "$here/third_party/mono-uwp/build-mono-uwp.sh")" \
   || { echo "ERROR: Mono for UWP build failed" >&2; exit 4; }
 [[ -f "$MONO_LIB" ]] || { echo "ERROR: Mono UWP lib missing: $MONO_LIB" >&2; exit 4; }
 echo "Mono for UWP: $MONO_LIB"
