@@ -79,6 +79,7 @@ void draw_home_backdrop(int index, int mode) {
   if (!mode || index < 0 || index >= int(g_games.size())) return;
   const auto& key = g_games[index].key_utf8;
   auto* art = get_hero_bitmap(key);
+  const auto style = dashboard_preferences_get();
   const bool library = g_screen == UI_LIBRARY && (!console_ui.open() || console_ui.drawer());
   const bool framing = console_ui.page == console_page::framing;
   if (!art) art = get_cover_bitmap(key);
@@ -118,22 +119,11 @@ void draw_home_backdrop(int index, int mode) {
   const float blend = previous ? g_hero_xfade_t*g_hero_xfade_t*(3-2*g_hero_xfade_t) : 1;
   if (previous) draw(previous,1,g_hero_prev_key);
   draw(art,blend,key);
-  if (style.accent) {
-    auto color = [&](const std::string& name) {
-      const auto hero = g_hero_bmps.find(name), card = g_cover_bmps.find(name);
-      uint32_t rgb = hero != g_hero_bmps.end() ? hero->second.accent : 0;
-      if (!rgb && card != g_cover_bmps.end()) rgb = card->second.accent;
-      return rgb ? D2D1::ColorF(rgb,1.f) : D2D1::ColorF(g_br_accent->GetColor().r,
-          g_br_accent->GetColor().g,g_br_accent->GetColor().b);
-    };
-    auto to = color(key);
-    if (previous) {
-      const auto from = color(g_hero_prev_key);
-      to.r = from.r + (to.r-from.r)*blend;
-      to.g = from.g + (to.g-from.g)*blend;
-      to.b = from.b + (to.b-from.b)*blend;
-    }
-    g_br_accent->SetColor(to);
+  // The current host bitmap cache stores pixels and dimensions only; keep the
+  // configured dashboard accent instead of reading a nonexistent per-cover field.
+  if (style.accent && g_br_accent) {
+    const auto accent = g_br_accent->GetColor();
+    g_br_accent->SetColor(accent);
   }
   if (style.dim > 0) {
     g_br_ink->SetOpacity(.01f*style.dim);
