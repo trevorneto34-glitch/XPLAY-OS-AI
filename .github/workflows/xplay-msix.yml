@@ -188,7 +188,7 @@ jobs:
           ln -sf /usr/bin/lld-link-22 "$HOME/.local/bin/lld-link"
           export PATH="/usr/local/bin:$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
           set +e
-          tools/build-test.sh 2>&1 | tee out/xplay-uwp/obj/test.log
+          bash tools/build-test.sh 2>&1 | tee out/xplay-uwp/obj/test.log
           test_status=${PIPESTATUS[0]}
           set -e
           # build-test.sh creates guest_hello.exe before the later graphics/Vulkan
