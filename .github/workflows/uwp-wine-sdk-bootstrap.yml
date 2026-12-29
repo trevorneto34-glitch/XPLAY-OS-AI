@@ -247,8 +247,8 @@ jobs:
           set -euo pipefail
           export PATH="/usr/local/bin:$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
           mkdir -p out/xplay-uwp
-          tools/build-host.sh out/xplay-uwp
-          tools/pack.sh out/xplay-uwp
+          bash tools/build-host.sh out/xplay-uwp
+          bash tools/pack.sh out/xplay-uwp
           test -s out/xplay-uwp/Tiramisu.msix
           test -s out/xplay-uwp/dev.cer
           sha256sum out/xplay-uwp/Tiramisu.msix out/xplay-uwp/dev.cer | tee out/xplay-uwp/SHA256SUMS
