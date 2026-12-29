@@ -249,9 +249,10 @@ jobs:
           mkdir -p out/xplay-uwp
           bash tools/build-host.sh out/xplay-uwp
           bash tools/pack.sh out/xplay-uwp
-          test -s out/xplay-uwp/Tiramisu.msix
+          # pack.sh names the generated package XPLAY-OS.msix (not Tiramisu.msix).
+          test -s out/xplay-uwp/XPLAY-OS.msix
           test -s out/xplay-uwp/dev.cer
-          sha256sum out/xplay-uwp/Tiramisu.msix out/xplay-uwp/dev.cer | tee out/xplay-uwp/SHA256SUMS
+          sha256sum out/xplay-uwp/XPLAY-OS.msix out/xplay-uwp/dev.cer | tee out/xplay-uwp/SHA256SUMS
 
       - name: Upload XPLAY OS UWP package
         if: always()
